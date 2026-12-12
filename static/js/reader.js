@@ -98,7 +98,18 @@
 
     // 去重：同一页重复的“第 N 页”小标题只保留一个，且与后文合并为锚点
     var h1n = 0, h2n = 0, lastHead = '';
-    var hlTerms = (highlightQ || '').split(/[\s,，、]+/).filter(function (t) { return t.length >= 2; });
+    var hlTerms = (function (q) {
+      var out = [];
+      String(q || '').split(/[\s,，、]+/).forEach(function (t) {
+        if (!t) return;
+        if (t.length >= 2) out.push(t);
+        // 中文长词补充二元组，保证跨行/分隔也能高亮
+        if (/[\u4e00-\u9fff]/.test(t) && t.length > 2) {
+          for (var i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2));
+        }
+      });
+      return out.filter(function (v, i, a) { return a.indexOf(v) === i; }).slice(0, 12);
+    })(highlightQ);
     function highlight(text) {
       var frag = document.createDocumentFragment();
       if (!hlTerms.length) {
@@ -319,7 +330,15 @@
       function fill(text) {
         box.innerHTML = '';
         if (jumpQ) {
-          var terms = jumpQ.split(/[\s,，、]+/).filter(function (t) { return t.length >= 2; });
+          var terms = [];
+          jumpQ.split(/[\s,，、]+/).forEach(function (t) {
+            if (!t) return;
+            terms.push(t);
+            if (/[\u4e00-\u9fff]/.test(t) && t.length > 2) {
+              for (var k = 0; k < t.length - 1; k++) terms.push(t.slice(k, k + 2));
+            }
+          });
+          terms = terms.filter(function (v, i, a) { return v.length >= 2 && a.indexOf(v) === i; });
           var re = terms.length ? new RegExp('(' + terms.map(function (t) {
             return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           }).join('|') + ')', 'gi') : null;
@@ -597,8 +616,10 @@
       if (jumpQ) {
         setTimeout(function () {
           var n = $$('#docBody mark, .ocrtxt mark').length;
-          if (n) toast('已定位到「' + jumpQ + '」，共 ' + n + ' 处');
-        }, 1400);
+          var pg = jumpPage > 0 ? ('第 ' + jumpPage + ' 页') : '';
+          if (n) toast('已定位到「' + jumpQ + '」' + (pg ? ' · ' + pg : '') + ' · ' + n + ' 处高亮');
+          else if (pg) toast('已定位到「' + jumpQ + '」' + pg);
+        }, 1500);
       }
     }).catch(function (e) {
       $('#rdPaper').innerHTML = '<div class="loading"><p>加载失败：' + esc(e.message) + '</p></div>';

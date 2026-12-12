@@ -290,6 +290,14 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
   background: rgba(30,26,18,.32); color: transparent;
   display: grid; place-items: center; padding: 0;
   backdrop-filter: blur(4px); transition: all .15s;
+  opacity: 0;
+}
+/* 鼠标设备：悬停或已选中时才显示；触屏设备：常驻显示 */
+@media (hover: hover) and (pointer: fine) {
+  .doc-wrap:hover .doc-pick, .doc-wrap.sel .doc-pick { opacity: 1; }
+}
+@media (hover: none), (pointer: coarse) {
+  .doc-pick { opacity: 1; }
 }
 .doc-pick:hover { background: rgba(30,26,18,.55); }
 .doc-wrap.sel .doc-pick { background: var(--cinnabar); border-color: var(--cinnabar); color: #fff; }
