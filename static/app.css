@@ -276,7 +276,11 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
   display: grid; grid-auto-flow: column; grid-auto-columns: 232px;
   gap: 16px; overflow-x: auto; padding: 2px 2px 14px; scroll-snap-type: x mandatory;
   scrollbar-width: thin;
+  /* 右侧渐隐，暗示可横向滚动 */
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent 100%);
 }
+.rail:hover { -webkit-mask-image: none; mask-image: none; }
 .rail::-webkit-scrollbar { height: 5px; }
 .rail::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
 
