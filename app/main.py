@@ -1,0 +1,380 @@
+"""FastAPI 应用：文档库 API + 阅读页 + 静态前端。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.parse
+from typing import Optional
+
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import db, parse as parser, search as searcher, service
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+
+app = FastAPI(title="All Docs · 课件与文档库", docs_url="/api/_swagger", openapi_url="/api/openapi.json")
+app.add_middleware(GZipMiddleware, minimum_size=1200)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+PREFIX = os.environ.get("VAULT_PREFIX", "")  # 默认空；反代会通过 X-Forwarded-Prefix 告知
+
+
+def req_prefix(request) -> str:
+    """优先用反向代理传来的前缀，直接访问时为空。"""
+    h = (request.headers.get("x-forwarded-prefix") or "").rstrip("/")
+    if h:
+        return h
+    return PREFIX
+
+
+def out(data, code: int = 0, msg: str = ""):
+    return JSONResponse({"code": code, "msg": msg, "data": data})
+
+
+# ---------------- 页面 ----------------
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    html = open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8").read()
+    return HTMLResponse(html.replace("__PREFIX__", req_prefix(request)))
+
+
+@app.get("/r/{doc_id}", response_class=HTMLResponse)
+def reader(doc_id: str, request: Request):
+    html = open(os.path.join(STATIC_DIR, "reader.html"), encoding="utf-8").read()
+    return HTMLResponse(html.replace("__PREFIX__", req_prefix(request)))
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "docs": db.stats()["docs"]}
+
+
+# ---------------- 文档列表 / 详情 ----------------
+
+@app.get("/api/docs")
+def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
+              sort: str = "new", limit: int = 60, offset: int = 0):
+    where, args = [], []
+    for k, v in (("kind", kind), ("family", family), ("batch", batch), ("year", year)):
+        if v:
+            where.append(f"{k}=?")
+            args.append(v)
+    sql = "SELECT * FROM docs"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    order = {"new": "created_at DESC", "old": "created_at ASC", "title": "title ASC",
+             "size": "size DESC", "pages": "page_count DESC"}.get(sort, "created_at DESC")
+    total = db.q1("SELECT COUNT(*) c FROM docs" + (" WHERE " + " AND ".join(where) if where else ""), args)
+    rows = db.q("SELECT * FROM docs" + (" WHERE " + " AND ".join(where) if where else "")
+                + f" ORDER BY {order} LIMIT ? OFFSET ?", args + [limit, offset])
+    return out({"total": total["c"] if total else 0,
+                "docs": [db.row_to_doc(r) for r in rows]})
+
+
+@app.get("/api/facets")
+def facets():
+    return out(searcher.facets())
+
+
+@app.get("/api/stats")
+def stats():
+    return out(db.stats())
+
+
+@app.get("/api/doc/{doc_id}")
+def doc_detail(doc_id: str):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    d = db.row_to_doc(row)
+    try:
+        d["blocks"] = json.loads(row.get("blocks") or "[]")
+    except Exception:
+        d["blocks"] = []
+    prog = db.q1("SELECT page, pct, scroll, updated_at FROM progress WHERE doc_id=?", (doc_id,))
+    d["progress"] = dict(prog) if prog else {"page": 1, "pct": 0, "scroll": 0}
+    d["collections"] = [c["id"] for c in db.q(
+        "SELECT collection_id id FROM collection_docs WHERE doc_id=?", (doc_id,))]
+    sibs = db.q("SELECT id, title, kind, created_at FROM docs WHERE family=? AND id<>? "
+                "ORDER BY created_at, title", (d.get("family", ""), doc_id)) if d.get("family") else []
+    d["siblings"] = [dict(s) for s in sibs]
+    return out(d)
+
+
+@app.delete("/api/doc/{doc_id}")
+def doc_delete(doc_id: str):
+    ok = service.delete_doc(doc_id)
+    return out({"deleted": ok})
+
+
+@app.post("/api/doc/{doc_id}/update")
+def doc_update(doc_id: str, payload: dict = Body(...)):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    fields = ["title", "kind", "family", "batch", "doc_no", "year", "publisher", "note"]
+    sets, args = [], []
+    for f in fields:
+        if f in payload:
+            sets.append(f"{f}=?")
+            args.append(str(payload[f] or ""))
+    if "tags" in payload:
+        tags = payload["tags"]
+        if isinstance(tags, str):
+            tags = [t.strip() for t in re.split(r"[,，;；]", tags) if t.strip()]
+        sets.append("tags=?")
+        args.append(json.dumps(tags, ensure_ascii=False))
+    if sets:
+        sets.append("updated_at=?")
+        args.append(db.now())
+        args.append(doc_id)
+        db.ex(f"UPDATE docs SET {', '.join(sets)} WHERE id=?", args)
+    return out(db.row_to_doc(db.doc_by_id(doc_id)))
+
+
+@app.post("/api/doc/{doc_id}/reparse")
+def doc_reparse(doc_id: str):
+    if not db.doc_by_id(doc_id):
+        raise HTTPException(404, "文档不存在")
+    db.set_status(doc_id, "pending")
+    service.submit_parse(doc_id)
+    return out({"queued": True})
+
+
+# ---------------- 上传 ----------------
+
+@app.post("/api/upload")
+async def upload(files: list[UploadFile] = File(default=[]),
+                 family: str = Form(""), batch: str = Form(""),
+                 tags: str = Form(""), kind: str = Form("")):
+    results = []
+    for f in files or []:
+        try:
+            name = f.filename or "未命名"
+            res = service.save_upload(name, f.file,
+                                      {"family": family, "batch": batch, "tags": tags, "kind": kind})
+            results.append(res)
+        except Exception as e:
+            results.append({"error": f"{name}: {e}"})
+    return out({"files": results})
+
+
+# ---------------- 检索 ----------------
+
+@app.get("/api/search")
+def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
+           tag: str = "", year: str = "", group: str = "family",
+           limit: int = 60, offset: int = 0):
+    return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
+                               year=year, group=group, limit=limit, offset=offset))
+
+
+# ---------------- 阅读 ----------------
+
+@app.get("/api/doc/{doc_id}/page/{page}")
+def doc_page(doc_id: str, page: int):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    r = db.q1("SELECT text FROM pages WHERE doc_id=? AND page=?", (doc_id, page))
+    total = row.get("page_count") or 0
+    return out({"page": page, "total": total, "text": r["text"] if r else ""})
+
+
+@app.get("/api/doc/{doc_id}/text")
+def doc_text(doc_id: str):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    rows = db.q("SELECT page, text FROM pages WHERE doc_id=? ORDER BY page", (doc_id,))
+    return out({"pages": [{"page": r["page"], "text": r["text"]} for r in rows]})
+
+
+@app.get("/api/doc/{doc_id}/file")
+def doc_file(doc_id: str):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    path = os.path.join(service.FILES_DIR, row["stored"])
+    if not os.path.exists(path):
+        raise HTTPException(404, "源文件缺失")
+    mime = row.get("mime") or "application/octet-stream"
+    fn = urllib.parse.quote(row["title"])
+    return FileResponse(path, media_type=mime,
+                        headers={"Content-Disposition":
+                                 f"inline; filename*=UTF-8''{fn}"})
+
+
+@app.get("/api/doc/{doc_id}/download")
+def doc_download(doc_id: str):
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    path = os.path.join(service.FILES_DIR, row["stored"])
+    if not os.path.exists(path):
+        raise HTTPException(404, "源文件缺失")
+    fn = urllib.parse.quote(row["title"])
+    return FileResponse(path, media_type="application/octet-stream",
+                        filename=row["title"],
+                        headers={"Content-Disposition":
+                                 f"attachment; filename*=UTF-8''{fn}"})
+
+
+@app.get("/api/doc/{doc_id}/thumb")
+def doc_thumb(doc_id: str):
+    p = os.path.join(service.THUMB_DIR, f"{doc_id}.jpg")
+    if not os.path.exists(p):
+        raise HTTPException(404, "无缩略图")
+    return FileResponse(p, media_type="image/jpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/api/doc/{doc_id}/render/{page}")
+def doc_render(doc_id: str, page: int, w: int = Query(1400, ge=400, le=2400)):
+    row = db.doc_by_id(doc_id)
+    if not row or row.get("ext") != "pdf":
+        raise HTTPException(404, "不支持")
+    path = os.path.join(service.FILES_DIR, row["stored"])
+    data = parser.render_pdf_page(path, page, width=w)
+    if not data:
+        raise HTTPException(404, "页不存在")
+    return Response(data, media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.post("/api/doc/{doc_id}/progress")
+def save_progress(doc_id: str, payload: dict = Body(...)):
+    page = int(payload.get("page") or 1)
+    pct = float(payload.get("pct") or 0)
+    scroll = float(payload.get("scroll") or 0)
+    db.ex("INSERT INTO progress(doc_id,page,pct,scroll,updated_at) VALUES(?,?,?,?,?) "
+          "ON CONFLICT(doc_id) DO UPDATE SET page=excluded.page, pct=excluded.pct, "
+          "scroll=excluded.scroll, updated_at=excluded.updated_at",
+          (doc_id, page, pct, scroll, db.now()))
+    return out({"saved": True})
+
+
+@app.get("/api/progress")
+def progress_list():
+    rows = db.q("SELECT p.*, d.title, d.kind, d.page_count, d.family, d.thumb FROM progress p "
+                "JOIN docs d ON d.id=p.doc_id ORDER BY p.updated_at DESC LIMIT 30")
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["pct"] = round(min(max(d["pct"], 0), 1) * 100)
+        items.append(d)
+    return out({"items": items})
+
+
+# ---------------- 浏览区块 ----------------
+
+@app.get("/api/home")
+def home():
+    st = db.stats()
+    recent = [db.row_to_doc(r) for r in
+              db.q("SELECT * FROM docs ORDER BY created_at DESC LIMIT 12")]
+    big = [db.row_to_doc(r) for r in
+           db.q("SELECT * FROM docs WHERE page_count>0 ORDER BY page_count DESC LIMIT 8")]
+    fam = [{"key": r["family"], "count": r["c"], "kinds":
+            [k["kind"] for k in db.q("SELECT DISTINCT kind FROM docs WHERE family=?",
+                                     (r["family"],))]}
+           for r in db.q("SELECT family, COUNT(*) c FROM docs WHERE family<>'' "
+                         "GROUP BY family ORDER BY c DESC, MAX(created_at) DESC LIMIT 18")]
+    prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
+                "FROM progress p JOIN docs d ON d.id=p.doc_id "
+                "ORDER BY p.updated_at DESC LIMIT 6")
+    return out({"stats": st, "recent": recent, "large": big, "families": fam,
+                "progress": [dict(x) for x in prog]})
+
+
+# ---------------- 合集 ----------------
+
+@app.get("/api/collections")
+def collections():
+    rows = db.q("SELECT c.*, (SELECT COUNT(*) FROM collection_docs cd WHERE cd.collection_id=c.id) n "
+                "FROM collections c ORDER BY c.created_at DESC")
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["docs"] = [db.row_to_doc(x) for x in db.q(
+            "SELECT d.* FROM docs d JOIN collection_docs cd ON cd.doc_id=d.id "
+            "WHERE cd.collection_id=? ORDER BY cd.seq, d.created_at", (r["id"],))]
+        items.append(d)
+    return out({"items": items})
+
+
+@app.post("/api/collections")
+def collection_create(payload: dict = Body(...)):
+    cid = db.new_id()
+    db.ex("INSERT INTO collections(id,name,note,created_at) VALUES(?,?,?,?)",
+          (cid, payload.get("name") or "未命名合集", payload.get("note", ""), db.now()))
+    return out({"id": cid})
+
+
+@app.post("/api/collections/{cid}/docs")
+def collection_add(cid: str, payload: dict = Body(...)):
+    doc_id = (payload.get("doc_id") or "").strip()
+    if not db.doc_by_id(doc_id):
+        raise HTTPException(404, "文档不存在")
+    seq = db.q1("SELECT COALESCE(MAX(seq),0)+1 s FROM collection_docs WHERE collection_id=?", (cid,))
+    db.ex("INSERT OR IGNORE INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?)",
+          (cid, doc_id, seq["s"] if seq else 1))
+    return out({"added": True})
+
+
+@app.delete("/api/collections/{cid}/docs/{doc_id}")
+def collection_remove(cid: str, doc_id: str):
+    db.ex("DELETE FROM collection_docs WHERE collection_id=? AND doc_id=?", (cid, doc_id))
+    return out({"removed": True})
+
+
+@app.delete("/api/collections/{cid}")
+def collection_delete(cid: str):
+    db.ex("DELETE FROM collection_docs WHERE collection_id=?", (cid,))
+    db.ex("DELETE FROM collections WHERE id=?", (cid,))
+    return out({"deleted": True})
+
+
+@app.post("/api/bulk")
+def bulk(payload: dict = Body(...)):
+    ids = payload.get("ids") or []
+    action = payload.get("action")
+    val = payload.get("value", "")
+    if not ids or action not in ("family", "batch", "tags", "delete", "collection"):
+        raise HTTPException(400, "参数错误")
+    if action == "delete":
+        for i in ids:
+            service.delete_doc(i)
+        return out({"done": len(ids)})
+    if action == "collection":
+        seq = db.q1("SELECT COALESCE(MAX(seq),0) s FROM collection_docs WHERE collection_id=?", (val,))
+        n = 1
+        for i in ids:
+            db.ex("INSERT OR IGNORE INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?)",
+                  (val, i, (seq["s"] if seq else 0) + n))
+            n += 1
+        return out({"done": len(ids)})
+    field = {"family": "family", "batch": "batch"}.get(action)
+    for i in ids:
+        if field:
+            db.ex(f"UPDATE docs SET {field}=?, updated_at=? WHERE id=?", (val, db.now(), i))
+        else:
+            # 标签是追加合并，不是覆盖
+            new_tags = [t.strip() for t in re.split(r"[,，;；]", str(val)) if t.strip()]
+            row = db.q1("SELECT tags FROM docs WHERE id=?", (i,))
+            cur = []
+            if row:
+                try:
+                    cur = json.loads(row["tags"] or "[]")
+                except Exception:
+                    cur = []
+            merged = list(dict.fromkeys([t for t in cur if t] + new_tags))[:12]
+            db.ex("UPDATE docs SET tags=?, updated_at=? WHERE id=?",
+                  (json.dumps(merged, ensure_ascii=False), db.now(), i))
+    return out({"done": len(ids)})

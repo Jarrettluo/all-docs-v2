@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-prefix="__PREFIX__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f4ec">
+<title>阅读 · 全文档</title>
+<link rel="stylesheet" href="__PREFIX__/static/reader.css">
+</head>
+<body class="mode-reflow">
+
+<div class="rd-progress"><i id="rdBar"></i></div>
+
+<header class="rd-top" id="rdTop">
+  <a class="rd-back" href="__PREFIX__/" aria-label="返回书架">
+    <svg viewBox="0 0 24 24" width="19" height="19"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </a>
+  <div class="rd-titlewrap">
+    <h1 id="rdTitle">加载中…</h1>
+    <p id="rdSub"></p>
+  </div>
+  <div class="rd-actions">
+    <button class="rd-icon" id="btnToc" title="目录" aria-label="目录">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M5 7h14M5 12h14M5 17h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
+    <button class="rd-icon" id="btnMode" title="切换阅读模式" aria-label="切换阅读模式">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="4" y="4" width="7" height="16" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13 14h7M13 17.5h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+    <button class="rd-icon" id="btnType" title="字号与版式" aria-label="字号与版式">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M5 7V5h9v2M9.5 5v14M7 19h5M15 12v-1.5h5V12M17.5 10.5V19M16 19h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+    <a class="rd-icon" id="btnDl" title="下载原文件" aria-label="下载原文件">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M12 4v11m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 19h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </a>
+  </div>
+</header>
+
+<div class="rd-layout">
+  <aside class="rd-side" id="rdSide">
+    <div class="side-inner">
+      <div class="toc-block">
+        <p class="side-label">目录</p>
+        <nav id="rdToc" class="toc"></nav>
+      </div>
+      <div class="sib-block" id="sibBlock" hidden>
+        <p class="side-label">同专题</p>
+        <div id="rdSibs"></div>
+      </div>
+      <div class="note-block">
+        <p class="side-label">本篇信息</p>
+        <dl id="rdFacts"></dl>
+      </div>
+    </div>
+  </aside>
+
+  <main class="rd-main" id="rdMain">
+    <article class="paper" id="rdPaper">
+      <div class="loading" id="rdLoading">
+        <div class="spinner"></div>
+        <p>正在排版…</p>
+      </div>
+    </article>
+    <div class="rd-tail" id="rdTail"></div>
+  </main>
+</div>
+
+<!-- 底栏 -->
+<footer class="rd-foot" id="rdFoot">
+  <button class="rd-nav" id="prevPage" aria-label="上一页">
+    <svg viewBox="0 0 24 24" width="17" height="17"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </button>
+  <div class="rd-pos">
+    <span id="posText">—</span>
+    <div class="mini"><i id="miniBar"></i></div>
+  </div>
+  <button class="rd-nav" id="nextPage" aria-label="下一页">
+    <svg viewBox="0 0 24 24" width="17" height="17"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </button>
+</footer>
+
+<!-- 字号面板 -->
+<div class="pop" id="typePop" hidden>
+  <div class="pop-row"><span>字号</span>
+    <div class="stepper">
+      <button data-fs="-1">A−</button><b id="fsVal">17</b><button data-fs="1">A＋</button>
+    </div>
+  </div>
+  <div class="pop-row"><span>行距</span>
+    <div class="stepper">
+      <button data-lh="-1">−</button><b id="lhVal">1.9</b><button data-lh="1">＋</button>
+    </div>
+  </div>
+  <div class="pop-row"><span>版心</span>
+    <div class="stepper">
+      <button data-mw="-1">窄</button><b id="mwVal">中</b><button data-mw="1">宽</button>
+    </div>
+  </div>
+  <div class="pop-row"><span>主题</span>
+    <div class="stepper">
+      <button data-th="light">纸白</button><button data-th="sepia">米黄</button><button data-th="dark">夜读</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="__PREFIX__/static/js/reader.js"></script>
+</body>
+</html>
