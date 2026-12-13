@@ -5,9 +5,9 @@ After=network.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/home/ubuntu/github/all-docs/v2
+WorkingDirectory=/home/ubuntu/github/all-docs-v2
 Environment=VAULT_DATA=/home/ubuntu/all-docs-v2/data
-Environment=PYTHONPATH=/home/ubuntu/github/all-docs/v2
+Environment=PYTHONPATH=/home/ubuntu/github/all-docs-v2
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 -m uvicorn app.main:app --host 127.0.0.1 --port 7020 --workers 1 --proxy-headers --forwarded-allow-ips=*
 Restart=always

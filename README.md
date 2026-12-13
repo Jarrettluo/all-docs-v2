@@ -2,10 +2,21 @@
 
 > 把成套的课件、专利、标准收进一处，中文全文检索精确到页，进入沉浸式阅读。
 
-这是 `all-docs` 的 **v2 重构版**。原版（Spring Boot 微服务 + Vue2 + ES + MinIO + Redis，见仓库根目录）保留不动；
-v2 用单进程栈重写，解决原版「部署重、检索靠 ES 易挂、移动端不可用」的问题。
+这是从 `Jarrettluo/all-docs` 的 `v2/` 目录独立出来的仓库（原版 Spring Boot + Vue2 + ES 四件套仍在旧仓库，不再维护）。
+**后端 Python FastAPI，前端原生 HTML/CSS/JS（无框架、无构建、无 npm）**，用单进程栈替掉「MySQL + Redis + ES + MinIO」，解决部署重、检索易挂、移动端不可用的问题。
 
 线上地址：**https://alldocs.tech/docs/**
+
+## 独立部署
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+export VAULT_DATA=/path/to/data   # 数据目录：vault.db + files/ + thumbs/
+./run.sh                          # 默认 127.0.0.1:7020
+```
+
+systemd 单元见 `deploy/alldocs-v2.service`；nginx 反代到 `/docs/` 时会传 `X-Forwarded-Prefix`，前端自动适配前缀。
 
 ---
 
