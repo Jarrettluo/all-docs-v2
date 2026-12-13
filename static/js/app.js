@@ -865,11 +865,39 @@
 
   function closeSidebar() { $('#sidebar').classList.remove('open'); }
 
+  // iOS Safari 的底部悬浮工具栏会盖住 position:fixed 的底栏。
+  // 用「布局视口高度 - 可视视口高度」算出被遮挡的像素，补偿给底部栏。
+  function syncBottomBars() {
+    var de = document.documentElement;
+    var covered = 0;
+    if (window.visualViewport && de.clientHeight) {
+      var vv = window.visualViewport;
+      covered = de.clientHeight - (vv.height + vv.offsetTop);
+    }
+    // 只在明显被遮挡（工具栏展开）时补偿，避免桌面端误判
+    if (!(covered > 20 && covered < 130)) covered = 0;
+    document.body.style.setProperty('--safe-bottom', Math.round(covered) + 'px');
+  }
+  var _sbTimer = null;
+  function scheduleBottomSync() {
+    clearTimeout(_sbTimer);
+    _sbTimer = setTimeout(syncBottomBars, 80);
+  }
+
   // ---------- 启动 ----------
   function boot() {
     initTheme();
     initUpload();
     bind();
+
+    // 底栏避让 iOS 悬浮工具栏
+    syncBottomBars();
+    window.addEventListener('resize', scheduleBottomSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleBottomSync, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', scheduleBottomSync, { passive: true });
+      window.visualViewport.addEventListener('scroll', scheduleBottomSync, { passive: true });
+    }
 
     var sp = new URLSearchParams(location.search);
     ['q', 'kind', 'family', 'batch', 'year', 'tag', 'group', 'sort', 'mode'].forEach(function (k) {

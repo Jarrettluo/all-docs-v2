@@ -49,7 +49,18 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+
+/* 防止内容撑破容器（flex/grid 子项默认 min-width:auto） */
+.shell, .main, .page-head, .head-tools, .topbar-in, .topactions,
+.searchbox, .doc, .doc-body, .doc-title, .group-docs, .docs-grid, .rail-block {
+  min-width: 0;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  /* iOS Safari 必须同时锁 html，否则内容超宽时整页可横滑 */
+  overflow-x: hidden;
+  max-width: 100%;
+}
 
 body {
   margin: 0;
@@ -152,6 +163,7 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 /* 排序下拉：图标 + 原生 select */
 .select-wrap {
   display: inline-flex; align-items: center; gap: 3px;
+  max-width: 100%; min-width: 0;
   border: 1px solid var(--line); background: var(--card);
   border-radius: 8px; padding: 0 4px 0 7px; height: 32px;
   color: var(--ink-3); flex: 0 0 auto;
@@ -236,7 +248,12 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
   padding: 4px 11px; border-radius: 999px; transition: all .15s;
   white-space: nowrap; flex: 0 0 auto;
 }
-.segmented { max-width: 100%; }
+.segmented {
+  max-width: 100%; min-width: 0;
+  overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.segmented::-webkit-scrollbar { display: none; }
 .segmented button:hover { color: var(--ink); }
 .segmented button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
 
@@ -570,7 +587,7 @@ body.has-bulk .tabbar { bottom: 74px; }
     max-height: none;
   }
   .sidebar.open { transform: none; }
-  .main { padding: 0 0 96px; }
+  .main { padding: 0 0 calc(96px + var(--safe-bottom, 0px)); }
   .topbar-in { padding: 0 14px; gap: 8px; }
   .brand-text b { font-size: 16px; }
   .searchbox { flex: 1 1 0; min-width: 0; height: 36px; }
@@ -580,14 +597,14 @@ body.has-bulk .tabbar { bottom: 74px; }
   #btnUpload { display: none; }
   .page-head { padding: 20px 0 12px; gap: 6px; }
   .page-head h1 { font-size: 20px; }
-  /* 工具条：允许横向滑动，一行放不下就滑，不要竖排换行 */
+  /* 工具条：窄屏自动换行（换行比横滑更稳，不会带出整页横滚） */
   .head-tools {
-    margin-left: 0; width: 100%; justify-content: flex-start;
-    overflow-x: auto; overflow-y: hidden; padding-bottom: 2px;
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    margin-left: 0; width: 100%; min-width: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap; gap: 6px;
+    overflow: visible;
   }
-  .head-tools::-webkit-scrollbar { display: none; }
-  .head-tools > * { flex: 0 0 auto; }
+  .head-tools > * { flex: 0 0 auto; max-width: 100%; }
   .segmented { padding: 2px; }
   .segmented button { padding: 4px 10px; font-size: 12px; }
   .select { height: 30px; font-size: 12px; }
@@ -627,7 +644,7 @@ body.has-bulk .tabbar { bottom: 74px; }
     display: flex; justify-content: space-around; align-items: stretch;
     background: color-mix(in srgb, var(--paper) 92%, transparent);
     backdrop-filter: blur(18px); border-top: 1px solid var(--line);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom) + var(--safe-bottom, 0px));
   }
   .tabbar button {
     border: 0; background: transparent; color: var(--ink-4);
