@@ -28,6 +28,7 @@ from dataclasses import dataclass
 _lock = threading.RLock()
 _client = None
 _cfg: dict | None = None
+_presign_cache: dict = {}
 
 
 class StorageError(Exception):
@@ -64,6 +65,12 @@ def config() -> dict:
         }
     cfg["bucket"] = os.environ.get("STORAGE_BUCKET", "all-docs")
     cfg["prefix"] = (os.environ.get("STORAGE_PREFIX", "") or "").strip("/")
+    # 对外暴露的地址：预签名 URL 必须用「客户端能访问」的 endpoint 生成，
+    # 否则签名里 host 是 127.0.0.1，手机/Safari 根本连不上。
+    # 内网读写（上传/下载/复制）仍走 endpoint，不绕公网。
+    # 仅对 MinIO 生效：OBS 的 endpoint 本身就在公网，无需反代
+    cfg["public_endpoint"] = ((os.environ.get("STORAGE_PUBLIC_ENDPOINT", "") or "").rstrip("/")
+                              if backend == "minio" else "")
     _cfg = cfg
     return cfg
 
@@ -98,6 +105,46 @@ def client():
             ),
         )
         return _client
+
+
+def _build_client(endpoint: str):
+    """按指定 endpoint 创建 boto3 客户端（预签名专用）。"""
+    import boto3
+    from botocore.client import Config
+
+    c = config()
+    if not c["access_key"] or not c["secret_key"]:
+        raise StorageError(f"{c['label']} 凭据未配置（access_key/secret_key）", 500)
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        region_name=c["region"],
+        aws_access_key_id=c["access_key"],
+        aws_secret_access_key=c["secret_key"],
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path" if c["path_style"] else "virtual"},
+            retries={"max_attempts": 3, "mode": "standard"},
+            connect_timeout=8,
+            read_timeout=60,
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        ),
+    )
+
+
+def _presign_client():
+    """预签名用的客户端：有 public_endpoint 就用它，否则回落内网客户端。"""
+    pub = config().get("public_endpoint") or ""
+    if not pub:
+        return client()
+    with _lock:
+        cached = _presign_cache.get(pub)
+        if cached is not None:
+            return cached
+        cli = _build_client(pub)
+        _presign_cache[pub] = cli
+        return cli
 
 
 def key_for(name: str) -> str:
@@ -215,7 +262,8 @@ def presign_get(key: str, expires: int = 900, filename: str | None = None,
     if content_type:
         params["ResponseContentType"] = content_type
     try:
-        return client().generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
+        return _presign_client().generate_presigned_url(
+            "get_object", Params=params, ExpiresIn=expires)
     except Exception as e:
         raise StorageError(f"生成直链失败: {e}", 500)
 
@@ -223,7 +271,7 @@ def presign_get(key: str, expires: int = 900, filename: str | None = None,
 def presign_put(key: str, content_type: str, expires: int = 3600) -> str:
     """生成上传直链（浏览器/客户端直接传对象存储）。"""
     try:
-        return client().generate_presigned_url(
+        return _presign_client().generate_presigned_url(
             "put_object",
             Params={"Bucket": bucket(), "Key": key_for(key), "ContentType": content_type},
             ExpiresIn=expires,
@@ -251,3 +299,4 @@ def reset() -> None:
     with _lock:
         _client = None
         _cfg = None
+        _presign_cache.clear()
