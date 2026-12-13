@@ -38,16 +38,35 @@ def out(data, code: int = 0, msg: str = ""):
 
 # ---------------- 页面 ----------------
 
-@app.get("/", response_class=HTMLResponse)
+def _asset_ver(name: str) -> str:
+    """静态资源版本号（取 mtime），用于避免旧 HTML 搭配新 JS 的缓存错配。"""
+    try:
+        return str(int(os.path.getmtime(os.path.join(BASE_DIR, name))))
+    except OSError:
+        return "0"
+
+
+def _page(filename: str, request: Request) -> HTMLResponse:
+    html = open(os.path.join(STATIC_DIR, filename), encoding="utf-8").read()
+    html = html.replace("__PREFIX__", req_prefix(request))
+    # 给 css/js 加版本号，改版后浏览器一定拿新文件
+    for asset in ("static/app.css", "static/reader.css", "static/js/app.js", "static/js/reader.js"):
+        html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
+    resp = HTMLResponse(html)
+    # HTML 不缓存：避免旧页面配合新脚本导致空白
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index(request: Request):
-    html = open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8").read()
-    return HTMLResponse(html.replace("__PREFIX__", req_prefix(request)))
+    return _page("index.html", request)
 
 
-@app.get("/r/{doc_id}", response_class=HTMLResponse)
+@app.api_route("/r/{doc_id}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def reader(doc_id: str, request: Request):
-    html = open(os.path.join(STATIC_DIR, "reader.html"), encoding="utf-8").read()
-    return HTMLResponse(html.replace("__PREFIX__", req_prefix(request)))
+    return _page("reader.html", request)
 
 
 @app.get("/healthz")
