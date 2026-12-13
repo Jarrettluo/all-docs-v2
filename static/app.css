@@ -3,6 +3,11 @@
    纸 · 墨 · 朱砂
    ========================================================================== */
 
+/* HTML 的 hidden 属性对 SVG 元素不生效（SVG 命名空间里没有这个属性），
+   导致「收起/展开」「日/夜」「卡片/列表」这些成对图标会同时显示。
+   全局兜底：任何带 hidden 属性的元素都不显示，包括 svg。 */
+[hidden] { display: none !important; }
+
 :root {
   --paper: #faf8f3;
   --paper-2: #f3efe6;
@@ -68,6 +73,10 @@ html {
   /* iOS Safari 必须同时锁 html，否则内容超宽时整页可横滑 */
   overflow-x: hidden;
   max-width: 100%;
+  /* 永久预留滚动条占位：切换侧栏时页面高度会变，
+     滚动条一出现/消失，可用宽度就变 ~15px，而 .shell 是居中的，
+     结果是整个正文左右跳一下。预留后宽度恒定，不再抖。 */
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -226,13 +235,19 @@ body.slim-side .navlist button {
   justify-content: center; padding: 9px 4px; position: relative;
 }
 body.slim-side .navlist .nav-text { display: none; }
+/* 瘦身态：圆点在上一行、计数在下一行，纵向排列。
+   原先是绝对定位压在同一处，9x4px 重叠，看着像糊成一团。 */
+body.slim-side .navlist button {
+  flex-direction: column; gap: 3px; padding: 8px 4px;
+}
 body.slim-side .navlist .n-dot {
-  width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3);
+  width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3);
+  flex: 0 0 auto;
 }
 body.slim-side .navlist button.on .n-dot { background: var(--cinnabar); }
 body.slim-side .navlist .n-count {
-  position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
-  font-size: 9.5px; margin: 0; color: var(--ink-4);
+  position: static; transform: none;
+  font-size: 9.5px; line-height: 1; margin: 0; color: var(--ink-4);
 }
 
 /* 合集：只留文件夹图标 */
@@ -250,6 +265,15 @@ body.slim-side .collist li > button.c-open::before {
 body.slim-side .collist .c-del { display: none; }
 body.slim-side #btnNewColl { width: 100%; }
 body.slim-side .side-empty { display: none; }
+
+/* 瘦身态：退出按钮只留图标。
+   原先文字「退出登录」被压成一个字一行，按钮变成 34x96 的竖条。 */
+body.slim-side .side-foot { padding: 14px 8px 18px; }
+body.slim-side .side-action {
+  justify-content: center; padding: 9px 4px; gap: 0;
+  white-space: nowrap;
+}
+body.slim-side .side-action span { display: none; }
 
 }
 

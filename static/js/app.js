@@ -34,6 +34,15 @@
   }
   function del(path) { return api(path, { method: 'DELETE' }); }
 
+  // HTML 元素上 el.hidden 有 setter；但 SVG 元素没有这个属性（SVG 命名空间里
+  // 没有 hidden），直接赋值只会挂一个无效的 expando，图标不会隐藏。
+  // 统一走属性 + CSS 的 [hidden] 规则，两边都生效。
+  function setHidden(el, on) {
+    if (!el) return;
+    if (on) el.setAttribute('hidden', '');
+    else el.removeAttribute('hidden');
+  }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
@@ -218,8 +227,8 @@
       var dark = document.documentElement.getAttribute('data-theme') === 'dark';
       var sun = tBtn.querySelector('.ic-sun');
       var moon = tBtn.querySelector('.ic-moon');
-      if (sun) sun.hidden = dark;
-      if (moon) moon.hidden = !dark;
+      setHidden(sun, dark);
+      setHidden(moon, !dark);
       tBtn.title = dark ? '切换明亮 / Light' : '切换夜读 / Dark';
     }
     syncThemeIcon();
@@ -553,8 +562,8 @@
       var isSlim = document.body.classList.contains('slim-side');
       var icC = btn.querySelector('.ic-collapse');
       var icE = btn.querySelector('.ic-expand');
-      if (icC) icC.hidden = isSlim;
-      if (icE) icE.hidden = !isSlim;
+      setHidden(icC, isSlim);
+      setHidden(icE, !isSlim);
       btn.title = isSlim ? '展开侧栏 / Expand（[）' : '收起侧栏 / Collapse（[）';
       btn.setAttribute('aria-label', btn.title);
     }
@@ -567,8 +576,8 @@
     var isList = state.density === 'list';
     var icList = btn.querySelector('.ic-list');
     var icGrid = btn.querySelector('.ic-grid');
-    if (icList) icList.hidden = isList;
-    if (icGrid) icGrid.hidden = !isList;
+    setHidden(icList, isList);
+    setHidden(icGrid, !isList);
     btn.title = isList ? '切换为卡片 / Cards' : '切换为列表 / List';
     btn.setAttribute('aria-label', btn.title);
   }
