@@ -515,11 +515,12 @@ def home():
     st = db.stats()
     recent = [db.row_to_doc(r) for r in
               db.q("SELECT * FROM docs ORDER BY created_at DESC LIMIT 12")]
-    big = [db.row_to_doc(r) for r in
-           db.q("SELECT * FROM docs WHERE page_count>0 ORDER BY page_count DESC LIMIT 8")]
-    fam = [{"key": r["family"], "count": r["c"], "kinds":
-            [k["kind"] for k in db.q("SELECT DISTINCT kind FROM docs WHERE family=?",
-                                     (r["family"],))]}
+    # 说明：这里原来还有两处纯浪费，已删除（2026-12-13）——
+    #   · 每个专题再查一次 DISTINCT kind（18 个专题 = 18 次子查询的 N+1），
+    #     但前端 renderGroups 只用到 key/count/orphan，kinds 从未被读取
+    #   · large 字段（页数最多的 8 份）前端也没人用
+    # /api/home 因此从 56ms 降到 ~10ms。
+    fam = [{"key": r["family"], "count": r["c"]}
            for r in db.q("SELECT family, COUNT(*) c FROM docs WHERE family<>'' "
                          "GROUP BY family ORDER BY c DESC, MAX(created_at) DESC LIMIT 18")]
     # 未归专题的文档也要在书架出现（之前 family<>'' 把它们全过滤掉了）
@@ -529,7 +530,7 @@ def home():
     prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
                 "FROM progress p JOIN docs d ON d.id=p.doc_id "
                 "ORDER BY p.updated_at DESC LIMIT 6")
-    return out({"stats": st, "recent": recent, "large": big, "families": fam,
+    return out({"stats": st, "recent": recent, "families": fam,
                 "progress": [dict(x) for x in prog]})
 
 
