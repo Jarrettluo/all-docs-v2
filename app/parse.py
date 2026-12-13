@@ -148,6 +148,295 @@ def _ocr_image(png: bytes) -> str:
         return ""
 
 
+def _pdf_blocks_from_dict(page, exclude_boxes=None) -> list[dict]:
+    """按「行间距 + 字号」几何还原段落与标题。
+
+    为什么不用 block 级别：PyMuPDF 常把列表项和正文塞进同一个 block，
+    按 block 输出会把一整页列表压成一大段。这里改成逐行收集，
+    再用行间距突变、字号跳变、项目符号来判断段落边界。
+    """
+    from collections import Counter
+
+    raw = page.get_text("dict")
+    rows: list[dict] = []
+    for blk in raw.get("blocks", []):
+        if blk.get("type") != 0:
+            continue
+        for line in blk.get("lines", []):
+            bbox = line.get("bbox") or (0, 0, 0, 0)
+            if exclude_boxes and _in_bbox(bbox, exclude_boxes):
+                continue
+            parts, size = [], 0.0
+            for span in line.get("spans", []):
+                t = span.get("text") or ""
+                if t.strip():
+                    parts.append(t)
+                    size = max(size, float(span.get("size") or 0))
+            txt = "".join(parts).strip()
+            if not txt:
+                continue
+            rows.append({"text": txt, "size": round(size, 1),
+                         "x0": float(bbox[0]), "y0": float(bbox[1]), "y1": float(bbox[3])})
+    if not rows:
+        return []
+    rows.sort(key=lambda r: (round(r["y0"], 1), r["x0"]))
+
+    # 正文字号：按字符数加权的众数
+    weight = Counter()
+    for r in rows:
+        weight[r["size"]] += len(r["text"])
+    body = weight.most_common(1)[0][0] if weight else 12.0
+
+    # 常规行高与行距（取中位数，抗异常值）
+    heights = sorted(r["y1"] - r["y0"] for r in rows if r["y1"] > r["y0"])
+    med_h = heights[len(heights) // 2] if heights else body * 1.2
+    gaps = []
+    for i in range(1, len(rows)):
+        g = rows[i]["y0"] - rows[i - 1]["y1"]
+        if -1.0 <= g <= med_h * 2.0:
+            gaps.append(g)
+    gaps.sort()
+    med_gap = gaps[len(gaps) // 2] if gaps else 0.0
+    # 段间距阈值：显著大于常规行距
+    break_gap = max(med_gap + med_h * 0.55, med_gap * 2.2, med_h * 0.6)
+
+    # 切成段落组
+    groups: list[list[dict]] = []
+    for i, r in enumerate(rows):
+        if i == 0:
+            groups.append([r])
+            continue
+        prev = rows[i - 1]
+        size_jump = abs(r["size"] - prev["size"]) >= max(1.2, body * 0.14)
+        gap_break = (r["y0"] - prev["y1"]) >= break_gap
+        bullet = bool(BULLET_RE.match(r["text"]))
+        if size_jump or gap_break or bullet:
+            groups.append([r])
+        else:
+            groups[-1].append(r)
+
+    out: list[dict] = []
+    for g in groups:
+        texts = [x["text"] for x in g]
+        main_size = max(x["size"] for x in g)
+        ratio = (main_size / body) if body else 1.0
+        merged = clean_text("\n".join(texts))
+        flat = re.sub(r"\s+", "", merged)
+        if not flat:
+            continue
+
+        # 标题：字号明显大于正文且文字短
+        if len(flat) <= 46 and ratio >= 1.28:
+            lvl = 1 if ratio >= 1.70 else 2 if ratio >= 1.42 else 3
+            out.append({"type": f"h{lvl}", "text": flat[:120]})
+            continue
+
+        # 编号小标题（1.1 / 一、 / 第N章）
+        if SUBHEAD.match(merged) and len(flat) <= 40:
+            out.append({"type": "h3", "text": re.sub(r"\s+", " ", merged)[:120]})
+            continue
+
+        # 列表：组内每遇到项目符号/序号就另起一项（含换行续行）
+        if BULLET_RE.match(texts[0]):
+            items: list[str] = []
+            cur = ""
+            for t in texts:
+                if BULLET_RE.match(t):
+                    if cur.strip():
+                        items.append(cur.strip())
+                    cur = BULLET_RE.sub("", t).strip()
+                else:
+                    cur += t.strip()
+            if cur.strip():
+                items.append(cur.strip())
+
+            # 同一行里用 " - ✅" / " - ✔" 等分隔的多条，拆开
+            split_items: list[str] = []
+            for it in items:
+                parts = INLINE_BULLET.split(it)
+                split_items.extend(x.strip() for x in parts if x.strip())
+            for it in split_items:
+                out.append({"type": "p", "text": it, "_no_merge": True, "_list": True})
+            continue
+        if len(g) == 1 and BULLET_RE.match(merged):
+            item = BULLET_RE.sub("", merged).strip()
+            out.append({"type": "p", "text": item or merged, "_no_merge": True, "_list": True})
+            continue
+
+        # 普通段落：组内各行拼接（中文不加空格）
+        joined = ""
+        for t in texts:
+            t = t.strip()
+            if not t:
+                continue
+            if not joined:
+                joined = t
+            elif re.search(r"[A-Za-z0-9]$", joined) and re.match(r"^[A-Za-z0-9]", t):
+                joined += " " + t
+            else:
+                joined += t
+        if joined:
+            out.append({"type": "p", "text": joined})
+
+    # 连续的短段落（每段 <= 34 字，连续 >= 3 个）视为条目列表 → 紧凑排版
+    i = 0
+    while i < len(out):
+        if out[i].get("type") != "p" or out[i].get("_list"):
+            i += 1
+            continue
+        j = i
+        while (j < len(out) and out[j].get("type") == "p"
+               and len(re.sub(r"\s+", "", out[j].get("text") or "")) <= 34):
+            j += 1
+        if j - i >= 3:
+            for k in range(i, j):
+                out[k]["_list"] = True
+                out[k]["_no_merge"] = True
+        i = max(j, i + 1)
+
+    return out
+
+
+def _pdf_tables(page) -> list[tuple[str, dict]]:
+    """用 PyMuPDF 的表格识别抓表格，转成 HTML，并返回其包围盒。"""
+    out: list[tuple[str, dict]] = []
+    try:
+        tabs = page.find_tables()
+    except Exception:
+        return out
+    for t in (tabs.tables or []):
+        try:
+            rows = t.extract()
+        except Exception:
+            continue
+        rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in rows if r]
+        if len(rows) < 2 or len(rows[0]) < 2:
+            continue
+        head, body = rows[0], rows[1:]
+        html = ["<table><thead><tr>"]
+        html += [f"<th>{_esc_html(c)}</th>" for c in head]
+        html.append("</tr></thead><tbody>")
+        for r in body:
+            html.append("<tr>" + "".join(f"<td>{_esc_html(c)}</td>" for c in r) + "</tr>")
+        html.append("</tbody></table>")
+        bb = getattr(t, "bbox", None)
+        box = {"x0": 0, "y0": 0, "x1": 0, "y1": 0}
+        if bb is not None:
+            try:
+                box = {"x0": float(bb.x0), "y0": float(bb.y0),
+                       "x1": float(bb.x1), "y1": float(bb.y1)}
+            except Exception:
+                try:
+                    box = {"x0": float(bb[0]), "y0": float(bb[1]),
+                           "x1": float(bb[2]), "y1": float(bb[3])}
+                except Exception:
+                    pass
+        out.append(("".join(html), box))
+    return out
+
+
+def _esc_html(s: str) -> str:
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _in_bbox(line_bbox, boxes) -> bool:
+    """判断一行文字是否落在某个表格区域内。"""
+    if not boxes:
+        return False
+    ly = (line_bbox[1] + line_bbox[3]) / 2
+    lx = (line_bbox[0] + line_bbox[2]) / 2
+    for b in boxes:
+        if b["x0"] - 2 <= lx <= b["x1"] + 2 and b["y0"] - 2 <= ly <= b["y1"] + 2:
+            return True
+    return False
+
+
+INLINE_BULLET = re.compile(r"\s+-\s+(?=[✅✔☑❌⚠🔥⚡💡📌🎯🚀])")
+BULLET_RE = re.compile(r"^\s*(?:[-•·*✅✔►▸→●○▪]|\(?\d{1,2}[.)、）]|[（(]\d{1,2}[）)]|[a-zA-Z][.)])\s*")
+SUBHEAD = re.compile(
+    r"^(?:\d+(?:\.\d+)+|[一二三四五六七八九十]+[、.]|第[一二三四五六七八九十百零\d]+[章节讲篇部]"
+    r"|[（(][一二三四五六七八九十\d]+[）)])\s*\S")
+SENT_END = re.compile(r"[。！？；：!?;:.…）)】》”\"\']$")
+LIST_MARK_ONLY = re.compile(r"^([-•·*]|\d+[.)、]|[（(]\d+[）)]|\(?[a-zA-Z][.)])$")
+
+
+def _merge_paragraphs(blocks: list[dict]) -> list[dict]:
+    """合并被 PDF 拆碎的段落。
+
+    规则：
+      1. 前一段不以句末标点结尾 → 与下一段拼接
+      2. 孤立的列表序号（"1." "2."）丢弃或与后续合并
+      3. 页码锚点（h4）不参与合并，但会打断合并链
+      4. 标题不参与合并
+    """
+    out: list[dict] = []
+    buf = ""
+    buf_meta: dict = {}
+
+    def flush():
+        nonlocal buf, buf_meta
+        if buf.strip():
+            item = {"type": "p", "text": buf.strip()}
+            item.update(buf_meta)
+            out.append(item)
+        buf = ""
+        buf_meta = {}
+
+    for b in blocks:
+        t = b.get("type")
+        txt = (b.get("text") or "").strip()
+
+        if t != "p":
+            flush()
+            out.append(b)
+            continue
+
+        if not txt:
+            continue
+
+        # 孤立的列表符号：丢弃（真正内容在后续块）
+        if LIST_MARK_ONLY.match(txt):
+            flush()
+            continue
+
+        # 带标记的块（列表项 / 小标题）：原样保留，不参与合并
+        if b.get("_no_merge") or b.get("_list"):
+            flush()
+            item = {"type": "p", "text": txt}
+            for k in ("_list", "_no_merge"):
+                if b.get(k):
+                    item[k] = True
+            out.append(item)
+            continue
+
+        if not buf:
+            buf = txt
+            continue
+
+        if not buf:
+            buf = txt
+            continue
+
+        # 前一段已完整收尾 → 另起一段
+        if SENT_END.search(buf):
+            flush()
+            buf = txt
+            continue
+
+        # 否则拼接（中文不加空格；西文之间补空格）
+        if re.search(r"[A-Za-z0-9]$", buf) and re.match(r"^[A-Za-z0-9]", txt):
+            buf += " " + txt
+        else:
+            buf += txt
+
+        # 拼得过长时收一段，避免出现巨型段落
+        if len(buf) > 800:
+            flush()
+
+    flush()
+    return out
+
+
 def parse_pdf(path: str, ocr_limit: int = 30) -> dict:
     doc = fitz.open(path)
     pages: list[tuple[int, str]] = []
@@ -157,22 +446,44 @@ def parse_pdf(path: str, ocr_limit: int = 30) -> dict:
     author = (doc.metadata or {}).get("author") or ""
     if author:
         meta["author"] = author
+
     for i, page in enumerate(doc):
         text = clean_text(page.get_text("text"))
+        used_ocr = False
         if len(text) < 40 and ocr_used < ocr_limit:
             pix = page.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
             ocr_text = clean_text(_ocr_image(pix.tobytes("png")))
             if len(ocr_text) > len(text):
                 text = ocr_text
                 ocr_used += 1
+                used_ocr = True
         pages.append((i + 1, text))
-        blocks.append({"type": "h3", "text": f"第 {i + 1} 页"})
-        if text:
+
+        # 页码锚点（供检索跳转定位）
+        blocks.append({"type": "h4", "text": f"第 {i + 1} 页", "_page": i + 1})
+
+        if used_ocr or not text:
+            for para in (text or "").split("\n"):
+                para = para.strip()
+                if para:
+                    blocks.append({"type": "p", "text": para})
+            continue
+
+        tables = _pdf_tables(page)
+        boxes = [t[1] for t in tables]
+        page_blocks = _pdf_blocks_from_dict(page, exclude_boxes=boxes)
+        if page_blocks or tables:
+            blocks.extend(page_blocks)
+            for html, _b in tables:
+                blocks.append({"type": "table", "html": html})
+        else:
             for para in text.split("\n"):
                 para = para.strip()
                 if para:
                     blocks.append({"type": "p", "text": para})
+
     doc.close()
+    blocks = _merge_paragraphs(blocks)
     meta["ocr_pages"] = ocr_used
     return {"pages": pages, "blocks": blocks, "meta": meta, "ocr": 1 if ocr_used else 0}
 

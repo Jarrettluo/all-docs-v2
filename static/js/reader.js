@@ -64,7 +64,8 @@
   function renderReflow(d, highlightQ) {
     var blocks = d.blocks && d.blocks.length ? d.blocks : [];
     var body = document.createElement('div');
-    body.className = 'doc-body';
+    body.className = 'doc-body yue';
+    body.lang = 'zh';
     body.id = 'docBody';
 
     // 文档头部：只留标题（其余信息在顶栏与侧栏）
@@ -116,26 +117,44 @@
     }
     blocks.forEach(function (b) {
       var t = b.type || 'p';
-      if (t === 'h1' || t === 'h2' || t === 'h3') {
+      if (t === 'h1' || t === 'h2' || t === 'h3' || t === 'h4') {
         var txt = (b.text || '').trim();
-        if (txt && txt === lastHead) return;
+        if (!txt) return;
+        if (txt === lastHead) return;
         lastHead = txt;
+
+        // 页锚点：不渲染成可见标题，只插入不可见的定位点
+        var pm = txt.match(/^第\s*(\d+)\s*页$/);
+        if (pm || b._page) {
+          var pgNo = b._page || (pm && pm[1]);
+          var anchor = document.createElement('span');
+          anchor.id = 'pg-' + pgNo;
+          anchor.className = 'pg-anchor';
+          anchor.setAttribute('data-page', pgNo);
+          anchor.setAttribute('aria-hidden', 'true');
+          body.appendChild(anchor);
+          return;
+        }
+
         var lvl = t === 'h1' ? 1 : t === 'h2' ? 2 : 3;
         var el = document.createElement('h' + Math.min(lvl + 1, 4));
         var id = 'sec-' + (h1n + 1) + '-' + (h2n + 1);
         if (lvl === 1) h1n++;
         if (lvl === 2) h2n++;
         el.id = id;
-        // PDF “第 N 页”标题锚点，供检索跳转使用
-        var pm = txt.match(/^第\s*(\d+)\s*页$/);
-        if (pm) el.setAttribute('data-page', pm[1]);
         el.textContent = txt;
         el.setAttribute('data-lvl', lvl);
         body.appendChild(el);
       } else if (t === 'table') {
-        var wrap = document.createElement('div');
-        wrap.innerHTML = b.html || '';
-        if (wrap.firstChild) body.appendChild(wrap.firstChild);
+        var holder = document.createElement('div');
+        holder.innerHTML = b.html || '';
+        var tbl = holder.querySelector('table');
+        if (tbl) {
+          var wrap = document.createElement('div');
+          wrap.className = 'block-table';
+          wrap.appendChild(tbl);
+          body.appendChild(wrap);
+        }
         lastHead = '';
       } else if (t === 'img') {
         // 图片暂不内联
@@ -144,14 +163,15 @@
         if (!txtp) return;
         if (txtp === lastHead) return;
         var p = document.createElement('p');
+        if (b._list) p.className = 'li';
         p.appendChild(highlight(txtp));
         body.appendChild(p);
         lastHead = '';
       }
     });
 
-    // 为页标题建立 pg-N 锚点
-    $$('h4[data-page], h3[data-page], h2[data-page]', body).forEach(function (h) {
+    // 页锚点已在上面直接写入，这里只需补漏
+    $$('[data-page]', body).forEach(function (h) {
       var pg = h.getAttribute('data-page');
       if (pg && !document.getElementById('pg-' + pg)) h.id = 'pg-' + pg;
     });

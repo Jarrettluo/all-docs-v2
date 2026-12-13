@@ -24,14 +24,34 @@
   --mw: 34em;
   --top-h: 58px;
   --side-w: 268px;
+
+  /* yue.css 变量映射（中文可读排版） */
+  --yue-f-base: var(--serif);
+  --yue-f-heading: var(--serif);
+  --yue-f-text: var(--sans);
+  --yue-f-quote: var(--serif);
+  --yue-f-mono: var(--mono);
+  --yue-c-strong: var(--ink);
+  --yue-c-light: var(--ink-4);
+  --yue-c-accent: var(--accent);
+  --yue-c-divider: var(--line-2);
+  --yue-c-tr: var(--line);
+  --syntax-text: var(--ink);
+  --syntax-pre-bg: var(--bg);
+  --syntax-cap-bg: var(--line);
 }
 
 /* 主题 */
-body.theme-sepia { --bg: #f2ead9; --paper: #f8f1e0; --ink: #2a2419; --ink-2: #4a4130; --line: #ddd1b8; }
+body.theme-sepia {
+  --bg: #f2ead9; --paper: #f8f1e0; --ink: #2a2419; --ink-2: #4a4130; --line: #ddd1b8;
+  --yue-c-divider: #cbbfa4; --yue-c-tr: #ddd1b8;
+}
 body.theme-dark {
   --bg: #12110d; --paper: #1a1813; --ink: #e8e2d4; --ink-2: #c0b9a8; --ink-3: #8e8675; --ink-4: #6a6354;
   --line: #2b281f; --line-2: #3a362a; --accent: #d96a54; --accent-wash: #2a1d18;
   --ui-bg: rgba(22, 21, 16, .9);
+  --yue-c-divider: #3a362a; --yue-c-tr: #2b281f;
+  --syntax-pre-bg: #221f18; --syntax-cap-bg: #2b281f;
 }
 
 * { box-sizing: border-box; }
@@ -241,6 +261,14 @@ body.mode-original .paper::before { display: none; }
 }
 .doc-body pre code { background: transparent; border: 0; padding: 0; }
 
+/* 页锚点：不可见，仅供检索跳转定位 */
+.pg-anchor {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  scroll-margin-top: calc(var(--top-h) + 16px);
+}
+
 /* 文档标题（只留标题，其余交给顶栏/侧栏） */
 .doc-hero { margin-bottom: 2em; padding-bottom: 1.1em; border-bottom: 1px solid var(--line); }
 .doc-hero h1 {
@@ -392,4 +420,172 @@ body.mode-original .paper::before { display: none; }
   .rd-main { margin: 0; padding: 0; }
   .paper { box-shadow: none; border: 0; max-width: none; padding: 0; }
   .doc-body { font-size: 11pt; }
+}
+
+/* ==========================================================================
+   yue.css 中文排版增强（来自 typlog/yue.css，MIT）
+   采用它的排版决策，但用我们的主题配色变量；写在最后以覆盖上面同优先级规则
+   ========================================================================== */
+
+/* 标题：yue 的垂直节奏，去掉分隔线，改用留白分组 */
+.doc-body.yue h2 {
+  font-size: 1.42em;
+  margin: 1.7em 0 .4em;
+  padding-bottom: 0;
+  border-bottom: 0;
+  line-height: 1.45;
+}
+.doc-body.yue h3 {
+  font-size: 1.17em;
+  margin: 1.62em 0 1em;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.doc-body.yue h4 {
+  font-size: 1em;
+  margin: 1.4em 0 .8em;
+  color: var(--ink-2);
+}
+
+/* 正文：yue 的行内节奏（保留中文首行缩进） */
+.doc-body.yue p {
+  margin: 0 0 1.12em;
+}
+.doc-body.yue p + p { text-indent: 2em; }
+
+/* 强调：中文用着重号，西文保持斜体（yue 的 :lang(zh) 规则） */
+.doc-body.yue em {
+  font-style: normal;
+  text-emphasis: filled dot var(--ink-4);
+  text-emphasis-position: under right;
+  -webkit-text-emphasis: filled dot var(--ink-4);
+  -webkit-text-emphasis-position: under right;
+}
+
+/* 列表：yue 的缩进与行距 */
+.doc-body.yue ul,
+.doc-body.yue ol {
+  margin: 0 0 1.4em 6px;
+  padding-left: 1.4em;
+}
+.doc-body.yue li { margin-bottom: .2em; }
+
+/* 引用：左侧粗条 + 大引号（yue 的经典样式） */
+.doc-body.yue blockquote {
+  position: relative;
+  margin: 0 0 1.64em;
+  padding: 2.2em 1em .1em 1.2em;
+  font-size: 1.05em;
+  font-family: var(--serif);
+  color: var(--ink-2);
+  border-left: 4px solid var(--accent);
+  background: transparent;
+  border-radius: 0;
+}
+.doc-body.yue blockquote::before {
+  content: "\201C";
+  position: absolute;
+  top: -.1em;
+  left: .35em;
+  color: var(--accent);
+  font: 700 2.6em/1 "Times New Roman", Georgia, serif;
+  opacity: .55;
+}
+.doc-body.yue blockquote p { margin: .5em 0; text-indent: 0; }
+
+/* 分隔线：短而粗（yue 的视觉节奏） */
+.doc-body.yue hr {
+  width: 90%;
+  max-width: 100px;
+  border: 0;
+  border-top: 5px solid var(--line-2);
+  margin: 2.4em auto;
+}
+
+/* 表格：无竖线，只用行底分隔（更接近印刷品） */
+.doc-body.yue .block-table { overflow: auto; margin: 1.5em 0; }
+.doc-body.yue .block-table table {
+  width: 100%;
+  max-width: 100%;
+  display: table;
+  border-collapse: collapse;
+  border-spacing: 0;
+  margin-bottom: 0;
+  font-size: .95em;
+  font-family: var(--sans);
+}
+.doc-body.yue .block-table th,
+.doc-body.yue .block-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.doc-body.yue .block-table thead tr { border-bottom: 2px solid var(--line-2); }
+.doc-body.yue .block-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body.yue .block-table tbody tr:nth-child(even) td { background: transparent; }
+
+/* 行内代码与代码块：yue 更像正文里的注记 */
+.doc-body.yue code {
+  font-family: var(--mono);
+  font-size: .86em;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 0;
+}
+.doc-body.yue pre {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 0;
+  border-radius: 6px;
+  padding: 1em 1.2em;
+  font-size: .86em;
+  line-height: 1.65;
+}
+.doc-body.yue pre code { background: transparent; padding: 0; font-weight: 400; }
+
+/* 图片与图注 */
+.doc-body.yue figure { margin: 1.6em 0; }
+.doc-body.yue figcaption {
+  margin-top: 6px;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--ink-4);
+}
+
+/* 条目列表：紧凑行距，首行不缩进 */
+.doc-body.yue p.li {
+  text-indent: 0;
+  margin-bottom: .35em;
+  padding-left: 1.1em;
+  position: relative;
+}
+.doc-body.yue p.li::before {
+  content: "";
+  position: absolute;
+  left: .15em;
+  top: .82em;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--ink-4);
+  opacity: .55;
+}
+.doc-body.yue p.li + p:not(.li) { margin-top: 1em; }
+
+/* 检索高亮：保持在最上层的可见性（不被 yue 规则影响） */
+.doc-body.yue mark {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  padding: 0 2px;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.dark .doc-body.yue mark, body.theme-dark .doc-body.yue mark {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: #ffd9cf;
 }
