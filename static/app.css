@@ -773,6 +773,29 @@ body.has-bulk .tabbar { bottom: 74px; }
 
 @media (max-width: 860px) {
   :root { --topbar-h: 56px; }
+
+  /* 页头收敛为「标题 + 计数」一行 + 右侧图标组，不再让图标单独占一行 */
+  .page-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title tools"
+      "meta  meta";
+    align-items: center;
+    gap: 2px 10px;
+    padding: 16px 0 10px;
+  }
+  .page-head h1 { grid-area: title; font-size: 20px; }
+  .page-meta { grid-area: meta; font-size: 12px; }
+  .head-tools {
+    grid-area: tools;
+    margin-left: 0; width: auto; min-width: 0;
+    justify-content: flex-end;
+    flex-wrap: nowrap; gap: 2px;
+    overflow: visible;
+  }
+  .head-tools > * { flex: 0 0 auto; }
+  .head-tools .icon-btn { width: 32px; height: 32px; }
   .only-mobile { display: inline-flex; }
   .shell { display: block; padding: 0 16px; }
   .sidebar {

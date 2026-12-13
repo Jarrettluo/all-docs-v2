@@ -514,8 +514,16 @@
       return;
     }
 
+    // 只有一个分组、且该分组正是当前筛选值 → 省略组头，避免与筛选芯片重复
+    var activeFilter = state[state.group] || '';
+    var singleGroup = r.groups && r.groups.length === 1 &&
+      activeFilter && r.groups[0].key === activeFilter;
+
     var html = '';
-    if (r.groups && r.groups.length) {
+    if (singleGroup) {
+      // 用 r.docs（完整页数据）而不是 groups[0].docs（后端截断到 24 条）
+      html += '<div class="docs-grid">' + r.docs.map(docCard).join('') + '</div>';
+    } else if (r.groups && r.groups.length) {
       html += r.groups.map(function (g) {
         return '<div class="group"><button class="group-head" data-gkey="' + esc(g.key) + '">' +
           '<span class="g-name">' + esc(g.label) + '</span>' +
