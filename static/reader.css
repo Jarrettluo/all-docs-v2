@@ -15,8 +15,11 @@
   --accent-wash: #f7ebe6;
   --ui: #2a2b28;
   --ui-bg: rgba(250, 248, 243, .88);
-  --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
-  --sans: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  /* 宋体优先：Safari 对 CJK 字形回退不可靠，纯拉丁字体放前面会让中文变黑体 */
+  --serif: "Songti SC", STSong, "Noto Serif SC", "Noto Serif CJK SC",
+           "Source Han Serif SC", "SimSun", Songti, ui-serif, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --mono: "SF Mono", Menlo, Consolas, monospace;
 
   --fs: 17px;
@@ -57,7 +60,11 @@ body.theme-dark {
 * { box-sizing: border-box; }
 a { color: inherit; text-decoration: none; }
 html {
-  -webkit-text-size-adjust: 100%; scroll-behavior: smooth;
+  /* 锁定字号缩放，避免微信「字体大小」放大正文扰乱排版 */
+  -webkit-text-size-adjust: 100% !important;
+  -moz-text-size-adjust: 100% !important;
+  text-size-adjust: 100% !important;
+  scroll-behavior: smooth;
   /* iOS Safari 必须锁 html，否则超宽内容会导致整页横滑 */
   overflow-x: hidden; max-width: 100%;
 }
@@ -99,7 +106,7 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 
 .rd-titlewrap { min-width: 0; flex: 1; }
 .rd-titlewrap h1 {
-  font-family: var(--serif); font-size: 15.5px; font-weight: 600; margin: 0;
+  font-family: var(--serif); font-size: 15.5px; font-weight: 700; margin: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35;
 }
 .rd-titlewrap p {
@@ -241,7 +248,7 @@ body.mode-original .paper::before { display: none; }
   hyphens: auto;
 }
 .doc-body h1, .doc-body h2, .doc-body h3, .doc-body h4 {
-  font-family: var(--serif); font-weight: 600; line-height: 1.4;
+  font-family: var(--serif); font-weight: 700; line-height: 1.4;
   margin: 2.1em 0 .7em; text-align: left; scroll-margin-top: calc(var(--top-h) + 20px);
 }
 .doc-body h1 { font-size: 1.62em; letter-spacing: .01em; }

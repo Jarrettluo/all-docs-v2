@@ -20,8 +20,12 @@
   --shadow-sm: 0 1px 2px rgba(40, 34, 22, .05), 0 2px 8px rgba(40, 34, 22, .04);
   --shadow-md: 0 2px 6px rgba(40, 34, 22, .06), 0 12px 32px rgba(40, 34, 22, .08);
   --shadow-lg: 0 8px 24px rgba(40, 34, 22, .10), 0 32px 64px rgba(40, 34, 22, .12);
-  --sans: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  /* 衬线体：宋体必须排第一。Safari 对 CJK 的字形回退不可靠，
+     前面放纯拉丁字体（如 ui-serif）会让中文掉回系统黑体。 */
+  --serif: "Songti SC", STSong, "Noto Serif SC", "Noto Serif CJK SC",
+           "Source Han Serif SC", "SimSun", Songti, ui-serif, Georgia, serif;
   --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --r-sm: 6px;
   --r-md: 10px;
@@ -56,7 +60,11 @@
   min-width: 0;
 }
 html {
-  -webkit-text-size-adjust: 100%;
+  /* 锁定字号缩放：微信/iOS 调「字体大小」时不放大页面文字，
+     否则按钮、卡片会被撑破。所有字号一律用 px，不使用 rem/em。 */
+  -webkit-text-size-adjust: 100% !important;
+  -moz-text-size-adjust: 100% !important;
+  text-size-adjust: 100% !important;
   /* iOS Safari 必须同时锁 html，否则内容超宽时整页可横滑 */
   overflow-x: hidden;
   max-width: 100%;
@@ -81,7 +89,7 @@ body {
 }
 [data-theme="dark"] .grain { opacity: .15; mix-blend-mode: screen; }
 
-h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: .01em; margin: 0; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 700; letter-spacing: .01em; margin: 0; }
 a { color: inherit; text-decoration: none; }
 button { font-family: inherit; cursor: pointer; }
 mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 600; padding: 0 1px; border-radius: 2px; }
@@ -266,7 +274,7 @@ body.slim-side .side-empty { display: none; }
   pointer-events: none;
 }
 .dz-title {
-  font-family: var(--serif); font-size: 20px; font-weight: 600;
+  font-family: var(--serif); font-size: 20px; font-weight: 700;
   margin: 16px 0 6px; color: var(--cinnabar);
 }
 .dz-hint { font-size: 12.5px; color: var(--ink-3); margin: 0; }
@@ -484,7 +492,7 @@ body.pick-mode .doc-meta { padding-right: 26px; }
 }
 .doc-body { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
 .doc-title {
-  font-family: var(--serif); font-size: 14px; line-height: 1.45; font-weight: 600;
+  font-family: var(--serif); font-size: 14px; line-height: 1.45; font-weight: 700;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .doc-meta {
@@ -510,7 +518,7 @@ body.pick-mode .doc-meta { padding-right: 26px; }
   background: transparent; border: 0; padding: 0 0 12px; text-align: left; color: inherit;
 }
 .group-head:hover .g-name { color: var(--cinnabar); }
-.g-name { font-family: var(--serif); font-size: 16.5px; font-weight: 600; transition: color .15s; }
+.g-name { font-family: var(--serif); font-size: 16.5px; font-weight: 700; transition: color .15s; }
 .g-count { font-family: var(--mono); font-size: 11px; color: var(--ink-4); }
 .g-more { margin-left: auto; font-size: 12px; color: var(--ink-4); }
 .group-head:hover .g-more { color: var(--cinnabar); }
@@ -563,19 +571,19 @@ body.density-list .group-docs {
 /* Tabler 格式图标在文件轮廓里带类型字样，20px 以下会糊，这里放大并放宽描边 */
 .dr-icon svg { width: 20px; height: 20px; }
 /* 按格式给图标上色，一眼能分辨文件类型 */
-.dr-icon.k-pdf   { color: #c0392b; }
-.dr-icon.k-word  { color: #2b579a; }
-.dr-icon.k-excel { color: #217346; }
-.dr-icon.k-ppt   { color: #c0501e; }
+.dr-icon.k-pdf   { color: #c62828; }   /* 正红 */
+.dr-icon.k-word  { color: #1565c0; }   /* 蓝 */
+.dr-icon.k-excel { color: #2e7d32; }   /* 绿 */
+.dr-icon.k-ppt   { color: #ef6c00; }   /* 橙（与 PDF 红拉开） */
 .dr-icon.k-text  { color: var(--ink-3); }
-.dr-icon.k-image { color: #7a4fa3; }
+.dr-icon.k-image { color: #7b1fa2; }   /* 紫 */
 .dr-icon.k-other { color: var(--ink-4); }
 .dr-main {
   flex: 1 1 auto; min-width: 0;
   display: flex; align-items: baseline; gap: 10px; overflow: hidden;
 }
 .dr-title {
-  font-family: var(--serif); font-size: 14px; font-weight: 600; line-height: 1.45;
+  font-family: var(--serif); font-size: 14px; font-weight: 700; line-height: 1.45;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto;
 }
 .dr-snip {
@@ -696,7 +704,7 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
 .d-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .d-cover .doc-glyph { font-size: 20px; }
 .d-titlewrap { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.d-title { font-family: var(--serif); font-size: 19px; line-height: 1.4; font-weight: 600; }
+.d-title { font-family: var(--serif); font-size: 19px; line-height: 1.4; font-weight: 700; }
 .d-facts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--ink-4); font-family: var(--mono); }
 .d-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
 
@@ -978,7 +986,7 @@ body.has-bulk .tabbar { bottom: 74px; }
   }
 
   .fp-title {
-    display: block; font-family: var(--serif); font-size: 16px; font-weight: 600;
+    display: block; font-family: var(--serif); font-size: 16px; font-weight: 700;
     margin: 6px 0 16px; text-align: center; color: var(--ink);
   }
   .fp-close {
