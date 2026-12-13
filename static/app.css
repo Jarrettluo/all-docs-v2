@@ -694,6 +694,13 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
 .upitem .u-state { font-size: 11.5px; color: var(--ink-3); }
 .upitem .u-bar { width: 48px; height: 3px; background: var(--paper-3); border-radius: 2px; overflow: hidden; }
 .upitem .u-bar i { display: block; height: 100%; background: var(--cinnabar); width: 0; transition: width .2s; }
+/* 上传状态：失败行可辨识，成功后转绿 */
+.upitem.is-err { background: color-mix(in srgb, #c62828 5%, transparent); }
+.upitem.is-err .u-state { color: #c62828; max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upitem.is-err .u-bar i { background: #c62828; }
+.upitem.is-ok .u-state, .upitem.is-dup .u-state { color: #2e7d32; }
+.upitem.is-ok .u-bar i { background: #2e7d32; }
+.upitem.is-busy .u-state { color: var(--cinnabar); }
 
 .sheet-foot {
   padding: 14px 22px; border-top: 1px solid var(--line);

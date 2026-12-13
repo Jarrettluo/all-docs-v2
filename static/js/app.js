@@ -619,71 +619,149 @@
     });
     input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
 
+    var uidSeq = 0;
+    var uploading = false;
+
     function addFiles(list) {
       Array.prototype.forEach.call(list, function (f) {
-        if (state.files.some(function (x) { return x.name === f.name && x.size === f.size; })) return;
-        state.files.push(f);
+        if (state.files.some(function (x) {
+          return x.f.name === f.name && x.f.size === f.size;
+        })) return;
+        // 0 字节 = iOS「文件」App 里的 iCloud 占位符未下载，或本身就是空文件
+        var empty = !f.size;
+        state.files.push({
+          f: f, uid: ++uidSeq, pct: 0,
+          status: empty ? 'err' : 'idle',
+          msg: empty ? '空文件，先到「文件」App 下载' : ''
+        });
       });
       renderUpList();
     }
     uploadAddFiles = addFiles;   // 供全局拖拽调用
+
+    function rowHtml(x, i) {
+      var pct = Math.round((x.pct || 0) * 100);
+      var stateText = {
+        idle: '待上传', busy: '上传中 ' + pct + '%',
+        ok: '已入库', dup: '重复，已跳过', err: (x.msg || '失败')
+      }[x.status] || '待上传';
+      return '<div class="upitem is-' + x.status + '" data-uid="' + x.uid + '">' +
+        '<span class="u-name" title="' + esc(x.f.name) + '">' + esc(x.f.name) + '</span>' +
+        '<span class="u-bar"><i style="width:' + pct + '%"></i></span>' +
+        '<span class="u-size">' + fmtSize(x.f.size) + '</span>' +
+        '<span class="u-state">' + esc(stateText) + '</span>' +
+        '<button class="iconbtn" data-rm="' + x.uid + '" aria-label="移除" ' +
+        'style="width:24px;height:24px;font-size:15px">×</button></div>';
+    }
+
     function renderUpList() {
-      $('#upList').innerHTML = state.files.map(function (f, i) {
-        return '<div class="upitem" data-i="' + i + '"><span class="u-name">' + esc(f.name) + '</span>' +
-          '<span class="u-bar"><i></i></span>' +
-          '<span class="u-size">' + fmtSize(f.size) + '</span>' +
-          '<span class="u-state">待上传</span>' +
-          '<button class="iconbtn" data-rm="' + i + '" aria-label="移除" style="width:24px;height:24px;font-size:15px">×</button></div>';
-      }).join('');
-      $('#btnDoUpload').disabled = !state.files.length;
-      $('#upHint').textContent = state.files.length ? state.files.length + ' 个文件' : '支持批量拖入';
+      $('#upList').innerHTML = state.files.map(rowHtml).join('');
+      $('#btnDoUpload').disabled = !state.files.length || uploading;
+      var n = state.files.length;
+      var bad = state.files.filter(function (x) { return x.status === 'err' && !x.msg.match(/空文件/); }).length;
+      $('#upHint').textContent = n ? (n + ' 个文件' + (bad ? '，' + bad + ' 个上次失败可重试' : '')) : '支持批量拖入';
       $$('[data-rm]', $('#upList')).forEach(function (b) {
         b.addEventListener('click', function () {
-          state.files.splice(Number(b.getAttribute('data-rm')), 1);
+          if (uploading) return;
+          var id = Number(b.getAttribute('data-rm'));
+          state.files = state.files.filter(function (x) { return x.uid !== id; });
           renderUpList();
         });
       });
     }
 
-    $('#btnDoUpload').addEventListener('click', function () {
-      if (!state.files.length) return;
-      var fd = new FormData();
-      state.files.forEach(function (f) { fd.append('files', f); });
-      fd.append('family', $('#upFamily').value.trim());
-      fd.append('batch', $('#upBatch').value.trim());
-      fd.append('tags', $('#upTags').value.trim());
+    function setRow(x) {
+      var el = $('.upitem[data-uid="' + x.uid + '"]');
+      if (!el) return;
+      var pct = Math.round((x.pct || 0) * 100);
+      el.className = 'upitem is-' + x.status;
+      var bar = el.querySelector('.u-bar i');
+      if (bar) bar.style.width = pct + '%';
+      var st = el.querySelector('.u-state');
+      if (st) st.textContent = {
+        idle: '待上传', busy: '上传中 ' + pct + '%',
+        ok: '已入库', dup: '重复，已跳过', err: (x.msg || '失败')
+      }[x.status] || '';
+    }
+
+    // 单文件上传：一个失败不影响其他，返回 {id} / {duplicate} / 抛错
+    function uploadOne(x) {
+      return new Promise(function (resolve, reject) {
+        var fd = new FormData();
+        fd.append('files', x.f);
+        fd.append('family', $('#upFamily').value.trim());
+        fd.append('batch', $('#upBatch').value.trim());
+        fd.append('tags', $('#upTags').value.trim());
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', PREFIX + '/api/upload');
+        xhr.timeout = 600000;
+        xhr.upload.onprogress = function (e) {
+          if (e.lengthComputable) { x.pct = e.loaded / e.total; setRow(x); }
+        };
+        xhr.onload = function () {
+          if (xhr.status < 200 || xhr.status >= 300) {
+            return reject(new Error('服务器 ' + xhr.status));
+          }
+          try {
+            var j = JSON.parse(xhr.responseText);
+            var r = (j.data && j.data.files && j.data.files[0]) || {};
+            if (r.error) return reject(new Error(String(r.error).slice(0, 40)));
+            if (!r.id) return reject(new Error('返回异常'));
+            resolve(r);
+          } catch (e) { reject(new Error('返回异常')); }
+        };
+        xhr.onerror = function () { reject(new Error('网络中断')); };
+        xhr.ontimeout = function () { reject(new Error('超时')); };
+        xhr.send(fd);
+      });
+    }
+
+    $('#btnDoUpload').addEventListener('click', async function () {
+      if (!state.files.length || uploading) return;
+      uploading = true;
       var btn = $('#btnDoUpload');
       btn.disabled = true; btn.textContent = '上传中…';
 
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', PREFIX + '/api/upload');
-      xhr.upload.onprogress = function (e) {
-        if (e.lengthComputable) {
-          $$('.upitem', $('#upList')).forEach(function (el) {
-            var bar = el.querySelector('.u-bar i');
-            if (bar) bar.style.width = (e.loaded / e.total * 100) + '%';
-          });
+      var ok = 0, dup = 0, fail = 0;
+      // 逐个上传：iOS 上并发多个大文件容易整批崩，且能逐条报告失败原因
+      for (var i = 0; i < state.files.length; i++) {
+        var x = state.files[i];
+        if (x.status === 'ok' || x.status === 'dup') continue;
+        if (!x.f.size) {  // 空文件不再发送，避免拖垮整批
+          x.status = 'err'; x.msg = '空文件，先到「文件」App 下载';
+          fail++; setRow(x); continue;
         }
-      };
-      xhr.onload = function () {
-        btn.textContent = '开始入库'; btn.disabled = false;
+        x.status = 'busy'; x.pct = 0; setRow(x);
         try {
-          var j = JSON.parse(xhr.responseText);
-          var files = (j.data && j.data.files) || [];
-          var ok = 0, dup = 0;
-          files.forEach(function (f) { if (f.duplicate) dup++; else if (f.id) ok++; });
-          toast('已入库 ' + ok + ' 个' + (dup ? '，跳过重复 ' + dup + ' 个' : ''));
-          state.files = [];
-          $('#upFamily').value = ''; $('#upBatch').value = ''; $('#upTags').value = '';
-          sheet.hidden = true;
-          setTimeout(function () { loadFacets(); refresh(); }, 900);
-        } catch (err) { toast('上传返回异常'); }
-      };
-      xhr.onerror = function () {
-        btn.textContent = '开始入库'; btn.disabled = false; toast('上传失败，请重试');
-      };
-      xhr.send(fd);
+          var r = await uploadOne(x);
+          if (r.duplicate) { x.status = 'dup'; dup++; } else { x.status = 'ok'; ok++; }
+        } catch (e) {
+          x.status = 'err'; x.msg = e.message || '失败'; fail++;
+        }
+        setRow(x);
+      }
+
+      uploading = false;
+      btn.textContent = '开始入库'; btn.disabled = false;
+
+      var parts = [];
+      if (ok) parts.push('已入库 ' + ok + ' 个');
+      if (dup) parts.push('跳过重复 ' + dup + ' 个');
+      if (fail) parts.push('失败 ' + fail + ' 个');
+      toast(parts.join('，') || '没有可上传的文件');
+
+      // 成功的清掉，失败的留在列表里方便重试
+      state.files = state.files.filter(function (x) {
+        return x.status === 'err';
+      });
+      renderUpList();
+      if (!fail) {
+        $('#upFamily').value = ''; $('#upBatch').value = ''; $('#upTags').value = '';
+        sheet.hidden = true;
+      }
+      if (ok || dup) setTimeout(function () { loadFacets(); refresh(); }, 600);
     });
+
     renderUpList();
   }
 
