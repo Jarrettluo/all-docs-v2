@@ -28,6 +28,8 @@ app.add_middleware(GZipMiddleware, minimum_size=1200)
 PUBLIC_EXACT = {
     "/login", "/api/login", "/api/logout", "/api/auth/state",
     "/favicon.ico", "/robots.txt", "/healthz",
+    # 连通性探针：不需要登录/Key，用来区分"网络到不了"和"鉴权失败"
+    "/api/agent/ping",
 }
 PUBLIC_PREFIX = ("/static/", "/s/", "/api/s/")
 
@@ -617,6 +619,22 @@ def public_base(request) -> str:
         host = os.environ.get("PUBLIC_HOST", "alldocs.tech")
     prefix = req_prefix(request)
     return f"{proto}://{host}{prefix}"
+
+
+@app.get("/api/agent/ping")
+def agent_ping(request: Request):
+    """连通性探针（无需鉴权）。
+
+    用途：调用方如果拿到 403/404 且文案不是本服务的（本服务鉴权失败是
+    401 + 中文提示），说明请求被中间的网关/WAF/出口策略拦掉了，根本没到
+    这里。浏览器直接打开这个地址，能看到 JSON 就说明链路是通的。
+    """
+    return out({
+        "service": "all-docs",
+        "ok": True,
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "note": "能返回本 JSON 说明请求已到达全文档服务；若你看到的是别的错误页，拦截发生在中间层",
+    })
 
 
 @app.get("/api/agent/info")
