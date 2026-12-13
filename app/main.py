@@ -169,10 +169,10 @@ async def upload(files: list[UploadFile] = File(default=[]),
 
 @app.get("/api/search")
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
-           tag: str = "", year: str = "", group: str = "family",
+           tag: str = "", year: str = "", group: str = "family", sort: str = "new",
            limit: int = 60, offset: int = 0):
     return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
-                               year=year, group=group, limit=limit, offset=offset))
+                               year=year, group=group, sort=sort, limit=limit, offset=offset))
 
 
 # ---------------- 阅读 ----------------

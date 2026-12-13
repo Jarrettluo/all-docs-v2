@@ -67,28 +67,11 @@
     body.className = 'doc-body';
     body.id = 'docBody';
 
-    // 文档头部
+    // 文档头部：只留标题（其余信息在顶栏与侧栏）
     var hero = document.createElement('header');
     hero.className = 'doc-hero';
-    var kicker = (d.doc_no || '') + (d.year ? (d.doc_no ? ' · ' : '') + d.year : '');
-    hero.innerHTML = '<p class="kicker">' + esc(kicker || KIND_LABEL[d.kind] || '文档') + '</p>' +
-      '<h1>' + esc(d.title) + '</h1>';
+    hero.innerHTML = '<h1>' + esc(d.title) + '</h1>';
     body.appendChild(hero);
-
-    // 元信息条
-    var metaBar = document.createElement('div');
-    metaBar.className = 'doc-meta-bar';
-    var facts = [];
-    if (d.family) facts.push(['专题', d.family]);
-    if (d.batch) facts.push(['批次', d.batch]);
-    if (d.page_count) facts.push(['页数', d.page_count + ' 页']);
-    if (d.char_count) facts.push(['字数', d.char_count.toLocaleString()]);
-    if ((d.tags || []).length) facts.push(['标签', d.tags.join(' / ')]);
-    facts.push(['入库', (d.created_at || '').slice(0, 10)]);
-    metaBar.innerHTML = facts.map(function (f) {
-      return '<span>' + esc(f[0]) + ' <b>' + esc(f[1]) + '</b></span>';
-    }).join('');
-    body.appendChild(metaBar);
 
     if (!blocks.length) {
       body.insertAdjacentHTML('beforeend',
@@ -233,14 +216,9 @@
   function buildHeroMeta(d) {
     var facts = [
       ['类型', KIND_LABEL[d.kind] || d.kind],
-      ['专题', d.family || '—'],
-      ['批次', d.batch || '—'],
-      ['编号', d.doc_no || '—'],
       ['页数', d.page_count ? d.page_count + ' 页' : '—'],
-      ['字数', d.char_count ? d.char_count.toLocaleString() : '—'],
       ['入库', (d.created_at || '').slice(0, 10)]
     ];
-    if (d.ocr) facts.push(['OCR', '已识别']);
     $('#rdFacts').innerHTML = facts.map(function (f) {
       return '<dt>' + esc(f[0]) + '</dt><dd title="' + esc(f[1]) + '">' + esc(f[1]) + '</dd>';
     }).join('');
@@ -566,7 +544,7 @@
       doc = d;
       document.title = d.title + ' · 全文档';
       $('#rdTitle').textContent = d.title;
-      var sub = [KIND_LABEL[d.kind] || d.kind, d.family, d.page_count ? d.page_count + ' 页' : '']
+      var sub = [KIND_LABEL[d.kind] || d.kind, d.page_count ? d.page_count + ' 页' : '']
         .filter(Boolean).join(' · ');
       $('#rdSub').textContent = sub;
       $('#btnDl').href = PREFIX + '/api/doc/' + d.id + '/download';

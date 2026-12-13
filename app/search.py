@@ -91,7 +91,7 @@ def _snippet(text: str, terms: list[str], width: int = 96) -> tuple[str, int]:
 
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
            tag: str = "", year: str = "", group: str = "family",
-           limit: int = 60, offset: int = 0) -> dict:
+           sort: str = "new", limit: int = 60, offset: int = 0) -> dict:
     terms = _terms(q)
     fq = _fts_query(q)
     doc_hits: dict[str, dict[str, Any]] = {}
@@ -200,6 +200,13 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
     else:
         for d in docs:
             d["snippet"] = ""
+        # 浏览态排序（检索态始终相关度优先）
+        if sort == "title":
+            docs.sort(key=lambda x: x["title"])
+        elif sort == "pages":
+            docs.sort(key=lambda x: -(x.get("page_count") or 0))
+        elif sort == "size":
+            docs.sort(key=lambda x: -(x.get("size") or 0))
 
     total = len(docs)
     page_docs = docs[offset:offset + limit]

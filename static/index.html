@@ -14,16 +14,15 @@
   <div class="topbar-in">
     <a class="brand" href="__PREFIX__/" aria-label="全文档首页">
       <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="26" height="26"><path d="M6 5.5h13.2c2 0 3.3.5 4.3 1.5 1 1 1.5 2.3 1.5 4.3v15.2H10.8c-2 0-3.3-.5-4.3-1.5-1-1-1.5-2.3-1.5-4.3V5.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 5.5v20M11 15h14" stroke="currentColor" stroke-width="1.2" opacity=".45"/></svg>
+        <svg viewBox="0 0 32 32" width="24" height="24"><path d="M6 5.5h13.2c2 0 3.3.5 4.3 1.5 1 1 1.5 2.3 1.5 4.3v15.2H10.8c-2 0-3.3-.5-4.3-1.5-1-1-1.5-2.3-1.5-4.3V5.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 5.5v20M11 15h14" stroke="currentColor" stroke-width="1.2" opacity=".45"/></svg>
       </span>
-      <span class="brand-text"><b>全文档</b><i>ALL&nbsp;DOCS</i></span>
+      <span class="brand-text"><b>全文档</b></span>
     </a>
 
     <div class="searchbox" id="searchbox">
       <svg class="s-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
       <input id="q" type="search" autocomplete="off" spellcheck="false"
-             placeholder="搜文件内容、标题、编号…  例：数据湖 或 GB/T 2023" aria-label="全文检索">
-      <kbd class="s-kbd" aria-hidden="true">/</kbd>
+             placeholder="搜索文档内容" aria-label="全文检索">
       <button class="s-clear" id="qclear" aria-label="清空" hidden>×</button>
     </div>
 
@@ -45,79 +44,54 @@
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <div class="side-block">
-      <p class="side-label">书架</p>
+      <p class="side-label">类型</p>
       <nav class="navlist" id="kindnav"></nav>
     </div>
     <div class="side-block">
-      <p class="side-label">按专题成组</p>
-      <ul class="familylist" id="familylist"></ul>
-    </div>
-    <div class="side-block">
-      <p class="side-label">我的合集</p>
+      <p class="side-label">合集</p>
       <ul class="collist" id="collist"></ul>
-      <button class="linkbtn" id="btnNewColl">＋ 新建合集</button>
-    </div>
-    <div class="side-foot">
-      <span id="sideStats">—</span>
-      <button class="linkbtn" id="btnTheme2" style="display:none">切换明暗主题</button>
+      <button class="linkbtn" id="btnNewColl">＋ 新建</button>
     </div>
   </aside>
 
   <main class="main" id="main">
     <!-- 首页视图 -->
     <section id="viewHome" class="view">
-      <div class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">文档库 · 全文可检索</p>
-          <h1>把成套的课件、<br>专利与标准，<em>收进一处</em>。</h1>
-          <p class="lede">上传即解析，中文全文检索精确到页。按专题成组浏览，进入沉浸阅读。</p>
-        </div>
-        <div class="hero-stats" id="heroStats"></div>
+      <div class="page-head">
+        <h1>全部文档</h1>
+        <span class="page-meta" id="homeMeta"></span>
       </div>
 
       <section class="rail-block" id="continueBlock" hidden>
-        <div class="block-head"><h2>继续阅读</h2></div>
+        <p class="rail-label">继续阅读</p>
         <div class="rail" id="continueRail"></div>
       </section>
 
-      <section class="rail-block" id="recentBlock" hidden>
-        <div class="block-head"><h2>最近入库</h2><button class="linkbtn" data-goto="all">全部 →</button></div>
-        <div class="rail" id="recentRail"></div>
-      </section>
-
-      <section class="group-block" id="groupBlock">
-        <div class="block-head">
-          <h2>成组浏览</h2>
-          <span class="head-note">同名系列自动归拢，点开即见一整批</span>
-        </div>
-        <div id="groups"></div>
-      </section>
+      <div id="groups"></div>
     </section>
 
     <!-- 检索 / 列表视图 -->
     <section id="viewList" class="view" hidden>
-      <div class="listhead">
-        <div>
-          <p class="eyebrow" id="listEyebrow">全部文档</p>
-          <h1 id="listTitle">全部文档</h1>
-        </div>
-        <div class="listtools">
+      <div class="page-head">
+        <h1 id="listTitle">全部文档</h1>
+        <span class="page-meta" id="listMeta"></span>
+        <div class="head-tools">
           <div class="segmented" id="groupSeg" role="tablist" aria-label="分组方式">
             <button data-group="family" class="on">专题</button>
             <button data-group="batch">批次</button>
             <button data-group="kind">类型</button>
             <button data-group="year">年份</button>
           </div>
+          <button class="btn ghost sm" id="btnPick" title="批量选择">批量</button>
           <select id="sortSel" class="select" aria-label="排序">
-            <option value="new">最新入库</option>
+            <option value="new">最新</option>
             <option value="title">标题</option>
             <option value="pages">页数</option>
-            <option value="size">文件大小</option>
+            <option value="size">大小</option>
           </select>
         </div>
       </div>
       <div class="filters" id="filters"></div>
-      <div class="resultmeta" id="resultMeta"></div>
       <div id="listBody"></div>
     </section>
   </main>
@@ -128,7 +102,6 @@
   <button data-act="home" class="on"><svg viewBox="0 0 24 24" width="21" height="21"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>书架</span></button>
   <button data-act="search"><svg viewBox="0 0 24 24" width="21" height="21"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>检索</span></button>
   <button data-act="upload"><svg viewBox="0 0 24 24" width="21" height="21"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>入库</span></button>
-  <button data-act="recent"><svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>最近</span></button>
 </nav>
 
 <!-- 上传抽屉 -->
@@ -141,14 +114,14 @@
     </div>
     <div class="drop" id="drop">
       <input type="file" id="fileInput" multiple hidden>
-      <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       <p><b>拖入文件</b> 或 <u>点此选择</u></p>
-      <small>PDF · Word · PPT · Excel · 图片 · 文本，单次可多选</small>
+      <small>PDF · Word · PPT · Excel · 图片 · 文本</small>
     </div>
     <div class="fields">
-      <label>归入专题<input id="upFamily" placeholder="留空则按文件名自动归组"></label>
-      <label>批次<input id="upBatch" placeholder="如：2026 内训一期"></label>
-      <label>标签<input id="upTags" placeholder="逗号分隔，如：数据湖, 架构"></label>
+      <label>归入专题<input id="upFamily" placeholder="留空自动归组"></label>
+      <label>批次<input id="upBatch" placeholder="可选"></label>
+      <label>标签<input id="upTags" placeholder="逗号分隔，可选"></label>
     </div>
     <div class="uplist" id="upList"></div>
     <div class="sheet-foot">
