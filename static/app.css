@@ -482,8 +482,12 @@ body.pick-mode .doc-wrap.sel .doc-pick { opacity: 1; }
 body.pick-mode .doc-meta { padding-right: 26px; }
 .doc-pick:hover { background: #fff; border-color: var(--ink-3); }
 .doc-wrap.sel .doc-pick { background: var(--cinnabar); border-color: var(--cinnabar); color: #fff; }
-.doc-wrap .doc-kind { left: 34px; }
-.doc-wrap:not(:hover):not(.sel) .doc-kind { left: 8px; }
+/* 格式角标只在「批量」模式右移，给左侧勾选框让位。
+   旧写法是 :hover 时右移 —— 那是勾选框还靠悬停浮现的年代。
+   现在勾选框只在 pick-mode 出现，悬停时没有东西要躲，
+   再右移就变成了无意义的跳动（鼠标一进卡片角标就闪一下）。 */
+.doc-wrap .doc-kind { left: 8px; }
+body.pick-mode .doc-wrap .doc-kind { left: 34px; }
 .doc {
   position: relative; background: var(--card); border: 1px solid var(--line);
   border-radius: var(--r-md); overflow: hidden; text-align: left;
