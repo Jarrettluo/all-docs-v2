@@ -156,6 +156,44 @@
           body.appendChild(wrap);
         }
         lastHead = '';
+      } else if (t === 'quote') {
+        var bq = document.createElement('blockquote');
+        String(b.text || '').split('\n').forEach(function (line) {
+          line = line.trim();
+          if (!line) return;
+          var qp = document.createElement('p');
+          qp.appendChild(highlight(line));
+          bq.appendChild(qp);
+        });
+        if (bq.firstChild) body.appendChild(bq);
+        lastHead = '';
+
+      } else if (t === 'list') {
+        var items = b.items || [];
+        if (!items.length) return;
+        var lst = document.createElement(b.ordered ? 'ol' : 'ul');
+        items.forEach(function (it) {
+          var li = document.createElement('li');
+          li.appendChild(highlight(it));
+          lst.appendChild(li);
+        });
+        body.appendChild(lst);
+        lastHead = '';
+
+      } else if (t === 'code') {
+        var pre = document.createElement('pre');
+        var codeEl = document.createElement('code');
+        if (b.lang) codeEl.className = 'lang-' + b.lang;
+        codeEl.textContent = b.text || '';
+        pre.appendChild(codeEl);
+        if (b.lang) pre.setAttribute('data-lang', b.lang);
+        body.appendChild(pre);
+        lastHead = '';
+
+      } else if (t === 'hr') {
+        body.appendChild(document.createElement('hr'));
+        lastHead = '';
+
       } else if (t === 'img') {
         // 图片暂不内联
       } else {

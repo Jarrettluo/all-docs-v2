@@ -427,12 +427,19 @@ body.slim-side .side-empty { display: none; }
   display: grid; place-items: center; padding: 0;
   backdrop-filter: blur(4px); transition: all .15s;
   opacity: 0;
+  /* 关键：非批量模式下完全不可交互，点卡片直接进阅读 */
+  pointer-events: none;
+  visibility: hidden;
 }
-/* 勾选框默认隐藏：桌面悬停或进入「批量」模式才出现 */
-@media (hover: hover) and (pointer: fine) {
-  .doc-wrap:hover .doc-pick, .doc-wrap.sel .doc-pick { opacity: 1; }
+/* 只有「批量」模式打开时才出现勾选框 */
+.doc-pick { display: none; }
+body.pick-mode .doc-pick {
+  display: grid;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
-body.pick-mode .doc-pick { opacity: 1; }
+body.pick-mode .doc-wrap.sel .doc-pick { opacity: 1; }
 body.pick-mode .doc-meta { padding-right: 26px; }
 .doc-pick:hover { background: #fff; border-color: var(--ink-3); }
 .doc-wrap.sel .doc-pick { background: var(--cinnabar); border-color: var(--cinnabar); color: #fff; }
@@ -606,14 +613,15 @@ body.density-list .group-docs {
 }
 .dr-prog i { display: block; height: 100%; background: var(--cinnabar); }
 
-/* 列表模式下勾选框贴左边 */
+/* 列表模式下勾选框贴左边；仅在批量模式出现 */
 body.density-list .doc-wrap.row .doc-pick {
-  position: static; margin-right: 2px; flex: 0 0 auto;
-  opacity: 0; transform: none;
+  position: static; flex: 0 0 auto;
+  transform: none; border: 0;
 }
-body.density-list .doc-wrap.row:hover .doc-pick,
-body.density-list .doc-wrap.row.sel .doc-pick { opacity: 1; }
-body.pick-mode .doc-wrap.row .doc-pick { opacity: 1; }
+body.pick-mode.density-list .doc-wrap.row .doc-pick {
+  border: 1.5px solid rgba(0,0,0,.16);
+  margin-right: 4px;
+}
 
 /* 列表模式下详情按钮 */
 body.density-list .doc-wrap.row .doc-more {
@@ -1028,8 +1036,8 @@ body.has-bulk .tabbar { bottom: 74px; }
   .dr-title { font-size: 14.5px; }
   .dr-snip { display: none; }
   .dr-meta { font-size: 10.5px; }
-  body.density-list .doc-wrap.row .doc-pick { opacity: 0; }
-  body.pick-mode .doc-wrap.row .doc-pick { opacity: 1; }
+  body.density-list .doc-wrap.row .doc-pick { display: none; }
+  body.pick-mode.density-list .doc-wrap.row .doc-pick { display: grid; }
 
   /* 软键盘弹起：底栏滑出，不浮在键盘上方挡结果 */
   body.keyboard-open .tabbar {

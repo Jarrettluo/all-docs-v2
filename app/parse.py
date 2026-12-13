@@ -675,7 +675,14 @@ def parse_csv(path: str) -> dict:
 
 # ---------------- TXT / MD ----------------
 
+MD_BULLET = re.compile(r"^\s*[-*+]\s+(.*)")
+MD_ORDERED = re.compile(r"^\s*\d+[.)]\s+(.*)")
+MD_QUOTE = re.compile(r"^\s*>\s?(.*)")
+MD_HR = re.compile(r"^\s*([-*_])\s*(?:\1\s*){2,}$")
+
+
 def parse_text(path: str) -> dict:
+    """Markdown / 纯文本解析：保留块级结构（标题、引用、列表、代码块、分隔线）。"""
     raw = open(path, "rb").read(20 * 1024 * 1024)
     text = ""
     for enc in ("utf-8-sig", "utf-8", "gb18030", "utf-16"):
@@ -684,19 +691,133 @@ def parse_text(path: str) -> dict:
             break
         except Exception:
             continue
-    text = clean_text(text)
+    text = CTRL.sub("", text or "").replace("\r\n", "\n").replace("\r", "\n")
+
     blocks: list[dict] = []
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
         s = line.strip()
+
+        # 空行
         if not s:
+            i += 1
             continue
-        m = re.match(r"^(#{1,3})\s+(.*)", s)
+
+        # 代码块 ``` / ~~~
+        fence = re.match(r"^\s*(```+|~~~+)\s*([\w+#-]*)\s*$", line)
+        if fence:
+            marker = fence.group(1)[0] * 3
+            lang = fence.group(2) or ""
+            i += 1
+            buf: list[str] = []
+            while i < n and not re.match(r"^\s*" + re.escape(marker[0]) + r"{3,}\s*$", lines[i]):
+                buf.append(lines[i])
+                i += 1
+            i += 1
+            code = "\n".join(buf).rstrip()
+            if code:
+                blocks.append({"type": "code", "text": code, "lang": lang})
+            continue
+
+        # 分隔线
+        if MD_HR.match(s):
+            blocks.append({"type": "hr"})
+            i += 1
+            continue
+
+        # 标题
+        m = re.match(r"^(#{1,6})\s+(.*)", s)
         if m:
-            blocks.append({"type": f"h{len(m.group(1))}", "text": m.group(2)})
-        elif re.match(r"^(\d+(\.\d+)*)[、.\s]", s) and len(s) < 60:
-            blocks.append({"type": "h3", "text": s})
-        else:
-            blocks.append({"type": "p", "text": s})
+            lvl = min(len(m.group(1)), 4)
+            blocks.append({"type": f"h{lvl}", "text": clean_text(m.group(2))})
+            i += 1
+            continue
+
+        # 引用：连续的 > 行合并为一个 blockquote（支持多段）
+        if MD_QUOTE.match(line):
+            buf: list[str] = []
+            while i < n and MD_QUOTE.match(lines[i]):
+                buf.append(MD_QUOTE.match(lines[i]).group(1).strip())
+                i += 1
+            body = clean_text("\n".join(buf)).strip()
+            if body:
+                blocks.append({"type": "quote", "text": body})
+            continue
+
+        # 无序列表：收集连续项，合成一个 list 块
+        if MD_BULLET.match(line):
+            items: list[str] = []
+            while i < n and MD_BULLET.match(lines[i]):
+                items.append(clean_text(MD_BULLET.match(lines[i]).group(1)).strip())
+                i += 1
+            items = [x for x in items if x]
+            if items:
+                blocks.append({"type": "list", "items": items, "ordered": False})
+            continue
+
+        # 有序列表
+        if MD_ORDERED.match(line):
+            items = []
+            while i < n and MD_ORDERED.match(lines[i]):
+                items.append(clean_text(MD_ORDERED.match(lines[i]).group(1)).strip())
+                i += 1
+            items = [x for x in items if x]
+            if items:
+                blocks.append({"type": "list", "items": items, "ordered": True})
+            continue
+
+        # 表格：连续的 | 行
+        if s.startswith("|") and s.count("|") >= 2:
+            rows: list[list[str]] = []
+            has_head = False
+            while i < n and lines[i].strip().startswith("|"):
+                cur = lines[i].strip()
+                if re.fullmatch(r"\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?", cur):
+                    has_head = len(rows) == 1
+                    i += 1
+                    continue
+                cells = [c.strip() for c in cur.strip("|").split("|")]
+                rows.append([clean_text(c) for c in cells])
+                i += 1
+            if len(rows) >= 2:
+                html = ["<table>"]
+                head, body_rows = (rows[0], rows[1:]) if has_head else (None, rows)
+                if head:
+                    html.append("<thead><tr>" + "".join(
+                        f"<th>{_esc_html(c)}</th>" for c in head) + "</tr></thead>")
+                html.append("<tbody>")
+                for r in body_rows:
+                    html.append("<tr>" + "".join(f"<td>{_esc_html(c)}</td>" for c in r) + "</tr>")
+                html.append("</tbody></table>")
+                blocks.append({"type": "table", "html": "".join(html)})
+            continue
+
+        # 编号小标题（1.1 xxx，且很短）
+        if re.match(r"^(\d+(\.\d+)*)[、.\s]", s) and len(s) < 60:
+            blocks.append({"type": "h3", "text": clean_text(s)})
+            i += 1
+            continue
+
+        # 普通段落：连续的正文行合并为一段（中文不插空格）
+        buf = []
+        while i < n:
+            cur = lines[i]
+            cs = cur.strip()
+            if not cs:
+                break
+            if (re.match(r"^\s*#{1,6}\s", cur) or MD_QUOTE.match(cur) or MD_BULLET.match(cur)
+                    or MD_ORDERED.match(cur) or MD_HR.match(cs) or cs.startswith("|")
+                    or re.match(r"^\s*(```+|~~~+)", cur)):
+                break
+            buf.append(cs)
+            i += 1
+        body = clean_text("\n".join(buf)).strip()
+        if body:
+            blocks.append({"type": "p", "text": re.sub(r"\n", "", body)})
+
     return {"pages": split_pages_by_len(blocks), "blocks": blocks, "meta": {}, "ocr": 0}
 
 
