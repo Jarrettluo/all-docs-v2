@@ -197,6 +197,12 @@ def auth_state(request: Request):
                 "password_set": auth.password_configured()})
 
 
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def robots():
+    """全站禁止抓取。PUBLIC_EXACT 已放行，无需登录即可读取。"""
+    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
+
+
 @app.get("/api/_swagger", response_class=HTMLResponse, include_in_schema=False)
 def swagger_ui():
     """接口文档页。
