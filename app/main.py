@@ -420,7 +420,18 @@ def doc_thumb(doc_id: str):
 @app.get("/api/doc/{doc_id}/render/{page}")
 def doc_render(doc_id: str, page: int, w: int = Query(1400, ge=400, le=2400)):
     row = db.doc_by_id(doc_id)
-    if not row or row.get("ext") != "pdf":
+    if not row:
+        raise HTTPException(404, "不支持")
+
+    # 图片类文档：直接回原图，「原文模式」才有意义（否则只能看 OCR 文字）
+    if row.get("kind") == "image":
+        data = service.image_bytes(row)
+        if not data:
+            raise HTTPException(404, "文件不存在")
+        return Response(data, media_type=row.get("mime") or "image/jpeg",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+    if row.get("ext") != "pdf":
         raise HTTPException(404, "不支持")
     try:
         path = service.local_path(row)

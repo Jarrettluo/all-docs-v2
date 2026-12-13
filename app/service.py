@@ -125,6 +125,19 @@ def local_path(row: dict) -> str:
     return dst
 
 
+def image_bytes(row: dict) -> bytes | None:
+    """图片类文档的原图字节（本地缓存优先，缺失从对象存储取）。"""
+    try:
+        path = local_path(row)
+    except Exception:
+        return None
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def local_thumb(doc_id: str) -> str | None:
     dst = os.path.join(THUMB_DIR, f"{doc_id}.jpg")
     if os.path.exists(dst) and os.path.getsize(dst) > 0:

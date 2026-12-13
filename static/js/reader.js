@@ -195,7 +195,18 @@
         lastHead = '';
 
       } else if (t === 'img') {
-        // 图片暂不内联
+        // 图片类文档：重排模式下也要能看到原图，否则只剩 OCR 文字
+        if (d.kind === 'image') {
+          var fig = document.createElement('figure');
+          fig.className = 'doc-figure';
+          var im = document.createElement('img');
+          im.loading = 'lazy';
+          im.src = PREFIX + '/api/doc/' + d.id + '/render/1';
+          im.alt = d.title || '图片';
+          fig.appendChild(im);
+          body.appendChild(fig);
+        }
+        lastHead = '';
       } else {
         var txtp = (b.text || '').trim();
         if (!txtp) return;
@@ -618,23 +629,23 @@
       applyPref(); savePref();
     });
 
+    // 顶栏图标：在两种模式间切换
     $('#btnMode').addEventListener('click', function () {
       if (!doc) return;
-      if (doc.ext !== 'pdf') { toast('原文模式仅支持 PDF'); return; }
-      mode = mode === 'reflow' ? 'original' : 'reflow';
-      document.body.classList.toggle('mode-original', mode === 'original');
-      document.body.classList.toggle('mode-reflow', mode === 'reflow');
-      localStorage.setItem('ad-reader-mode', mode);
-      if (mode === 'original') {
-        renderOriginal(doc);
-        setTimeout(function () { scrollToPage(curPage); }, 60);
-      } else {
-        renderReflow(doc);
-        var h = document.documentElement.scrollHeight - window.innerHeight;
-        if (h > 0) window.scrollTo(0, h * (curPage / Math.max(doc.page_count || 1, 1)));
-      }
-      toast(mode === 'original' ? '原文版式' : '重排阅读');
+      setMode(mode === 'reflow' ? 'original' : 'reflow', true);
     });
+
+    // 正文顶部模式条：直接点选
+    var modebar = $('#rdModebar');
+    if (modebar) {
+      modebar.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-mode]');
+        if (!b || !doc) return;
+        var m = b.getAttribute('data-mode');
+        if (m === mode) return;
+        setMode(m, true);
+      });
+    }
 
     $('#prevPage').addEventListener('click', function () {
       if (mode === 'original') { scrollToPage(Math.max(1, curPage - 1)); }
@@ -653,6 +664,46 @@
       }
       if (e.key === 'Escape') closeSide();
     });
+  }
+
+  // 是否支持原文版面（PDF 与图片都有「原样」可看）
+  function hasOriginal(d) {
+    return !!d && (d.ext === 'pdf' || d.kind === 'image');
+  }
+
+  // 同步模式条的可见性与选中态
+  function syncModebar() {
+    var bar = $('#rdModebar');
+    if (!bar) return;
+    var show = hasOriginal(doc);
+    bar.hidden = !show;
+    $$('.mb-btn', bar).forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-mode') === mode);
+    });
+  }
+
+  // 统一切换入口：remember=true 时记住偏好，之后所有 PDF/图片默认沿用
+  function setMode(m, remember) {
+    if (!doc) return;
+    if (!hasOriginal(doc)) {
+      toast('该格式没有原文版面');
+      return;
+    }
+    mode = m === 'original' ? 'original' : 'reflow';
+    document.body.classList.toggle('mode-original', mode === 'original');
+    document.body.classList.toggle('mode-reflow', mode === 'reflow');
+    if (remember) localStorage.setItem('ad-reader-mode', mode);
+
+    if (mode === 'original') {
+      renderOriginal(doc);
+      setTimeout(function () { scrollToPage(curPage); }, 60);
+    } else {
+      renderReflow(doc);
+      var h = document.documentElement.scrollHeight - window.innerHeight;
+      if (h > 0) window.scrollTo(0, h * (curPage / Math.max(doc.page_count || 1, 1)));
+    }
+    syncModebar();
+    if (remember) toast(mode === 'original' ? '原文版面' : '重排阅读');
   }
 
   // ---------- 启动 ----------
@@ -678,12 +729,16 @@
       $('#rdSub').textContent = sub;
       $('#btnDl').href = PREFIX + '/api/doc/' + d.id + '/download';
 
+      // 模式决策：
+      // 1) 带页码/关键词跳转（仅 PDF 拆页有意义）→ 原文
+      // 2) 否则沿用上次记住的模式（对所有 PDF / 图片生效）
+      // 3) 默认重排
       var savedMode = localStorage.getItem('ad-reader-mode');
-      // 带页码/关键词跳转时优先原文模式（PDF）
+      var canOrig = hasOriginal(d);
       if (d.ext === 'pdf' && (jumpPage > 1 || jumpQ)) {
         mode = 'original';
         localStorage.setItem('ad-reader-mode', 'original');
-      } else if (savedMode === 'original' && d.ext === 'pdf') {
+      } else if (savedMode === 'original' && canOrig) {
         mode = 'original';
       } else {
         mode = 'reflow';
@@ -696,6 +751,7 @@
       } else {
         renderReflow(d, jumpQ);
       }
+      syncModebar();
 
       // 恢复阅读进度 / 跳转到命中页
       var p = d.progress || {};

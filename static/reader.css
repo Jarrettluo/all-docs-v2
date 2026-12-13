@@ -121,6 +121,33 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 }
 .rd-icon:hover { background: var(--accent-wash); color: var(--accent); }
 
+/* 阅读模式切换条：放在正文最上方，分段控件样式，一眼能看到 */
+.rd-modebar {
+  display: flex; gap: 0; margin: 0 0 22px;
+  padding: 3px; border-radius: 999px;
+  background: var(--paper-2, #f3efe6);
+  border: 1px solid var(--line);
+  align-self: center;
+}
+.rd-modebar[hidden] { display: none !important; }
+.mb-btn {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 7px 20px; border-radius: 999px;
+  font-size: 12.5px; line-height: 1.4; color: var(--ink-3);
+  font-family: inherit; white-space: nowrap;
+  transition: background .16s, color .16s, box-shadow .16s;
+}
+.mb-btn:hover { color: var(--ink); }
+.mb-btn.on {
+  background: var(--card, #fffdf9); color: var(--accent, #a8322a);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(40, 34, 22, .10);
+}
+@media (max-width: 860px) {
+  .rd-modebar { margin: 10px 0 14px; }
+  .mb-btn { padding: 7px 18px; font-size: 12px; }
+}
+
 /* 布局 */
 .rd-layout { display: flex; padding-top: var(--top-h); }
 
