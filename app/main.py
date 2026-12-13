@@ -9,10 +9,11 @@ from typing import Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
+                               RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 
-from . import db, parse as parser, search as searcher, service
+from . import db, parse as parser, search as searcher, service, share, store
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -71,7 +72,8 @@ def reader(doc_id: str, request: Request):
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "docs": db.stats()["docs"]}
+    return {"ok": True, "docs": db.stats()["docs"],
+            "db": db.health(), "storage": store.health()}
 
 
 # ---------------- 文档列表 / 详情 ----------------
@@ -189,9 +191,10 @@ async def upload(files: list[UploadFile] = File(default=[]),
 @app.get("/api/search")
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
            tag: str = "", year: str = "", group: str = "family", sort: str = "new",
-           limit: int = 60, offset: int = 0):
+           mode: str = "exact", limit: int = 60, offset: int = 0):
     return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
-                               year=year, group=group, sort=sort, limit=limit, offset=offset))
+                               year=year, group=group, sort=sort, mode=mode,
+                               limit=limit, offset=offset))
 
 
 # ---------------- 阅读 ----------------
@@ -217,38 +220,39 @@ def doc_text(doc_id: str):
 
 @app.get("/api/doc/{doc_id}/file")
 def doc_file(doc_id: str):
+    """内联预览：直接 302 到对象存储预签名直链（不占服务器带宽）。"""
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
-    path = os.path.join(service.FILES_DIR, row["stored"])
-    if not os.path.exists(path):
-        raise HTTPException(404, "源文件缺失")
-    mime = row.get("mime") or "application/octet-stream"
-    fn = urllib.parse.quote(row["title"])
-    return FileResponse(path, media_type=mime,
-                        headers={"Content-Disposition":
-                                 f"inline; filename*=UTF-8''{fn}"})
+    try:
+        url = store.presign_get(service.object_key(row["stored"]), expires=3600,
+                               filename=row["title"],
+                               content_type=row.get("mime") or "application/octet-stream",
+                               inline=True)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    return RedirectResponse(url, status_code=302)
 
 
 @app.get("/api/doc/{doc_id}/download")
 def doc_download(doc_id: str):
+    """下载：同样走预签名直链。"""
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
-    path = os.path.join(service.FILES_DIR, row["stored"])
-    if not os.path.exists(path):
-        raise HTTPException(404, "源文件缺失")
-    fn = urllib.parse.quote(row["title"])
-    return FileResponse(path, media_type="application/octet-stream",
-                        filename=row["title"],
-                        headers={"Content-Disposition":
-                                 f"attachment; filename*=UTF-8''{fn}"})
+    try:
+        url = store.presign_get(service.object_key(row["stored"]), expires=3600,
+                               filename=row["title"], inline=False)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    return RedirectResponse(url, status_code=302)
 
 
 @app.get("/api/doc/{doc_id}/thumb")
 def doc_thumb(doc_id: str):
-    p = os.path.join(service.THUMB_DIR, f"{doc_id}.jpg")
-    if not os.path.exists(p):
+    """缩略图：本地缓存优先，缺失则从对象存储拉取。"""
+    p = service.local_thumb(doc_id)
+    if not p:
         raise HTTPException(404, "无缩略图")
     return FileResponse(p, media_type="image/jpeg",
                         headers={"Cache-Control": "public, max-age=604800"})
@@ -259,7 +263,10 @@ def doc_render(doc_id: str, page: int, w: int = Query(1400, ge=400, le=2400)):
     row = db.doc_by_id(doc_id)
     if not row or row.get("ext") != "pdf":
         raise HTTPException(404, "不支持")
-    path = os.path.join(service.FILES_DIR, row["stored"])
+    try:
+        path = service.local_path(row)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
     data = parser.render_pdf_page(path, page, width=w)
     if not data:
         raise HTTPException(404, "页不存在")
@@ -397,3 +404,102 @@ def bulk(payload: dict = Body(...)):
             db.ex("UPDATE docs SET tags=?, updated_at=? WHERE id=?",
                   (json.dumps(merged, ensure_ascii=False), db.now(), i))
     return out({"done": len(ids)})
+
+
+# ---------------- 分享 ----------------
+
+@app.post("/api/doc/{doc_id}/share")
+def share_create(doc_id: str, payload: dict = Body(default={})):
+    try:
+        r = share.create(
+            doc_id,
+            days=int(payload.get("days") or 0),
+            password=(payload.get("password") or "").strip(),
+            max_downloads=int(payload.get("max_downloads") or 0),
+            note=(payload.get("note") or "").strip()[:200],
+        )
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return out(r)
+
+
+@app.get("/api/doc/{doc_id}/shares")
+def share_list_for_doc(doc_id: str):
+    return out({"items": share.list_for_doc(doc_id)})
+
+
+@app.get("/api/shares")
+def share_list():
+    return out({"items": share.list_all()})
+
+
+@app.delete("/api/shares/{sid}")
+def share_revoke(sid: str):
+    if not share.revoke(sid):
+        raise HTTPException(404, "分享不存在")
+    return out({"revoked": True})
+
+
+@app.get("/s/{token}", response_class=HTMLResponse)
+def share_page(token: str, request: Request):
+    """分享落地页：需要密码时先显示输入框，否则直接重定向到文件。"""
+    row = share.get_by_token(token)
+    html = open(os.path.join(STATIC_DIR, "share.html"), encoding="utf-8").read()
+    html = html.replace("__PREFIX__", req_prefix(request)).replace("__TOKEN__", token)
+    resp = HTMLResponse(html)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/api/s/{token}")
+def share_info(token: str):
+    row = share.get_by_token(token)
+    if not row:
+        raise HTTPException(404, "链接不存在或已失效")
+    doc = db.doc_by_id(row["doc_id"])
+    return out({
+        "token": token,
+        "exists": True,
+        "expired": share.is_expired(row),
+        "has_password": bool(row["password_hash"]),
+        "max_downloads": row["max_downloads"],
+        "downloads": row["downloads"],
+        "note": row["note"],
+        "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
+        "permanent": row["expires_at"] is None,
+        "doc": {
+            "id": doc["id"], "title": doc["title"], "kind": doc["kind"],
+            "size": doc["size"], "page_count": doc["page_count"],
+            "ext": doc["ext"], "created_at": doc["created_at"],
+        } if doc else None,
+    })
+
+
+@app.post("/api/s/{token}/verify")
+def share_verify(token: str, payload: dict = Body(default={})):
+    """校验密码并返回下载直链。"""
+    row, err = share.check_access(token, (payload.get("password") or "").strip())
+    if err:
+        raise HTTPException(403 if "密码" in err else 410, err)
+    try:
+        url = share.download_url(row)
+        pv = share.preview_url(row)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    return out({"download": url, "preview": pv})
+
+
+@app.get("/api/s/{token}/download")
+def share_download(token: str, password: str = Query("")):
+    """无密码分享可直接跳转下载。"""
+    row, err = share.check_access(token, password)
+    if err:
+        raise HTTPException(403 if "密码" in err else 410, err)
+    share.tally(token)
+    try:
+        return RedirectResponse(share.download_url(row), status_code=302)
+    except Exception as e:
+        raise HTTPException(502, str(e))
+

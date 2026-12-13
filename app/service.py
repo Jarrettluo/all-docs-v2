@@ -1,23 +1,31 @@
-"""入库流水线：保存 → 去重 → 解析 → 切片 → 索引 → 缩略图 → 元数据推断。"""
+"""入库流水线：保存 → 去重 → 解析 → 切片 → 索引 → 缩略图 → 元数据推断。
+
+存储策略：
+  - 原文件与缩略图存对象存储（MinIO / 华为云 OBS，boto3 统一接口）
+  - 本地只做解析/渲染用的缓存（可随时删除，删了会重新拉取）
+"""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import re
-import shutil
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Iterable
 
-from . import db, parse
+from . import db, parse, store
 
-FILES_DIR = os.path.join(db.DATA_DIR, "files")
-THUMB_DIR = os.path.join(db.DATA_DIR, "thumbs")
+# 本地缓存目录（原文件、缩略图临时副本），非持久数据
+CACHE_DIR = os.environ.get("VAULT_CACHE", "/home/ubuntu/all-docs-v2/cache")
+FILES_DIR = os.path.join(CACHE_DIR, "files")
+THUMB_DIR = os.path.join(CACHE_DIR, "thumbs")
 os.makedirs(FILES_DIR, exist_ok=True)
 os.makedirs(THUMB_DIR, exist_ok=True)
 
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ingest")
+_file_locks: dict[str, threading.Lock] = {}
+_file_locks_lock = threading.Lock()
 
 DOC_NO = re.compile(
     r"((?:GB|GBT|GBZ|JB|HG|YY|ISO|IEC|IEEE|SJ|QB|DB|CJ|JG|TB|DL|YD|CECS)"
@@ -33,8 +41,8 @@ SERIES_SUFFIX = re.compile(
     r"|[（(][上中下][）)]"
     r"|lesson\s?\d+|unit\s?\d+|chapter\s?\d+|part\s?\d+"
     r"|L\d{1,2}|No\.?\s?\d{1,3}"
-    r"|(?:19|20)\d{6}"                 # 20261210
-    r"|(?:19|20)\d{2}[-_.](?:0?[1-9]|1[0-2])[-_.](?:0?[1-9]|[12]\d|3[01])"  # 2026-12-10
+    r"|(?:19|20)\d{6}"
+    r"|(?:19|20)\d{2}[-_.](?:0?[1-9]|1[0-2])[-_.](?:0?[1-9]|[12]\d|3[01])"
     r"|[\s_\-]\d{1,2}"
     r"|v\d+(?:\.\d+)*"
     r"|(?:19|20)\d{2}\s*年?\s*版?"
@@ -62,7 +70,6 @@ def guess_kind(title: str, ext: str, text: str = "") -> str:
 def guess_meta(title: str, text: str) -> dict:
     m = DOC_NO.search(title)
     doc_no = (m.group(1).replace(" ", "") if m else "")
-    # 编号只在标题里才算数，避免正文引用别人的专利号/标准号
     year = ""
     ym = YEAR.search(title) or YEAR.search(text[:3000])
     if ym:
@@ -78,6 +85,57 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+# ---------- 对象存储键 ----------
+
+def object_key(stored: str) -> str:
+    return f"docs/{stored}"
+
+
+def thumb_key(doc_id: str) -> str:
+    return f"thumbs/{doc_id}.jpg"
+
+
+def _lock_for(name: str) -> threading.Lock:
+    with _file_locks_lock:
+        if name not in _file_locks:
+            _file_locks[name] = threading.Lock()
+        return _file_locks[name]
+
+
+def local_path(row: dict) -> str:
+    """取得本地可解析的副本（缓存优先，缺失则从对象存储拉取）。"""
+    stored = row.get("stored") or ""
+    dst = os.path.join(FILES_DIR, stored)
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return dst
+    with _lock_for(stored):
+        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+            return dst
+        os.makedirs(FILES_DIR, exist_ok=True)
+        tmp = dst + ".part"
+        try:
+            store.download_to(object_key(stored), tmp)
+            os.replace(tmp, dst)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    return dst
+
+
+def local_thumb(doc_id: str) -> str | None:
+    dst = os.path.join(THUMB_DIR, f"{doc_id}.jpg")
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return dst
+    try:
+        store.download_to(thumb_key(doc_id), dst)
+        return dst
+    except Exception:
+        return None
+
+
 def submit_parse(doc_id: str) -> None:
     _pool.submit(_parse_job, doc_id)
 
@@ -86,9 +144,9 @@ def _parse_job(doc_id: str) -> None:
     row = db.doc_by_id(doc_id)
     if not row:
         return
-    path = os.path.join(FILES_DIR, row["stored"])
     db.set_status(doc_id, "parsing")
     try:
+        path = local_path(row)
         data = parse.extract(path, row["ext"])
         pages = data.get("pages") or []
         blocks = data.get("blocks") or []
@@ -100,15 +158,16 @@ def _parse_job(doc_id: str) -> None:
                   [(doc_id, p, t) for p, t in pages])
         chunks = [(p, t) for p, t in pages if t.strip()]
         db.replace_chunks(doc_id, chunks)
-        db.fts_clear(doc_id)
-        for p, t in chunks:
-            db.fts_insert(doc_id, p, parse.tokenize(t))
 
-        # 缩略图
+        # 缩略图：本地生成后上传对象存储
         thumb = ""
         dst = os.path.join(THUMB_DIR, f"{doc_id}.jpg")
         if parse.make_thumb(path, row["ext"], dst):
-            thumb = f"{doc_id}.jpg"
+            try:
+                store.put_file(dst, thumb_key(doc_id), "image/jpeg")
+                thumb = f"{doc_id}.jpg"
+            except Exception:
+                thumb = ""
 
         # 元数据
         text_head = "\n".join(t for _, t in pages[:4])[:6000]
@@ -143,12 +202,10 @@ STANDARD_NO = re.compile(
 def _guess_family(title: str, doc_no: str = "") -> str:
     t = re.sub(r"\.(pdf|docx?|pptx?|xlsx?|txt|md|rtf|csv)$", "", title, flags=re.I).strip()
     t = re.sub(r"^[\[【(（]?\d{1,3}[\]】)）.、\s]+", "", t)
-    # 专利：按专利号归组
     pm = re.match(r"^\s*((?:CN|ZL|US|EP|WO)\s?\d{7,}(?:\.\d)?[A-Z]?)", doc_no or "", re.I) or \
          re.match(r"^\s*((?:CN|ZL|US|EP|WO)\s?\d{7,}(?:\.\d)?[A-Z]?)", t, re.I)
     if pm:
         return pm.group(1).upper()
-    # 标准：按标准号（不含年份）归组，使不同版本聚在同一组
     sm = STANDARD_NO.match(doc_no or "") or STANDARD_NO.match(t)
     if sm:
         return re.sub(r"\s+", " ", sm.group(1).upper())
@@ -181,33 +238,50 @@ def _guess_tags(title: str, text: str, kind: str) -> list[str]:
 
 
 def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
-    """stream: 文件对象（已支持 .read()）"""
+    """stream: 文件对象（支持 .read()）。先落临时文件算哈希，再传对象存储。"""
     extra = extra or {}
     base = os.path.basename(filename or "未命名")
     ext = base.rsplit(".", 1)[-1].lower() if "." in base else ""
     doc_id = db.new_id()
     stored = f"{doc_id}.{ext}" if ext else f"{doc_id}.bin"
-    path = os.path.join(FILES_DIR, stored)
+
+    fd, tmp = tempfile.mkstemp(dir=FILES_DIR, suffix=".up")
     h = hashlib.sha256()
     size = 0
-    with open(path, "wb") as f:
-        while True:
-            chunk = stream.read(1 << 20)
-            if not chunk:
-                break
-            h.update(chunk)
-            size += len(chunk)
-            f.write(chunk)
-    digest = h.hexdigest()
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while True:
+                chunk = stream.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+                size += len(chunk)
+                f.write(chunk)
+        digest = h.hexdigest()
 
-    exist = db.q1("SELECT id, title FROM docs WHERE sha256=?", (digest,))
-    if exist:
-        os.unlink(path)
-        return {"duplicate": True, "id": exist["id"], "title": exist["title"]}
+        exist = db.q1("SELECT id, title FROM docs WHERE sha256=?", (digest,))
+        if exist:
+            return {"duplicate": True, "id": exist["id"], "title": exist["title"]}
+
+        mime = extra.get("mime") or parse.MIME_BY_EXT.get(ext, "application/octet-stream")
+        store.put_file(tmp, object_key(stored), mime)
+
+        # 缓存一份，稍后解析直接用
+        cache = os.path.join(FILES_DIR, stored)
+        try:
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
     title = extra.get("title") or os.path.splitext(base)[0]
     kind = extra.get("kind") or parse.KIND_BY_EXT.get(ext, "other")
-    family = extra.get("family") or ""   # 留空则解析完成后自动推断
+    family = extra.get("family") or ""
     tags = extra.get("tags") or []
     if isinstance(tags, str):
         tags = [t.strip() for t in re.split(r"[,，;；]", tags) if t.strip()]
@@ -217,7 +291,7 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
         "INSERT INTO docs(id,title,kind,family,batch,tags,year,publisher,mime,ext,size,sha256,"
         "stored,status,meta,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (doc_id, title, kind, family, extra.get("batch", ""), json.dumps(tags, ensure_ascii=False),
-         extra.get("year", ""), extra.get("publisher", ""), extra.get("mime", ""), ext, size,
+         extra.get("year", ""), extra.get("publisher", ""), mime, ext, size,
          digest, stored, "pending", json.dumps(meta, ensure_ascii=False), db.now(), db.now()))
     submit_parse(doc_id)
     return {"id": doc_id, "duplicate": False, "title": title, "size": size}
@@ -232,15 +306,23 @@ def delete_doc(doc_id: str) -> bool:
     row = db.doc_by_id(doc_id)
     if not row:
         return False
-    for p in (os.path.join(FILES_DIR, row.get("stored") or ""),
-              os.path.join(THUMB_DIR, f"{doc_id}.jpg")):
+    stored = row.get("stored") or ""
+    if stored:
+        store.delete(object_key(stored))
+        for p in (os.path.join(FILES_DIR, stored), os.path.join(FILES_DIR, stored + ".part")):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except OSError:
+                pass
+    store.delete(thumb_key(doc_id))
+    for p in (os.path.join(THUMB_DIR, f"{doc_id}.jpg"),):
         try:
-            if p and os.path.exists(p):
+            if os.path.exists(p):
                 os.unlink(p)
-        except Exception:
+        except OSError:
             pass
-    db.fts_clear(doc_id)
-    for t in ("pages", "chunks", "progress", "collection_docs", "jobs"):
+    for t in ("pages", "chunks", "progress", "collection_docs", "jobs", "shares"):
         db.ex(f"DELETE FROM {t} WHERE doc_id=?", (doc_id,))
     db.ex("DELETE FROM docs WHERE id=?", (doc_id,))
     return True

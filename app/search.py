@@ -1,38 +1,26 @@
-"""检索：FTS5 切词查询 + 原文高亮片段 + 成组聚合。"""
+"""检索：PostgreSQL 双模式。
+
+- exact（精确命中）：jieba 分词 → tsvector('simple') + ts_rank_cd 排序
+- fuzzy（模糊命中）：pg_trgm 相似度 + 子串召回，容忍错字/漏字
+两种模式都返回：命中页、命中次数、原文片段（带 <mark> 高亮）、成组聚合。
+"""
 from __future__ import annotations
 
-import math
 import re
 from typing import Any
 
 import jieba
 
 from . import db
-from .parse import CJK, tokenize
+from .parse import CJK
 
 WORD = re.compile(r"[A-Za-z0-9_\-.]+|[\u4e00-\u9fff]+")
 
 
-def _fts_query(q: str) -> str:
-    """把用户输入变成 FTS5 查询串（词之间 AND，中文长词拆二元组 OR）。"""
-    q = (q or "").strip()
-    if not q:
-        return ""
-    parts: list[str] = []
-    for raw in WORD.findall(q):
-        if CJK.search(raw):
-            if len(raw) <= 2:
-                parts.append(f'"{raw}"')
-            else:
-                # 长中文串：至少命中其中一个二元组即可（召回优先）
-                bigrams = [raw[i:i + 2] for i in range(len(raw) - 1)]
-                parts.append("(" + " OR ".join(f'"{b}"' for b in dict.fromkeys(bigrams)) + ")")
-        else:
-            parts.append(f'"{raw.lower()}"')
-    return " AND ".join(parts)
-
+# ---------- 查询构造 ----------
 
 def _terms(q: str) -> list[str]:
+    """用户输入 → 检索词（中文长词拆二元组）。"""
     terms: list[str] = []
     for raw in WORD.findall(q or ""):
         if CJK.search(raw):
@@ -45,162 +33,174 @@ def _terms(q: str) -> list[str]:
     return list(dict.fromkeys(t for t in terms if t))
 
 
-def _snippet(text: str, terms: list[str], width: int = 96) -> tuple[str, int]:
-    """返回（高亮片段, 命中次数）。"""
+def _tsquery_exact(q: str) -> str:
+    """精确模式：整词 AND，中文用分词结果拼 tsquery。"""
+    words: list[str] = []
+    for raw in WORD.findall(q or ""):
+        if CJK.search(raw):
+            # 用 jieba 搜索模式切，取长度>=2 的词做 AND
+            for w in jieba.cut_for_search(raw):
+                w = w.strip()
+                if len(w) >= 2 and CJK.search(w):
+                    words.append(w)
+            if not words and raw:
+                words.append(raw)
+        else:
+            words.append(raw.lower())
+    words = list(dict.fromkeys(w for w in words if w))
+    if not words:
+        return ""
+    # 用 & 连接，词内特殊字符加引号
+    return " & ".join('"' + w.replace('"', '') + '"' for w in words)
+
+
+def _like_terms(q: str) -> list[str]:
+    """模糊模式：整词 + 中文相邻二元组，支持漏字/多字召回。
+
+    例：「数据仓库」→ 数据仓库 / 数据仓 / 据仓库，
+    这样「数据湖仓实战」也能命中（漏了「库」字）。
+    """
+    out = []
+    for raw in WORD.findall(q or ""):
+        raw = raw.lower()
+        if len(raw) < 2:
+            continue
+        out.append(raw)
+        if CJK.search(raw) and len(raw) > 2:
+            out.extend(raw[i:i + 2] for i in range(len(raw) - 1))
+    return list(dict.fromkeys(out))[:10]
+
+
+def _highlight(text: str, terms: list[str], width: int = 110) -> tuple[str, int]:
+    """返回（带高亮片段, 命中次数）。"""
     if not text:
         return "", 0
     low = text.lower()
-    hits: list[tuple[int, int, str]] = []
+    hits: list[tuple[int, int]] = []
     for t in terms:
         if not t:
             continue
-        start = 0
         t_low = t.lower()
+        start = 0
         while True:
             i = low.find(t_low, start)
             if i < 0:
                 break
-            hits.append((i, i + len(t), text[i:i + len(t)]))
+            hits.append((i, i + len(t)))
             start = i + max(len(t), 1)
             if len(hits) > 400:
                 break
     if not hits:
         head = re.sub(r"\s+", " ", text[:width * 2]).strip()
-        return head, 0
-    hits.sort(key=lambda h: h[0])
-    # 选命中密度最高的窗口
+        return _esc(head), 0
+    hits.sort()
+    # 找命中密度最高的窗口
     best_i, best_n = 0, -1
-    for idx, (pos, _, _) in enumerate(hits):
-        n = sum(1 for p, e, _ in hits if pos <= p < pos + width * 2)
+    for idx, (pos, _) in enumerate(hits):
+        n = sum(1 for p, _e in hits if pos <= p < pos + width * 2)
         if n > best_n:
             best_i, best_n = idx, n
     center = hits[best_i][0]
     lo = max(0, center - width)
     hi = min(len(text), center + width)
     frag = text[lo:hi]
-    # 高亮
-    for t in sorted(set(terms), key=len, reverse=True):
-        if not t:
+
+    # 在片段上做高亮（按位置，避免二次匹配错位）
+    pieces: list[str] = []
+    cursor = 0
+    for p, e in hits:
+        if e <= lo or p >= hi:
             continue
-        frag = re.sub(re.escape(t), lambda m: f"<mark>{m.group(0)}</mark>", frag, flags=re.I)
-    frag = re.sub(r"\s+", " ", frag)
+        p2, e2 = max(p - lo, cursor), min(e - lo, hi - lo)
+        if p2 < cursor:
+            continue
+        pieces.append(_esc(frag[cursor:p2]))
+        pieces.append("<mark>" + _esc(frag[p2:e2]) + "</mark>")
+        cursor = e2
+    pieces.append(_esc(frag[cursor:]))
     prefix = "…" if lo > 0 else ""
     suffix = "…" if hi < len(text) else ""
-    return prefix + frag + suffix, len(hits)
+    return prefix + "".join(pieces) + suffix, len(hits)
 
+
+def _esc(s: str) -> str:
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# ---------- 主检索 ----------
 
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
            tag: str = "", year: str = "", group: str = "family",
-           sort: str = "new", limit: int = 60, offset: int = 0) -> dict:
+           sort: str = "new", mode: str = "exact",
+           limit: int = 60, offset: int = 0) -> dict:
+    q = (q or "").strip()
     terms = _terms(q)
-    fq = _fts_query(q)
+    fuzzy = (mode == "fuzzy")
+
     doc_hits: dict[str, dict[str, Any]] = {}
-    # 原始查询串（用于短语加权）
-    raw_terms = [t for t in WORD.findall(q or "") if t.strip()]
-
-    if fq:
-        try:
-            rows = db.q(
-                "SELECT doc_id, page, bm25(fts) AS rank FROM fts WHERE fts MATCH ? "
-                "ORDER BY rank LIMIT 4000", (fq,))
-        except Exception:
-            rows = []
-        if not rows and terms:
-            # 退化为逐词 OR，提升召回
-            alt = " OR ".join(f'"{t}"' for t in terms[:12])
-            try:
-                rows = db.q(
-                    "SELECT doc_id, page, bm25(fts) AS rank FROM fts WHERE fts MATCH ? "
-                    "ORDER BY rank LIMIT 4000", (alt,))
-            except Exception:
-                rows = []
-        for r in rows:
-            d = doc_hits.setdefault(r["doc_id"], {"pages": {}, "rank": 0.0, "phrase": 0})
-            d["pages"][r["page"]] = d["pages"].get(r["page"], 0) + 1
-            d["rank"] += abs(float(r["rank"] or 0))
-
-    # 短语/标题加权：完整词串命中者优先
-    if q and doc_hits:
-        for doc_id, d in doc_hits.items():
-            hit_pages = list(d["pages"].keys())[:20]
-            score = 0
-            for p in hit_pages:
-                row = db.q1("SELECT text FROM chunks WHERE doc_id=? AND page=?", (doc_id, p))
-                if not row:
-                    continue
-                txt = (row["text"] or "").lower()
-                for rt in raw_terms:
-                    if len(rt) >= 2 and rt.lower() in txt:
-                        score += 3 * txt.count(rt.lower())
-            title_row = db.q1("SELECT title FROM docs WHERE id=?", (doc_id,))
-            if title_row:
-                tl = (title_row["title"] or "").lower()
-                for rt in raw_terms:
-                    if rt.lower() in tl:
-                        score += 12
-            d["phrase"] = score
+    if q:
+        if fuzzy:
+            doc_hits = _hits_fuzzy(q)
+        else:
+            doc_hits = _hits_exact(q)
+            if not doc_hits:          # 精确无结果 → 自动降级模糊，保证有召回
+                doc_hits = _hits_fuzzy(q)
 
     # 过滤条件
     where, args = [], []
-    if kind:
-        where.append("kind=?")
-        args.append(kind)
-    if family:
-        where.append("family=?")
-        args.append(family)
-    if batch:
-        where.append("batch=?")
-        args.append(batch)
-    if year:
-        where.append("year=?")
-        args.append(year)
+    for k, v in (("kind", kind), ("family", family), ("batch", batch), ("year", year)):
+        if v:
+            where.append(f"{k}=%s")
+            args.append(v)
     if tag:
-        where.append("tags LIKE ?")
+        where.append("tags LIKE %s")
         args.append(f'%"{tag}"%')
-    if q and doc_hits:
+    if q:
+        if not doc_hits:
+            return {"q": q, "terms": terms, "total": 0, "docs": [], "groups": [],
+                    "total_hits": 0, "mode": mode}
         ids = list(doc_hits.keys())
-        where.append("id IN (" + ",".join("?" * len(ids)) + ")")
+        where.append("id IN (" + ",".join(["%s"] * len(ids)) + ")")
         args.extend(ids)
-    elif q and not doc_hits:
-        return {"q": q, "total": 0, "docs": [], "groups": [], "took": 0,
-                "terms": terms, "total_hits": 0}
 
     sql = "SELECT * FROM docs"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    rows = db.q(sql + " ORDER BY created_at DESC", args)
+    rows = db.q(sql, args)
+
     docs = []
     for r in rows:
         d = db.row_to_doc(r)
         hit = doc_hits.get(d["id"])
         d["hit_count"] = sum(hit["pages"].values()) if hit else 0
         d["hit_pages"] = sorted(hit["pages"].keys())[:12] if hit else []
-        d["score"] = (hit["phrase"] if hit else 0) + d["hit_count"] * 0.5
+        d["score"] = (hit["score"] if hit else 0)
         docs.append(d)
 
-    # 生成摘要片段
+    # 摘要
     if q:
         for d in docs[:max(limit, 40)]:
-            pages = d.get("hit_pages") or []
             best_text, best_n, best_page = "", 0, 0
-            for p in pages[:6]:
+            for p in (d.get("hit_pages") or [])[:6]:
                 row = db.q1("SELECT text FROM chunks WHERE doc_id=? AND page=?", (d["id"], p))
                 if not row:
                     continue
-                frag, n = _snippet(row["text"], terms)
+                frag, n = _highlight(row["text"], terms)
                 if n > best_n:
                     best_text, best_n, best_page = frag, n, p
             if not best_text:
                 row = db.q1("SELECT text FROM chunks WHERE doc_id=? ORDER BY page LIMIT 1", (d["id"],))
                 if row:
-                    best_text, _ = _snippet(row["text"][:600], terms)
+                    best_text, _ = _highlight(row["text"][:600], terms)
             d["snippet"] = best_text
             d["snippet_page"] = best_page
-        docs.sort(key=lambda x: (-x.get("score", 0), -x["hit_count"], x["title"]))
+        def _rank(x):
+            h = doc_hits.get(x["id"]) or {}
+            return (-h.get("tier", 0), -x.get("score", 0), -x["hit_count"], x["title"])
+        docs.sort(key=_rank)
     else:
         for d in docs:
             d["snippet"] = ""
-        # 浏览态排序（检索态始终相关度优先）
         if sort == "title":
             docs.sort(key=lambda x: x["title"])
         elif sort == "pages":
@@ -211,7 +211,6 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
     total = len(docs)
     page_docs = docs[offset:offset + limit]
 
-    # 成组
     groups = []
     if group in ("family", "batch", "kind", "year"):
         buckets: dict[str, list] = {}
@@ -220,9 +219,7 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
             buckets.setdefault(key, []).append(d)
         for key, items in buckets.items():
             groups.append({
-                "key": key,
-                "label": key,
-                "count": len(items),
+                "key": key, "label": key, "count": len(items),
                 "hit_count": sum(i["hit_count"] for i in items),
                 "kinds": sorted({i["kind"] for i in items}),
                 "docs": items[:24],
@@ -230,10 +227,110 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         groups.sort(key=lambda g: (-g["count"], g["label"] == "未归类", g["label"]))
 
     return {
-        "q": q, "terms": terms, "total": total, "total_hits": sum(d["hit_count"] for d in docs),
-        "docs": page_docs, "groups": groups,
-        "group": group, "took": 0,
+        "q": q, "terms": terms, "total": total,
+        "total_hits": sum(d["hit_count"] for d in docs),
+        "docs": page_docs, "groups": groups, "group": group,
+        "mode": mode,
     }
+
+
+def _hits_exact(q: str) -> dict[str, dict[str, Any]]:
+    """精确模式：tsvector + ts_rank_cd。"""
+    tq = _tsquery_exact(q)
+    out: dict[str, dict[str, Any]] = {}
+    if not tq:
+        return out
+    try:
+        rows = db.q(
+            "SELECT doc_id, page, ts_rank_cd(tsv, query) AS rank "
+            "FROM chunks, to_tsquery('simple', %s) AS query "
+            "WHERE tsv @@ query ORDER BY rank DESC LIMIT 4000", (tq,))
+    except Exception:
+        return out
+    for r in rows:
+        d = out.setdefault(r["doc_id"], {"pages": {}, "score": 0.0, "tier": 1})
+        d["pages"][r["page"]] = d["pages"].get(r["page"], 0) + 1
+        d["score"] += float(r["rank"] or 0) * 10
+    _boost_title(out, q)
+    return out
+
+
+def _hits_fuzzy(q: str) -> dict[str, dict[str, Any]]:
+    """模糊模式：pg_trgm 相似度 + ILIKE 子串，容忍错字漏字。"""
+    out: dict[str, dict[str, Any]] = {}
+    likes = _like_terms(q) or ([q.lower()] if q else [])
+    if not likes:
+        return out
+    conds, args = [], []
+    for t in likes:
+        conds.append("text ILIKE %s")
+        args.append(f"%{t}%")
+    # 子串召回：按「命中了几个词」打分，长词权重更高
+    try:
+        rows = db.q("SELECT doc_id, page, text FROM chunks WHERE " + " OR ".join(conds) +
+                    " LIMIT 4000", args)
+    except Exception:
+        rows = []
+    # 分级：含完整短语(tier=2) > 只含长词(tier=1) > 只有二元组(tier=0)
+    # 排序时 tier 优先，保证「数据仓库」这类完整命中一定排在前面
+    weights = {}
+    for t in likes:
+        if t == q.lower():
+            weights[t] = 12.0
+        elif len(t) >= 3:
+            weights[t] = 2.5
+        else:
+            weights[t] = 1.0
+    ql = q.lower()
+    long_terms = [t for t in likes if len(t) >= 3]
+    for r in rows:
+        d = out.setdefault(r["doc_id"], {"pages": {}, "score": 0.0, "tier": 0})
+        d["pages"][r["page"]] = d["pages"].get(r["page"], 0) + 1
+        txt = (r["text"] or "").lower()
+        if ql and ql in txt:
+            d["tier"] = max(d["tier"], 2)
+        elif any(t in txt for t in long_terms):
+            d["tier"] = max(d["tier"], 1)
+        for t, w in weights.items():
+            n = txt.count(t)
+            if n:
+                d["score"] += w * min(n, 3)
+    # 错字召回（trigram）：阈值调高，避免长文本误召回
+    try:
+        sim_rows = db.q(
+            "SELECT doc_id, page, word_similarity(lower(%s), lower(text)) AS sim "
+            "FROM chunks WHERE word_similarity(lower(%s), lower(text)) >= 0.45 "
+            "ORDER BY sim DESC LIMIT 400", (q, q))
+    except Exception:
+        sim_rows = []
+    for r in sim_rows:
+        d = out.setdefault(r["doc_id"], {"pages": {}, "score": 0.0})
+        d["pages"].setdefault(r["page"], 1)
+        d["score"] += float(r["sim"] or 0) * 4
+    _boost_title(out, q)
+    return out
+
+
+def _boost_title(out: dict[str, dict[str, Any]], q: str) -> None:
+    """标题命中加权。"""
+    if not out or not q:
+        return
+    ids = list(out.keys())
+    try:
+        rows = db.q("SELECT id, title FROM docs WHERE id IN (" +
+                    ",".join(["%s"] * len(ids)) + ")", ids)
+    except Exception:
+        return
+    ql = q.lower()
+    for r in rows:
+        tl = (r["title"] or "").lower()
+        out[r["id"]].setdefault("tier", 0)
+        if ql and ql in tl:
+            out[r["id"]]["score"] += 20
+            out[r["id"]]["tier"] = 3          # 标题完整命中，最高优先
+        for t in _terms(q):
+            if len(t) >= 2 and t.lower() in tl:
+                out[r["id"]]["score"] += 4
 
 
 def facets() -> dict:
@@ -249,9 +346,10 @@ def facets() -> dict:
              db.q("SELECT year, COUNT(*) c FROM docs WHERE year<>'' "
                   "GROUP BY year ORDER BY year DESC LIMIT 40")]
     tags: dict[str, int] = {}
+    import json as _json
     for r in db.q("SELECT tags FROM docs WHERE tags<>'[]'"):
         try:
-            for t in __import__("json").loads(r["tags"]):
+            for t in _json.loads(r["tags"]):
                 tags[t] = tags.get(t, 0) + 1
         except Exception:
             pass

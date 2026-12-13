@@ -589,3 +589,43 @@ body.has-bulk .tabbar { bottom: 74px; }
   .shell { display: block; padding: 0; }
   .main { padding: 0; }
 }
+/* ---------- 分享面板 ---------- */
+.share-modal {
+  position: fixed; inset: 0; z-index: 120; background: rgba(18,15,8,.45);
+  backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.share-box {
+  width: min(460px, 100%); max-height: 86vh; overflow-y: auto;
+  background: var(--paper); border-radius: 14px; box-shadow: var(--shadow-lg);
+  padding: 20px 22px 22px;
+}
+.share-box-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+.share-box-head h3 { font-size: 16px; line-height: 1.45; font-weight: 600; margin: 0; word-break: break-word; }
+.share-form { display: flex; flex-direction: column; gap: 11px; }
+.share-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--ink-3); }
+.share-form input, .share-form select {
+  height: 36px; border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--card); color: var(--ink); padding: 0 11px; font-size: 14px;
+  font-family: inherit; outline: 0;
+}
+.share-form input:focus, .share-form select:focus { border-color: var(--cinnabar); }
+.share-actions { display: flex; gap: 8px; margin-top: 16px; }
+.share-result { margin-top: 16px; }
+.share-linkbox { background: var(--paper-2); border-radius: 9px; padding: 12px 13px; }
+.share-linkrow { display: flex; gap: 7px; }
+.share-linkrow input {
+  flex: 1; min-width: 0; height: 34px; border: 1px solid var(--line-2); border-radius: 7px;
+  background: var(--card); color: var(--ink); padding: 0 10px; font-size: 12.5px;
+  font-family: var(--mono); outline: 0;
+}
+.share-extra { font-size: 11.5px; color: var(--ink-4); margin: 8px 0 0; font-family: var(--mono); }
+.share-item {
+  display: flex; align-items: center; gap: 9px; padding: 8px 0;
+  border-bottom: 1px solid var(--line); font-size: 12.5px;
+}
+.share-item:last-child { border-bottom: 0; }
+.share-item.dead { opacity: .55; }
+.si-token { font-family: var(--mono); color: var(--ink-2); font-size: 12px; }
+.si-meta { color: var(--ink-4); font-size: 11.5px; flex: 1; }
+.linkbtn.danger { color: var(--cinnabar); }

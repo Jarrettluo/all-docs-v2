@@ -1,24 +1,29 @@
-"""SQLite 数据层：文档、页码文本、检索块、合集、阅读进度。"""
+"""PostgreSQL 数据层：文档、分页文本、检索块、合集、分享、阅读进度。
+
+连接：DATABASE_URL=postgresql://user:pw@host:port/db
+检索：
+  - 精确命中：jieba 分词 → tsvector('simple') + GIN 索引 + ts_rank_cd
+  - 模糊命中：pg_trgm（GIN trgm 索引）相似度召回
+"""
 from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
 import time
 import uuid
 from typing import Any, Iterable
 
-DATA_DIR = os.environ.get("VAULT_DATA", "/home/ubuntu/all-docs-v2/data")
-DB_PATH = os.path.join(DATA_DIR, "vault.db")
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL", "postgresql://alldocs:alldocs@127.0.0.1:5433/alldocs")
 
 _lock = threading.RLock()
-_conn: sqlite3.Connection | None = None
+_pool = None
 
 
 SCHEMA = """
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS docs (
   id TEXT PRIMARY KEY,
@@ -32,47 +37,47 @@ CREATE TABLE IF NOT EXISTS docs (
   publisher TEXT DEFAULT '',
   mime TEXT DEFAULT '',
   ext TEXT DEFAULT '',
-  size INTEGER DEFAULT 0,
+  size BIGINT DEFAULT 0,
   sha256 TEXT UNIQUE,
   stored TEXT DEFAULT '',
   thumb TEXT DEFAULT '',
-  page_count INTEGER DEFAULT 0,
-  char_count INTEGER DEFAULT 0,
+  page_count INT DEFAULT 0,
+  char_count INT DEFAULT 0,
   status TEXT DEFAULT 'pending',
   error TEXT DEFAULT '',
   note TEXT DEFAULT '',
-  ocr INTEGER DEFAULT 0,
+  ocr INT DEFAULT 0,
   blocks TEXT DEFAULT '',
   meta TEXT DEFAULT '{}',
   created_at TEXT DEFAULT '',
-  updated_at TEXT DEFAULT ''
+  updated_at TEXT DEFAULT '',
+  title_trgm TEXT GENERATED ALWAYS AS (lower(title)) STORED
 );
 CREATE INDEX IF NOT EXISTS idx_docs_kind ON docs(kind);
 CREATE INDEX IF NOT EXISTS idx_docs_family ON docs(family);
 CREATE INDEX IF NOT EXISTS idx_docs_batch ON docs(batch);
 CREATE INDEX IF NOT EXISTS idx_docs_created ON docs(created_at);
+CREATE INDEX IF NOT EXISTS idx_docs_title_trgm ON docs USING gin (title_trgm gin_trgm_ops);
 
 CREATE TABLE IF NOT EXISTS pages (
   doc_id TEXT NOT NULL,
-  page INTEGER NOT NULL,
+  page INT NOT NULL,
   text TEXT DEFAULT '',
   PRIMARY KEY (doc_id, page)
 );
 
+-- 检索块：一页一条；tokens 为 jieba 空格分词，tsv 自动生成
 CREATE TABLE IF NOT EXISTS chunks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   doc_id TEXT NOT NULL,
-  page INTEGER DEFAULT 0,
-  text TEXT NOT NULL
+  page INT DEFAULT 0,
+  text TEXT NOT NULL DEFAULT '',
+  tokens TEXT NOT NULL DEFAULT '',
+  tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', tokens)) STORED
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
-  doc_id UNINDEXED,
-  page UNINDEXED,
-  tokens,
-  tokenize="unicode61 remove_diacritics 2"
-);
+CREATE INDEX IF NOT EXISTS idx_chunks_tsv ON chunks USING gin (tsv);
+CREATE INDEX IF NOT EXISTS idx_chunks_text_trgm ON chunks USING gin (text gin_trgm_ops);
 
 CREATE TABLE IF NOT EXISTS collections (
   id TEXT PRIMARY KEY,
@@ -84,13 +89,13 @@ CREATE TABLE IF NOT EXISTS collections (
 CREATE TABLE IF NOT EXISTS collection_docs (
   collection_id TEXT NOT NULL,
   doc_id TEXT NOT NULL,
-  seq INTEGER DEFAULT 0,
+  seq INT DEFAULT 0,
   PRIMARY KEY (collection_id, doc_id)
 );
 
 CREATE TABLE IF NOT EXISTS progress (
   doc_id TEXT PRIMARY KEY,
-  page INTEGER DEFAULT 1,
+  page INT DEFAULT 1,
   pct REAL DEFAULT 0,
   scroll REAL DEFAULT 0,
   updated_at TEXT DEFAULT ''
@@ -104,7 +109,78 @@ CREATE TABLE IF NOT EXISTS jobs (
   message TEXT DEFAULT '',
   created_at TEXT DEFAULT ''
 );
+
+-- 分享：临时/永久、可选密码、下载次数限制
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,
+  token TEXT UNIQUE NOT NULL,
+  doc_id TEXT NOT NULL,
+  password_hash TEXT DEFAULT '',
+  expires_at TIMESTAMPTZ,
+  max_downloads INT DEFAULT 0,
+  downloads INT DEFAULT 0,
+  note TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now(),
+  last_access TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
 """
+
+
+def _get_pool():
+    global _pool
+    if _pool is None:
+        from psycopg_pool import ConnectionPool
+        from psycopg.rows import dict_row
+
+        _pool = ConnectionPool(
+            DATABASE_URL, min_size=1, max_size=8, open=True,
+            kwargs={"row_factory": dict_row, "autocommit": True},
+        )
+    return _pool
+
+
+def _sql(sql: str) -> str:
+    """把 SQLite 风格的 ? 占位符换成 %s。"""
+    return sql.replace("?", "%s")
+
+
+def init() -> None:
+    with _lock:
+        pool = _get_pool()
+        with pool.connection() as c:
+            c.execute(SCHEMA)
+
+
+def q(sql: str, args: Iterable[Any] = ()) -> list[dict]:
+    pool = _get_pool()
+    with pool.connection() as c:
+        cur = c.execute(_sql(sql), tuple(args))
+        try:
+            return cur.fetchall() or []
+        except Exception:
+            return []
+
+
+def q1(sql: str, args: Iterable[Any] = ()) -> dict | None:
+    rows = q(sql, args)
+    return rows[0] if rows else None
+
+
+def ex(sql: str, args: Iterable[Any] = ()) -> None:
+    pool = _get_pool()
+    with pool.connection() as c:
+        c.execute(_sql(sql), tuple(args))
+
+
+def exmany(sql: str, rows: Iterable[Iterable[Any]]) -> None:
+    rows = [tuple(r) for r in rows]
+    if not rows:
+        return
+    pool = _get_pool()
+    with pool.connection() as c:
+        with c.cursor() as cur:
+            cur.executemany(_sql(sql), rows)
 
 
 def now() -> str:
@@ -115,54 +191,16 @@ def new_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
-def get_conn() -> sqlite3.Connection:
-    global _conn
-    if _conn is None:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.execute("PRAGMA foreign_keys=ON")
-        with _lock:
-            _conn.executescript(SCHEMA)
-    return _conn
-
-
-def q(sql: str, args: Iterable[Any] = ()) -> list[sqlite3.Row]:
-    with _lock:
-        cur = get_conn().execute(sql, tuple(args))
-        return cur.fetchall()
-
-
-def q1(sql: str, args: Iterable[Any] = ()) -> sqlite3.Row | None:
-    rows = q(sql, args)
-    return rows[0] if rows else None
-
-
-def ex(sql: str, args: Iterable[Any] = ()) -> None:
-    with _lock:
-        c = get_conn()
-        c.execute(sql, tuple(args))
-        c.commit()
-
-
-def exmany(sql: str, rows: Iterable[Iterable[Any]]) -> None:
-    with _lock:
-        c = get_conn()
-        c.executemany(sql, [tuple(r) for r in rows])
-        c.commit()
-
-
-def row_to_doc(row: sqlite3.Row, *, with_text: bool = False) -> dict:
+def row_to_doc(row: dict, *, with_text: bool = False) -> dict:
     d = dict(row)
-    try:
-        d["tags"] = json.loads(d.get("tags") or "[]")
-    except Exception:
-        d["tags"] = []
-    try:
-        d["meta"] = json.loads(d.get("meta") or "{}")
-    except Exception:
-        d["meta"] = {}
+    for k in ("tags", "meta"):
+        if isinstance(d.get(k), str):
+            try:
+                d[k] = json.loads(d.get(k) or ("[]" if k == "tags" else "{}"))
+            except Exception:
+                d[k] = [] if k == "tags" else {}
     d.pop("blocks", None)
+    d.pop("title_trgm", None)
     if with_text:
         d.pop("stored", None)
     return d
@@ -173,19 +211,25 @@ def doc_by_id(doc_id: str) -> dict | None:
     return dict(r) if r else None
 
 
+# ---------- 检索块 ----------
+
+def replace_chunks(doc_id: str, chunks: list[tuple[int, str]]) -> None:
+    """chunks: [(page, text)]；同步写入 jieba 分词结果供 tsvector 使用。"""
+    from . import parse
+
+    ex("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
+    rows = [(doc_id, p, t, parse.tokenize(t)) for p, t in chunks if t and t.strip()]
+    exmany("INSERT INTO chunks(doc_id,page,text,tokens) VALUES(?,?,?,?)", rows)
+
+
 def fts_insert(doc_id: str, page: int, tokens: str) -> None:
-    ex("INSERT INTO fts(doc_id, page, tokens) VALUES(?,?,?)", (doc_id, page, tokens))
+    """兼容旧接口：分块已由 replace_chunks 统一写入，这里保留空实现。"""
+    return None
 
 
 def fts_clear(doc_id: str) -> None:
-    ex("DELETE FROM fts WHERE doc_id=?", (doc_id,))
-
-
-def replace_chunks(doc_id: str, chunks: list[tuple[int, str]]) -> None:
-    """chunks: [(page, text)]"""
-    ex("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
-    exmany("INSERT INTO chunks(doc_id,page,text) VALUES(?,?,?)",
-           [(doc_id, p, t) for p, t in chunks if t.strip()])
+    """兼容旧接口：分块随 replace_chunks 覆盖，这里保留空实现。"""
+    return None
 
 
 def set_status(doc_id: str, status: str, error: str = "") -> None:
@@ -194,7 +238,7 @@ def set_status(doc_id: str, status: str, error: str = "") -> None:
 
 
 def stats() -> dict:
-    total = q1("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM docs") 
+    total = q1("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM docs")
     kinds = {r["kind"]: r["c"] for r in q("SELECT kind, COUNT(*) c FROM docs GROUP BY kind")}
     families = q1("SELECT COUNT(DISTINCT family) c FROM docs WHERE family<>''")
     batches = q1("SELECT COUNT(DISTINCT batch) c FROM docs WHERE batch<>''")
@@ -202,10 +246,18 @@ def stats() -> dict:
     chars = q1("SELECT COALESCE(SUM(char_count),0) c FROM docs")
     return {
         "docs": total["c"] if total else 0,
-        "bytes": total["s"] if total else 0,
+        "bytes": int(total["s"]) if total else 0,
         "kinds": kinds,
         "families": families["c"] if families else 0,
         "batches": batches["c"] if batches else 0,
         "pages": pages["c"] if pages else 0,
         "chars": chars["c"] if chars else 0,
     }
+
+
+def health() -> dict:
+    try:
+        r = q1("SELECT version() v")
+        return {"ok": True, "server": (r["v"] if r else "")[:40]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}

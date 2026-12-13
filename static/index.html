@@ -76,6 +76,10 @@
         <h1 id="listTitle">全部文档</h1>
         <span class="page-meta" id="listMeta"></span>
         <div class="head-tools">
+          <div class="segmented" id="modeSeg" role="tablist" aria-label="检索方式" hidden>
+            <button data-mode="exact" class="on" title="整词匹配，相关度排序">精确</button>
+            <button data-mode="fuzzy" title="容错：漏字、错字也能找到">模糊</button>
+          </div>
           <div class="segmented" id="groupSeg" role="tablist" aria-label="分组方式">
             <button data-group="family" class="on">专题</button>
             <button data-group="batch">批次</button>

@@ -8,7 +8,7 @@
 
   var state = {
     q: '', kind: '', family: '', batch: '', year: '', tag: '',
-    group: 'family', sort: 'new', view: 'home',
+    group: 'family', sort: 'new', mode: 'exact', view: 'home',
     facets: { kinds: [], families: [], batches: [], years: [], tags: [] },
     collections: [], files: [], stats: {},
     selected: {}, hitPages: {}
@@ -281,6 +281,7 @@
     });
     params.push('group=' + state.group);
     params.push('sort=' + (state.sort || 'new'));
+    params.push('mode=' + (state.mode || 'exact'));
 
     var qs = params.join('&');
     if (push !== false) history.replaceState(null, '', PREFIX + '/' + (qs ? '?' + qs : ''));
@@ -298,6 +299,8 @@
     });
     ensureBulkBar();
 
+    var modeSeg = $('#modeSeg');
+    if (modeSeg) modeSeg.hidden = !state.q;
     $('#listTitle').textContent = state.q ? '「' + state.q + '」' : '全部文档';
     $('#listMeta').textContent = state.q
       ? r.total + ' 份 · ' + r.total_hits + ' 处命中'
@@ -489,6 +492,7 @@
       '<a class="btn primary sm" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '">阅读 →</a>' +
       '<a class="btn ghost sm" href="' + PREFIX + '/api/doc/' + d.id + '/download">下载</a>' +
       '<button class="btn ghost sm" data-addcoll="' + d.id + '">收藏</button>' +
+      '<button class="btn ghost sm" data-share="' + d.id + '">分享</button>' +
       '</div></div></div>' +
       preview +
       '<details class="d-more"><summary>更多信息与设置</summary>' +
@@ -535,6 +539,135 @@
     });
     var addBtn = $('[data-addcoll]');
     if (addBtn) addBtn.addEventListener('click', function () { promptAddToCollection(d.id); });
+    var shBtn = $('[data-share]');
+    if (shBtn) shBtn.addEventListener('click', function () { openShare(d); });
+  }
+
+  // ---------- 分享 ----------
+  function openShare(d) {
+    var wrap = document.createElement('div');
+    wrap.className = 'share-modal';
+    wrap.innerHTML =
+      '<div class="share-box">' +
+      '<div class="share-box-head"><h3>分享「' + esc(d.title) + '」</h3>' +
+      '<button class="iconbtn" data-shareclose="1" aria-label="关闭">×</button></div>' +
+      '<div class="share-form">' +
+      '<label>有效期<select id="shDays">' +
+      '<option value="0">永久有效</option>' +
+      '<option value="1">1 天</option>' +
+      '<option value="7" selected>7 天</option>' +
+      '<option value="30">30 天</option>' +
+      '</select></label>' +
+      '<label>提取密码<input id="shPw" placeholder="留空则无需密码" autocomplete="new-password"></label>' +
+      '<label>下载次数上限<input id="shMax" type="number" min="0" placeholder="0 = 不限" value="0"></label>' +
+      '<label>备注<input id="shNote" placeholder="可选，如「给张三的课件」"></label>' +
+      '</div>' +
+      '<div class="share-actions">' +
+      '<button class="btn primary sm" id="shCreate">生成链接</button>' +
+      '<button class="btn ghost sm" id="shClose2">关闭</button>' +
+      '</div>' +
+      '<div class="share-result" id="shResult"></div>' +
+      '<div class="share-existing" id="shExisting"></div>' +
+      '</div>';
+    document.body.appendChild(wrap);
+
+    function close() {
+      wrap.remove();
+    }
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap) close();
+    });
+    $('[data-shareclose]').addEventListener('click', close);
+    $('#shClose2').addEventListener('click', close);
+
+    loadExistingShares(d.id);
+
+    $('#shCreate').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true; btn.textContent = '生成中…';
+      post('/doc/' + d.id + '/share', {
+        days: parseInt($('#shDays').value, 10) || 0,
+        password: $('#shPw').value.trim(),
+        max_downloads: parseInt($('#shMax').value, 10) || 0,
+        note: $('#shNote').value.trim(),
+      }).then(function (r) {
+        btn.disabled = false; btn.textContent = '生成链接';
+        showShareLink(r, $('#shPw').value.trim());
+        loadExistingShares(d.id);
+        toast('分享链接已生成');
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = '生成链接';
+        toast('生成失败：' + e.message);
+      });
+    });
+
+    function showShareLink(r, pw) {
+      var url = location.origin + PREFIX + '/s/' + r.token;
+      var extra = [];
+      if (pw) extra.push('密码：' + pw);
+      if (r.expires_at) extra.push('有效期至 ' + r.expires_at.slice(0, 10));
+      else extra.push('永久有效');
+      $('#shResult').innerHTML =
+        '<div class="share-linkbox">' +
+        '<p class="d-label">分享链接</p>' +
+        '<div class="share-linkrow"><input id="shUrl" readonly value="' + esc(url) + '">' +
+        '<button class="btn primary sm" id="shCopy">复制</button></div>' +
+        (extra.length ? '<p class="share-extra">' + esc(extra.join(' · ')) + '</p>' : '') +
+        '</div>';
+      $('#shCopy').addEventListener('click', function () {
+        var inp = $('#shUrl');
+        inp.select(); inp.setSelectionRange(0, 99999);
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        if (!ok && navigator.clipboard) {
+          navigator.clipboard.writeText(url).then(function () { toast('已复制'); });
+        } else {
+          toast(ok ? '已复制' : '请手动复制');
+        }
+      });
+    }
+
+    function loadExistingShares(docId) {
+      api('/doc/' + docId + '/shares').then(function (r) {
+        var items = r.items || [];
+        if (!items.length) {
+          $('#shExisting').innerHTML = '';
+          return;
+        }
+        $('#shExisting').innerHTML =
+          '<p class="d-label" style="margin-top:16px">已生成的分享</p>' +
+          items.map(function (x) {
+            var state = x.expired ? '已过期'
+              : (x.max_downloads && x.downloads >= x.max_downloads ? '次数用完' : '有效');
+            var exp = x.permanent ? '永久' : (x.expires_at || '').slice(0, 10);
+            return '<div class="share-item' + (x.expired ? ' dead' : '') + '">' +
+              '<span class="si-token">' + esc(x.token) + '</span>' +
+              '<span class="si-meta">' + esc(exp) + (x.has_password ? ' · 密码' : '') +
+              ' · ' + x.downloads + '/' + (x.max_downloads || '∞') +
+              ' · ' + state + '</span>' +
+              '<button class="linkbtn" data-sharecopy="' + esc(x.token) + '">复制</button>' +
+              '<button class="linkbtn danger" data-sharerevoke="' + x.id + '">撤销</button>' +
+              '</div>';
+          }).join('');
+        $$('[data-sharecopy]', $('#shExisting')).forEach(function (b) {
+          b.addEventListener('click', function () {
+            var t = b.getAttribute('data-sharecopy');
+            var u = location.origin + PREFIX + '/s/' + t;
+            try { navigator.clipboard.writeText(u); } catch (e) {}
+            toast('已复制链接');
+          });
+        });
+        $$('[data-sharerevoke]', $('#shExisting')).forEach(function (b) {
+          b.addEventListener('click', function () {
+            if (!confirm('撤销这个分享链接？')) return;
+            del('/shares/' + b.getAttribute('data-sharerevoke')).then(function () {
+              toast('已撤销');
+              loadExistingShares(docId);
+            });
+          });
+        });
+      }).catch(function () {});
+    }
   }
 
   function field(label, key, val) {
@@ -616,6 +749,14 @@
       post('/collections', { name: name }).then(function () { loadCollections(); toast('已创建'); });
     });
 
+    var modeSeg = $('#modeSeg');
+    if (modeSeg) modeSeg.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-mode]');
+      if (!b) return;
+      state.mode = b.getAttribute('data-mode');
+      $$('#modeSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      doSearch(false);
+    });
     $('#groupSeg').addEventListener('click', function (e) {
       var b = e.target.closest('[data-group]');
       if (!b) return;
@@ -692,11 +833,16 @@
     bind();
 
     var sp = new URLSearchParams(location.search);
-    ['q', 'kind', 'family', 'batch', 'year', 'tag', 'group', 'sort'].forEach(function (k) {
+    ['q', 'kind', 'family', 'batch', 'year', 'tag', 'group', 'sort', 'mode'].forEach(function (k) {
       if (sp.get(k)) state[k] = sp.get(k);
     });
     if (state.q) $('#q').value = state.q;
     if (state.sort) $('#sortSel').value = state.sort;
+    if (state.mode) {
+      $$('#modeSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-mode') === state.mode);
+      });
+    }
     if (state.group) {
       $$('#groupSeg button').forEach(function (x) {
         x.classList.toggle('on', x.getAttribute('data-group') === state.group);
