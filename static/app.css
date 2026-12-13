@@ -205,7 +205,8 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 
 .side-block { margin-bottom: 26px; }
 
-/* ===== 侧栏瘦身模式 ===== */
+/* ===== 侧栏瘦身模式（仅桌面端；手机抽屉永不瘦身）===== */
+@media (min-width: 861px) {
 body.slim-side { --side-w: 58px; }
 body.slim-side .shell { gap: 22px; }
 body.slim-side .sidebar { padding: 26px 0 60px; }
@@ -241,6 +242,10 @@ body.slim-side .collist li > button.c-open::before {
 body.slim-side .collist .c-del { display: none; }
 body.slim-side #btnNewColl { width: 100%; }
 body.slim-side .side-empty { display: none; }
+
+}
+
+.side-scrim { display: none; }
 
 /* ===== 全局拖拽上传 ===== */
 .dropzone {
@@ -777,6 +782,18 @@ body.has-bulk .tabbar { bottom: 74px; }
     max-height: none;
   }
   .sidebar.open { transform: none; }
+  /* 手机抽屉：隐藏桌面端的瘦身按钮 */
+  .side-head { display: none; }
+  /* 侧栏遮罩：点空白处关闭，避免右侧内容直接透出 */
+  .side-scrim {
+    position: fixed; inset: 0; z-index: 89;
+    background: rgba(18, 15, 8, .42);
+    backdrop-filter: blur(2px);
+    animation: fadein .2s ease;
+  }
+  .side-scrim[hidden] { display: none !important; }
+  /* 抽屉打开时锁滚动 */
+  body.side-drawer-open { overflow: hidden; }
   .main { padding: 0 0 calc(96px + var(--safe-bottom, 0px)); }
   .topbar-in { padding: 0 14px; gap: 8px; }
   .brand-text b { font-size: 16px; }

@@ -424,6 +424,8 @@
 
   // ---- 侧栏瘦身（模块作用域）----
   function applySlim(on) {
+    // 手机端（<=860px）侧栏是抽屉，不存在瘦身概念，强制关闭
+    if (window.matchMedia('(max-width: 860px)').matches) on = false;
     document.body.classList.toggle('slim-side', !!on);
     var btn = $('#btnSlim');
     if (btn) {
@@ -1141,8 +1143,14 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { closeDoc(); $('#uploadSheet').hidden = true; closeSidebar(); }
     });
+    var sideScrim = $('#sideScrim');
+    if (sideScrim) sideScrim.addEventListener('click', closeSidebar);
 
-    $('#btnMenu').addEventListener('click', function () { $('#sidebar').classList.toggle('open'); });
+    $('#btnMenu').addEventListener('click', function (e) {
+      e.stopPropagation();
+      if ($('#sidebar').classList.contains('open')) closeSidebar();
+      else openSidebar();
+    });
     $('#tabbar').addEventListener('click', function (e) {
       var b = e.target.closest('[data-act]');
       if (!b) return;
@@ -1153,7 +1161,18 @@
     });
   }
 
-  function closeSidebar() { $('#sidebar').classList.remove('open'); }
+  function openSidebar() {
+    $('#sidebar').classList.add('open');
+    document.body.classList.add('side-drawer-open');
+    var sc = $('#sideScrim');
+    if (sc) sc.hidden = false;
+  }
+  function closeSidebar() {
+    $('#sidebar').classList.remove('open');
+    document.body.classList.remove('side-drawer-open');
+    var sc = $('#sideScrim');
+    if (sc) sc.hidden = true;
+  }
 
   // iOS Safari 的底部悬浮工具栏会盖住 position:fixed 的底栏。
   // 用「布局视口高度 - 可视视口高度」算出被遮挡的像素，补偿给底部栏。
@@ -1206,7 +1225,18 @@
     // 底栏避让 iOS 悬浮工具栏
     syncBottomBars();
     syncKeyboard();
-    window.addEventListener('resize', scheduleBottomSync, { passive: true });
+    window.addEventListener('resize', function () {
+      scheduleBottomSync();
+      // 跨断点时校正瘦身状态：窄屏一律不瘦身
+      if (window.matchMedia('(max-width: 860px)').matches) {
+        document.body.classList.remove('slim-side');
+        if (!$('#sidebar').classList.contains('open')) closeSidebar();
+      } else {
+        try {
+          if (localStorage.getItem('ad-slim') === '1') applySlim(true);
+        } catch (e) {}
+      }
+    }, { passive: true });
     window.addEventListener('orientationchange', scheduleBottomSync, { passive: true });
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', scheduleBottomSync, { passive: true });
