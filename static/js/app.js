@@ -429,29 +429,60 @@
         '<span class="g-more">全部 →</span></button>' +
         '<div class="group-docs" data-gdocs="' + i + '"></div></div>';
     }).join('');
-    families.forEach(function (f, i) {
-      loadGroupDocs(f, i, state.homeLimit, true);
+    // 必须等首屏这批请求都回来再挂哨兵。
+    // 否则分组还是空的时候页面很矮，哨兵立刻进入视口 → 第二波请求拿到的
+    // have 仍是 0（offset=0），把第一批数据又取一次追加，卡片直接翻倍。
+    Promise.all(families.map(function (f, i) {
+      return loadGroupDocs(f, i, state.homeLimit, true);
+    })).then(function () {
+      updateHomeSentinel();
+    }).catch(function () {
+      updateHomeSentinel();
     });
-    updateHomeSentinel();
   }
 
   // 取某专题的前 n 份；append=true 时只追加新增部分（不重排已有卡片，避免滚动跳）
+  // 取某专题的文档。
+  // reset=true  → 首次渲染，从头取 limit 条
+  // reset=false → 继续加载，只取「还没有的」那一段（offset=have）
+  //
+  // 早先的实现每次都重取全量再靠 slice 丢掉已有部分，导致滚动一次要发
+  // 11 次请求、且每次都把已显示的数据重新传一遍（实测滚到底共 88 次
+  // /api/docs）。改成 offset 增量后，请求量和流量都大幅下降。
+  var groupInFlight = {};
+
   function loadGroupDocs(f, i, limit, reset) {
-    var url = f.orphan
-      ? '/docs?unfiled=1&limit=' + limit
-      : '/docs?family=' + encodeURIComponent(f.key) + '&limit=' + limit;
-    return api(url).then(function (r) {
-      var box = $('[data-gdocs="' + i + '"]');
-      if (!box) return 0;
+    var box = $('[data-gdocs="' + i + '"]');
+    if (!box) return Promise.resolve(0);
+    // 同一分组同时只允许一个请求（防抖：任何并发路径都不该重复追加）
+    if (groupInFlight[i]) return groupInFlight[i];
+
+    var have = reset ? 0 : box.querySelectorAll('.doc-wrap').length;
+    // 该专题已经全部加载完，不必再请求
+    if (!reset && f.count && have >= f.count) return Promise.resolve(have);
+
+    var want = reset ? limit : Math.max(limit - have, 0);
+    if (want <= 0) return Promise.resolve(have);
+
+    var base = f.orphan
+      ? '/docs?unfiled=1'
+      : '/docs?family=' + encodeURIComponent(f.key);
+    var url = base + '&limit=' + want + (have ? '&offset=' + have : '');
+
+    groupInFlight[i] = api(url).then(function (r) {
       var docs = r.docs || [];
-      var have = box.querySelectorAll('.doc-wrap').length;
-      var extra = reset ? docs : docs.slice(have);
-      if (extra.length) {
-        var html = extra.map(docCard).join('');
-        box.insertAdjacentHTML('beforeend', html);
-      }
-      return have + extra.length;
+      if (!docs.length) return have;
+      // 追加前重新量一次实际已渲染数量，避免和别的路径叠加
+      var nowHave = reset ? 0 : box.querySelectorAll('.doc-wrap').length;
+      var extra = docs.slice(Math.max(0, nowHave - have));
+      if (reset) box.innerHTML = docs.map(docCard).join('');
+      else if (extra.length) box.insertAdjacentHTML('beforeend', extra.map(docCard).join(''));
+      return nowHave + (reset ? docs.length : extra.length);
+    }).catch(function () { return have; }).then(function (n) {
+      groupInFlight[i] = null;
+      return n;
     });
+    return groupInFlight[i];
   }
 
   // 底部哨兵：滚到它就再加载一批
@@ -475,7 +506,8 @@
           if (!en.isIntersecting) return;
           if (homeLoading) return;
           homeLoading = true;
-          state.homeLimit += 12;
+          state.homeLimit += 20;
+          // 只对「还有剩余」的专题发请求（loadGroupDocs 内部也会再判断一次）
           var jobs = state.homeFamilies.map(function (f, i) {
             return loadGroupDocs(f, i, state.homeLimit, false);
           });
