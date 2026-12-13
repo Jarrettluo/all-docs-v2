@@ -590,7 +590,12 @@ body.has-bulk .tabbar { bottom: 74px; }
   .main { padding: 0 0 calc(96px + var(--safe-bottom, 0px)); }
   .topbar-in { padding: 0 14px; gap: 8px; }
   .brand-text b { font-size: 16px; }
-  .searchbox { flex: 1 1 0; min-width: 0; height: 36px; }
+  .searchbox { flex: 1 1 0; min-width: 0; height: 38px; }
+  /* iOS Safari：输入框字号 < 16px 时聚焦会自动放大整页，这里统一提到 16px */
+  #q, .fields input, .share-form input, .share-form select,
+  .d-field input, .d-field select, .select { font-size: 16px; }
+  #q { padding: 0 8px; }
+  .select-wrap .select { font-size: 16px; }
   .topactions { gap: 4px; flex: 0 0 auto; }
   #btnTheme { display: none; }
   .icon-btn { width: 34px; height: 34px; }
@@ -607,7 +612,8 @@ body.has-bulk .tabbar { bottom: 74px; }
   .head-tools > * { flex: 0 0 auto; max-width: 100%; }
   .segmented { padding: 2px; }
   .segmented button { padding: 4px 10px; font-size: 12px; }
-  .select { height: 30px; font-size: 12px; }
+  .select { height: 32px; }
+  .select-wrap { height: 32px; }
   .page-meta { font-size: 12px; }
   .rail { grid-auto-columns: 158px; }
   .rail .doc { flex-direction: column; }

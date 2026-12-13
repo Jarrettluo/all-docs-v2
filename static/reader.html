@@ -72,10 +72,16 @@
 </header>
 
 <div class="rd-layout">
+  <div class="rd-scrim" id="rdScrim" hidden></div>
   <aside class="rd-side" id="rdSide">
     <div class="side-inner">
       <div class="toc-block">
-        <p class="side-label">目录</p>
+        <div class="toc-head">
+          <p class="side-label">目录</p>
+          <button class="rd-side-close" id="btnSideClose" title="关闭 / Close" aria-label="关闭目录">
+            <svg width="15" height="15" aria-hidden="true"><use href="#i-x"/></svg>
+          </button>
+        </div>
         <nav id="rdToc" class="toc"></nav>
       </div>
       <details class="side-fold" id="sibBlock" hidden>

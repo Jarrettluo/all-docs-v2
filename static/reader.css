@@ -127,6 +127,30 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 .rd-side::-webkit-scrollbar { width: 4px; }
 .rd-side::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
 
+/* 侧栏遮罩：手机端打开侧栏后点空白处即可关闭 */
+.rd-scrim {
+  position: fixed; inset: 0; z-index: 44;
+  background: rgba(18, 15, 8, .42);
+  backdrop-filter: blur(2px);
+  animation: scrim-in .2s ease;
+}
+.rd-scrim[hidden] { display: none !important; }
+@keyframes scrim-in { from { opacity: 0; } }
+
+/* 目录头部：标题 + 关闭按钮 */
+.toc-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px;
+}
+.toc-head .side-label { margin: 0; }
+.rd-side-close {
+  display: none;
+  width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink-3); cursor: pointer;
+  place-items: center; padding: 0; flex: 0 0 auto;
+}
+.rd-side-close:hover { background: var(--accent-wash); color: var(--accent); border-color: var(--accent); }
+
 .side-label {
   font-size: 11px; letter-spacing: .12em;
   color: var(--ink-4); margin: 0 0 8px;
@@ -399,6 +423,9 @@ body.mode-original .paper::before { display: none; }
     box-shadow: 12px 0 40px -12px rgba(20,16,8,.3); background: var(--bg); z-index: 48;
   }
   .rd-side.open { transform: none; }
+  .rd-side-close { display: grid; }
+  /* 侧栏打开时禁止正文滚动，避免误触 */
+  body.side-open { overflow: hidden; }
   .rd-main { margin-left: 0; padding: 0 0 120px; }
   .paper {
     max-width: 100%; border-radius: 0; border: 0;

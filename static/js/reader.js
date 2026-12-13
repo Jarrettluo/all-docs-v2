@@ -215,7 +215,7 @@
         var el = document.getElementById(a.getAttribute('data-toc'));
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          closeSide();
+          if (window.matchMedia('(max-width: 820px)').matches) closeSide();
         }
       });
     });
@@ -479,14 +479,38 @@
     }, 4000);
   }
 
-  function closeSide() { $('#rdSide').classList.remove('open'); }
+  function openSide() {
+    $('#rdSide').classList.add('open');
+    document.body.classList.add('side-open');
+    var scrim = $('#rdScrim');
+    if (scrim) scrim.hidden = false;
+  }
+  function closeSide() {
+    $('#rdSide').classList.remove('open');
+    document.body.classList.remove('side-open');
+    var scrim = $('#rdScrim');
+    if (scrim) scrim.hidden = true;
+  }
+  function toggleSide() {
+    if ($('#rdSide').classList.contains('open')) closeSide(); else openSide();
+  }
 
   // ---------- 绑定 ----------
   function bind() {
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', updatePos);
 
-    $('#btnToc').addEventListener('click', function () { $('#rdSide').classList.toggle('open'); });
+    $('#btnToc').addEventListener('click', function (e) {
+      e.stopPropagation();
+      toggleSide();
+    });
+    var sideClose = $('#btnSideClose');
+    if (sideClose) sideClose.addEventListener('click', function (e) {
+      e.stopPropagation();
+      closeSide();
+    });
+    var scrim = $('#rdScrim');
+    if (scrim) scrim.addEventListener('click', closeSide);
 
     $('#btnType').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -494,7 +518,12 @@
     });
     document.addEventListener('click', function (e) {
       if (!e.target.closest('#typePop') && !e.target.closest('#btnType')) $('#typePop').hidden = true;
-      if (e.target.classList.contains('rd-main')) closeSide();
+
+      // 侧栏打开时：点到侧栏与目录按钮之外 → 关闭
+      var side = $('#rdSide');
+      if (side && side.classList.contains('open')) {
+        if (!e.target.closest('#rdSide') && !e.target.closest('#btnToc')) closeSide();
+      }
     });
 
     $('#typePop').addEventListener('click', function (e) {
