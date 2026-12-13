@@ -276,7 +276,16 @@ def _pdf_blocks_from_dict(page, exclude_boxes=None) -> list[dict]:
             else:
                 joined += t
         if joined:
-            out.append({"type": "p", "text": joined})
+            # 普通段落里也含 " - ✅ xxx" 这类内联条目 → 拆成列表
+            if INLINE_BULLET.search(joined):
+                parts = [x.strip() for x in INLINE_BULLET.split(joined) if x.strip()]
+                for idx, part in enumerate(parts):
+                    if idx == 0 and not BULLET_RE.match(part) and len(part) <= 12:
+                        out.append({"type": "p", "text": part, "_no_merge": True})
+                    else:
+                        out.append({"type": "p", "text": part, "_no_merge": True, "_list": True})
+            else:
+                out.append({"type": "p", "text": joined})
 
     # 连续的短段落（每段 <= 34 字，连续 >= 3 个）视为条目列表 → 紧凑排版
     i = 0

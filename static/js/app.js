@@ -79,10 +79,13 @@
       '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
       '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '</button>' +
-      '<button class="doc" data-doc="' + d.id + '" aria-label="' + esc(d.title) + '">' +
+      '<a class="doc" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(d.title) + '">' +
       '<div class="doc-cover"><span class="doc-kind">' + esc(kindLabel(d.kind)) + '</span>' + badge + cover + '</div>' +
       '<div class="doc-body"><div class="doc-title">' + esc(d.title) + '</div>' +
-      '<div class="doc-meta">' + meta + '</div>' + snip + prog + '</div></button></div>';
+      '<div class="doc-meta">' + meta + '</div>' + snip + prog + '</div>' +
+      '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
+      ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
+      '</a></div>';
   }
 
   // ---------- 批量操作 ----------
@@ -110,7 +113,8 @@
       if (act === 'clear') {
         state.selected = {}; syncSelection();
         document.body.classList.remove('pick-mode');
-        var pb = $('#btnPick'); if (pb) { pb.classList.remove('primary'); pb.textContent = '批量'; }
+        var pb = $('#btnPick');
+        if (pb) { pb.classList.remove('primary'); pb.title = '批量选择 / Select'; }
         return;
       }
       if (!ids.length) return;
@@ -167,10 +171,21 @@
   function initTheme() {
     var saved = localStorage.getItem('ad-theme');
     if (saved) document.documentElement.setAttribute('data-theme', saved);
-    $('#btnTheme').addEventListener('click', function () {
+    var tBtn = $('#btnTheme');
+    function syncThemeIcon() {
+      var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      var sun = tBtn.querySelector('.ic-sun');
+      var moon = tBtn.querySelector('.ic-moon');
+      if (sun) sun.hidden = dark;
+      if (moon) moon.hidden = !dark;
+      tBtn.title = dark ? '切换明亮 / Light' : '切换夜读 / Dark';
+    }
+    syncThemeIcon();
+    tBtn.addEventListener('click', function () {
       var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', cur);
       localStorage.setItem('ad-theme', cur);
+      syncThemeIcon();
     });
   }
 
@@ -483,16 +498,21 @@
     }).join('');
 
     var html = '<div class="sheet-head"><h2>文档详情</h2>' +
-      '<button class="iconbtn" data-docclose="1" aria-label="关闭">×</button></div>' +
+      '<button class="iconbtn" data-docclose="1" aria-label="关闭">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
       '<div class="detail">' +
       '<div class="d-head"><div class="d-cover">' + cover + '</div>' +
       '<div class="d-titlewrap"><div class="d-title">' + esc(d.title) + '</div>' +
       '<div class="d-facts">' + facts.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('') + '</div>' +
       '<div class="d-actions">' +
-      '<a class="btn primary sm" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '">阅读 →</a>' +
-      '<a class="btn ghost sm" href="' + PREFIX + '/api/doc/' + d.id + '/download">下载</a>' +
-      '<button class="btn ghost sm" data-addcoll="' + d.id + '">收藏</button>' +
-      '<button class="btn ghost sm" data-share="' + d.id + '">分享</button>' +
+      '<a class="icon-btn primary" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" title="阅读 / Read" aria-label="阅读">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-read"/></svg></a>' +
+      '<a class="icon-btn" href="' + PREFIX + '/api/doc/' + d.id + '/download" title="下载 / Download" aria-label="下载">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg></a>' +
+      '<button class="icon-btn" data-addcoll="' + d.id + '" title="收藏 / Save" aria-label="收藏">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-bookmark"/></svg></button>' +
+      '<button class="icon-btn" data-share="' + d.id + '" title="分享 / Share" aria-label="分享">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-share"/></svg></button>' +
       '</div></div></div>' +
       preview +
       '<details class="d-more"><summary>更多信息与设置</summary>' +
@@ -509,8 +529,10 @@
       (sibs ? '<p class="d-label" style="margin-top:18px">同专题 ' + (d.siblings.length + 1) + ' 份</p>' + sibs : '') +
       '<div class="d-more-actions">' +
       '<button class="btn primary sm" id="dSave">保存</button>' +
-      '<button class="btn ghost sm" id="dReparse">重新解析</button>' +
-      '<button class="btn ghost sm danger" id="dDelete">删除</button>' +
+      '<button class="icon-btn" id="dReparse" title="重新解析 / Reparse" aria-label="重新解析">' +
+      '<svg width="17" height="17" aria-hidden="true"><use href="#i-refresh"/></svg></button>' +
+      '<button class="icon-btn danger" id="dDelete" title="删除 / Delete" aria-label="删除">' +
+      '<svg width="17" height="17" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
       '</div></details></div>';
 
     $('#docSheetBody').innerHTML = html;
@@ -645,8 +667,10 @@
               '<span class="si-meta">' + esc(exp) + (x.has_password ? ' · 密码' : '') +
               ' · ' + x.downloads + '/' + (x.max_downloads || '∞') +
               ' · ' + state + '</span>' +
-              '<button class="linkbtn" data-sharecopy="' + esc(x.token) + '">复制</button>' +
-              '<button class="linkbtn danger" data-sharerevoke="' + x.id + '">撤销</button>' +
+              '<button class="icon-btn sm" data-sharecopy="' + esc(x.token) + '" title="复制链接 / Copy">' +
+              '<svg width="15" height="15" aria-hidden="true"><use href="#i-share"/></svg></button>' +
+              '<button class="icon-btn sm danger" data-sharerevoke="' + x.id + '" title="撤销 / Revoke">' +
+              '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
               '</div>';
           }).join('');
         $$('[data-sharecopy]', $('#shExisting')).forEach(function (b) {
@@ -771,7 +795,7 @@
       var on = !document.body.classList.contains('pick-mode');
       document.body.classList.toggle('pick-mode', on);
       this.classList.toggle('primary', on);
-      this.textContent = on ? '完成' : '批量';
+      this.title = on ? '完成 / Done' : '批量选择 / Select';
       if (!on) { state.selected = {}; syncSelection(); }
     });
     $('#filters').addEventListener('click', function (e) {
@@ -792,7 +816,22 @@
         return;
       }
       var doc = e.target.closest('[data-doc]');
-      if (doc) { openDoc(doc.getAttribute('data-doc')); return; }
+      if (doc) {
+        e.preventDefault();
+        e.stopPropagation();
+        openDoc(doc.getAttribute('data-doc'));
+        return;
+      }
+      // 批量模式下点卡片本身 = 选择，而不是跳转阅读
+      var readEl = e.target.closest('[data-read]');
+      if (readEl && document.body.classList.contains('pick-mode')) {
+        e.preventDefault();
+        var rid = readEl.getAttribute('data-read');
+        state.selected = state.selected || {};
+        state.selected[rid] = !state.selected[rid];
+        syncSelection();
+        return;
+      }
       var g = e.target.closest('[data-gkey]');
       if (g) {
         var key = g.getAttribute('data-gkey');
