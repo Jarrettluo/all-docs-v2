@@ -73,10 +73,18 @@ html {
   /* iOS Safari 必须同时锁 html，否则内容超宽时整页可横滑 */
   overflow-x: hidden;
   max-width: 100%;
-  /* 永久预留滚动条占位：切换侧栏时页面高度会变，
-     滚动条一出现/消失，可用宽度就变 ~15px，而 .shell 是居中的，
-     结果是整个正文左右跳一下。预留后宽度恒定，不再抖。 */
-  scrollbar-gutter: stable;
+}
+
+/* 桌面端：纵向滚动条常驻，保证可用宽度恒定。
+   切分类/切密度时页面高度会变，滚动条随之出现或消失 → 可用宽度跳 ~15px，
+   而 .shell 居中，结果整个正文左右抖一下。
+   注意：scrollbar-gutter: stable 在本页**不生效**——html 同时有
+   overflow-x: hidden 时 Chrome 不保留槽位，实测 clientWidth 仍会
+   1265↔1280 变化。改用最稳的 overflow-y: scroll（实测宽度恒定）。
+   只在桌面端启用：移动端本来就是浮层滚动条，且 html 变成滚动容器
+   可能影响 iOS 的弹性滚动与 position: fixed 元素。 */
+@media (min-width: 861px) {
+  html { overflow-y: scroll; }
 }
 
 body {
@@ -205,6 +213,13 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 .shell {
   max-width: 1240px; margin: 0 auto; padding: 0 22px;
   display: flex; gap: 44px; align-items: flex-start;
+  /* 侧栏是 position: sticky，它的偏移量会被父容器高度「夹住」：
+     sticky 的顶边不能超出父容器底部，否则只能回退到自然位置。
+     切到 PPT/文档/图片 这类文档很少的分类时，正文一短，shell 跟着变矮，
+     侧栏就顶不到位，按钮会突然往上跳（实测 106 → 81，跳 25px）。
+     兜一个最小高度，让 sticky 始终有足够余量。
+     -1px 是为了不撑出多余的 1px 滚动。 */
+  min-height: calc(100vh - var(--topbar-h) - 1px);
 }
 .sidebar {
   width: var(--side-w); flex: 0 0 auto; position: sticky; top: calc(var(--topbar-h) + 26px);

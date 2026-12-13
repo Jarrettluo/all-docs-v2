@@ -199,6 +199,18 @@ def auth_state(request: Request):
                 "password_set": auth.password_configured()})
 
 
+_FAVICON = os.path.join(STATIC_DIR, "favicon.ico")
+
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+def favicon():
+    """网站图标。没有它浏览器每次都会打一条 404，日志噪音很大。"""
+    if os.path.exists(_FAVICON):
+        return FileResponse(_FAVICON, media_type="image/x-icon",
+                            headers={"Cache-Control": "public, max-age=604800"})
+    raise HTTPException(404)
+
+
 @app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
 def robots():
     """全站禁止抓取。PUBLIC_EXACT 已放行，无需登录即可读取。"""
