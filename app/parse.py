@@ -884,3 +884,56 @@ def make_thumb(path: str, ext: str, out_path: str, width: int = 420) -> bool:
     except Exception:
         return False
     return False
+
+# ---------------- PPTX / Office → PDF（原始版面预览）----------------
+# 文本抽取对 PPT 意义不大（一页几句话、排版全丢），真正的价值是「看到原样」。
+# 用 LibreOffice 无头模式转 PDF，之后复用 PDF 的逐页渲染与文本层：
+#   · 版面 100% 保真（图形、配色、图片、SmartArt 都在）
+#   · 顺带得到高质量缩略图（比 pptx 自己取第一张图靠谱）
+#   · 转换结果落缓存，只做一次
+
+SOFFICE = os.environ.get("SOFFICE_BIN", "soffice")
+
+
+def office_to_pdf(src_path: str, out_dir: str, timeout: int = 240) -> str | None:
+    """把 Office 文档转成 PDF，返回 PDF 路径；失败返回 None。
+
+    用独立 user profile 目录，避免和别的 LibreOffice 实例抢锁
+    （并发转换时这是最常见的失败原因）。
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    base = os.path.splitext(os.path.basename(src_path))[0]
+    dst = os.path.join(out_dir, base + ".pdf")
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return dst
+
+    profile = os.path.join(out_dir, ".lo-profile")
+    os.makedirs(profile, exist_ok=True)
+    cmd = [
+        SOFFICE, "--headless", "--norestore", "--invisible", "--nolockcheck",
+        "-env:UserInstallation=file://" + profile,
+        "--convert-to", "pdf",
+        "--outdir", out_dir,
+        src_path,
+    ]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        if r.returncode != 0:
+            print("[office_to_pdf] rc=%s stderr=%s" % (
+                r.returncode, (r.stderr or b"")[:400]), flush=True)
+    except Exception as e:
+        print("[office_to_pdf] failed: %s" % e, flush=True)
+        return None
+
+    # LibreOffice 用源文件名命名，可能和预期大小写不同，兜底找一下
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return dst
+    for f in os.listdir(out_dir):
+        if f.lower().endswith(".pdf") and os.path.getsize(os.path.join(out_dir, f)) > 0:
+            got = os.path.join(out_dir, f)
+            try:
+                os.replace(got, dst)
+            except OSError:
+                return got
+            return dst
+    return None

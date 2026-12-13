@@ -204,13 +204,14 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 .toc { display: flex; flex-direction: column; gap: 1px; }
 .toc a {
   display: block; padding: 6px 9px; border-radius: 6px; font-size: 13px;
-  color: var(--ink-2); line-height: 1.5; border-left: 2px solid transparent;
+  color: var(--ink-2); line-height: 1.5;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .toc a:hover { background: var(--paper); color: var(--ink); }
 .toc a.lv2 { padding-left: 20px; font-size: 12.5px; color: var(--ink-3); }
 .toc a.lv3 { padding-left: 32px; font-size: 12px; color: var(--ink-4); }
-.toc a.on { border-left-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--accent-wash); }
+/* 选中态只用底色和字色区分，不再加左侧色条（那条 2px 竖线看着像包了个框） */
+.toc a.on { color: var(--accent); font-weight: 600; background: var(--accent-wash); }
 
 /* 原文模式页目录 */
 .toc a.pg { display: flex; align-items: center; gap: 8px; padding: 5px 9px; font-size: 12.5px; }
@@ -219,7 +220,7 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
   min-width: 20px; text-align: right;
 }
 .toc a.pg .pg-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toc a.pg.on { border-left-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--accent-wash); }
+.toc a.pg.on { color: var(--accent); font-weight: 600; background: var(--accent-wash); }
 .toc a.pg.hit .pg-n { color: var(--accent); font-weight: 700; }
 .toc a.pg.hit::after {
   content: "命中"; margin-left: auto; font-size: 9px; letter-spacing: .05em;

@@ -29,6 +29,12 @@
   }
   .share-btn:hover { opacity: .9; }
   .share-btn:disabled { opacity: .5; cursor: not-allowed; }
+  /* 次要动作：描边按钮，视觉上弱于「下载」 */
+  .share-btn.ghost {
+    margin-top: 10px; background: transparent; color: var(--ink-2);
+    border: 1px solid var(--line-2);
+  }
+  .share-btn.ghost:hover { background: var(--paper-2); color: var(--ink); }
   .share-msg { font-size: 13px; margin-top: 14px; min-height: 20px; }
   .share-msg.err { color: var(--cinnabar); }
   .share-msg.ok { color: var(--jade); }

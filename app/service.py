@@ -20,8 +20,11 @@ from . import db, parse, store
 CACHE_DIR = os.environ.get("VAULT_CACHE", "/home/ubuntu/all-docs-v2/cache")
 FILES_DIR = os.path.join(CACHE_DIR, "files")
 THUMB_DIR = os.path.join(CACHE_DIR, "thumbs")
+# Office → PDF 的转换缓存（PPT/Word/Excel 的「原文版面」预览用）
+PREVIEW_DIR = os.path.join(CACHE_DIR, "preview")
 os.makedirs(FILES_DIR, exist_ok=True)
 os.makedirs(THUMB_DIR, exist_ok=True)
+os.makedirs(PREVIEW_DIR, exist_ok=True)
 
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ingest")
 _file_locks: dict[str, threading.Lock] = {}
@@ -147,6 +150,56 @@ def local_thumb(doc_id: str) -> str | None:
         return dst
     except Exception:
         return None
+
+
+# 需要「原文版面」预览的格式（能靠 LibreOffice 忠实地转成 PDF）
+PREVIEW_EXTS = {"pptx", "ppt", "dps", "docx", "doc", "xlsx", "xls", "csv"}
+
+
+def preview_pdf_path(row: dict) -> str | None:
+    """把 Office 文档转成 PDF 并缓存，返回 PDF 路径。
+
+    PPT 的文本抽取意义不大（一页几句话，排版全丢），
+    真正的价值是「看到原样」。转成 PDF 后就能复用现成的
+    PDF 逐页渲染 + 文本层 + 目录，不用为每种格式单独写渲染器。
+    """
+    ext = (row.get("ext") or "").lower()
+    if ext == "pdf":
+        return local_path(row)
+    if ext not in PREVIEW_EXTS:
+        return None
+
+    doc_id = row["id"]
+    cached = os.path.join(PREVIEW_DIR, f"{doc_id}.pdf")
+    if os.path.exists(cached) and os.path.getsize(cached) > 0:
+        return cached
+
+    with _lock_for("preview:" + doc_id):
+        if os.path.exists(cached) and os.path.getsize(cached) > 0:
+            return cached
+        try:
+            src = local_path(row)
+        except Exception:
+            return None
+        # 用文档 id 命名的临时目录，避免同名文件互相覆盖
+        work = os.path.join(PREVIEW_DIR, doc_id)
+        os.makedirs(work, exist_ok=True)
+        # LibreOffice 按源文件名命名输出，复制成稳定名字
+        staged = os.path.join(work, os.path.basename(src))
+        try:
+            if not os.path.exists(staged) or os.path.getsize(staged) == 0:
+                import shutil
+                shutil.copy2(src, staged)
+        except Exception:
+            return None
+        got = parse.office_to_pdf(staged, work)
+        if not got:
+            return None
+        try:
+            os.replace(got, cached)
+        except OSError:
+            return got
+        return cached
 
 
 def submit_parse(doc_id: str) -> None:

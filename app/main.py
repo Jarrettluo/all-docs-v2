@@ -40,6 +40,21 @@ def _is_public(path: str) -> bool:
     return any(path.startswith(x) for x in PUBLIC_PREFIX)
 
 
+def _share_doc_id(request: Request) -> str:
+    """若请求带了有效的分享 token，返回它授权的 doc_id，否则空串。
+
+    分享链接要能「浏览」而不只是下载，所以阅读页会以 ?share=<token>
+    调 /api/doc/{id}/* 只读接口。这里只放行该 token 绑定的那一份文档。
+    """
+    tok = (request.query_params.get("share") or "").strip()
+    if not tok:
+        return ""
+    row = share.get_by_token(tok)
+    if not row or share.is_expired(row):
+        return ""
+    return row["doc_id"]
+
+
 def _authed(request: Request) -> bool:
     # 1) 会话 Cookie（人用浏览器）
     if auth.verify_session(request.cookies.get(auth.COOKIE_NAME, "")):
@@ -48,6 +63,15 @@ def _authed(request: Request) -> bool:
     if request.url.path.startswith("/api/agent/"):
         if agent.check_key(request.headers):
             return True
+    # 3) 分享 token：只读放行它自己那份文档（GET/HEAD + 进度上报）
+    path = request.url.path
+    if path.startswith("/api/doc/"):
+        seg = path.split("/")
+        if len(seg) >= 4:
+            doc_id = seg[3]
+            allowed = request.method in ("GET", "HEAD") or path.endswith("/progress")
+            if allowed and _share_doc_id(request) == doc_id:
+                return True
     return False
 
 
@@ -445,12 +469,14 @@ def doc_render(doc_id: str, page: int, w: int = Query(1400, ge=400, le=2400)):
         return Response(data, media_type=row.get("mime") or "image/jpeg",
                         headers={"Cache-Control": "public, max-age=86400"})
 
-    if row.get("ext") != "pdf":
-        raise HTTPException(404, "不支持")
+    # PDF 直接渲染；Office 文档先转 PDF 再渲染（PPT 文本抽取意义不大，
+    # 「看到原样」才有价值，转成 PDF 后可复用同一套逐页渲染）
     try:
-        path = service.local_path(row)
+        path = service.preview_pdf_path(row)
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
+    if not path:
+        raise HTTPException(404, "该格式暂不支持原文版面")
     data = parser.render_pdf_page(path, page, width=w)
     if not data:
         raise HTTPException(404, "页不存在")
@@ -537,7 +563,10 @@ def collection_add(cid: str, payload: dict = Body(...)):
     if not db.doc_by_id(doc_id):
         raise HTTPException(404, "文档不存在")
     seq = db.q1("SELECT COALESCE(MAX(seq),0)+1 s FROM collection_docs WHERE collection_id=?", (cid,))
-    db.ex("INSERT OR IGNORE INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?)",
+    # PostgreSQL 没有 INSERT OR IGNORE（那是 SQLite 语法），
+    # 用 ON CONFLICT DO NOTHING 走主键 (collection_id, doc_id) 去重。
+    db.ex("INSERT INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?) "
+          "ON CONFLICT (collection_id,doc_id) DO NOTHING",
           (cid, doc_id, seq["s"] if seq else 1))
     return out({"added": True})
 
@@ -570,7 +599,8 @@ def bulk(payload: dict = Body(...)):
         seq = db.q1("SELECT COALESCE(MAX(seq),0) s FROM collection_docs WHERE collection_id=?", (val,))
         n = 1
         for i in ids:
-            db.ex("INSERT OR IGNORE INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?)",
+            db.ex("INSERT INTO collection_docs(collection_id,doc_id,seq) VALUES(?,?,?) "
+                  "ON CONFLICT (collection_id,doc_id) DO NOTHING",
                   (val, i, (seq["s"] if seq else 0) + n))
             n += 1
         return out({"done": len(ids)})
@@ -867,6 +897,36 @@ def share_page(token: str, request: Request):
     html = html.replace("__PREFIX__", req_prefix(request)).replace("__TOKEN__", token)
     resp = HTMLResponse(html)
     resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/s/{token}/view", response_class=HTMLResponse)
+def share_view(token: str, request: Request):
+    """分享链接的「浏览」入口：复用阅读页，但不需要登录。
+
+    不把 token 塞进 /r/{id} 的路径里，是因为那样还得为它单独开口子；
+    放在 /s/ 前缀下天然属于公开路径，且能明确绑定到这一份文档。
+    """
+    row = share.get_by_token(token)
+    if not row or share.is_expired(row):
+        raise HTTPException(410, "链接不存在或已失效")
+    if row["password_hash"]:
+        # 有密码的先回落地页（那边有密码框），验证后再跳到这里
+        return RedirectResponse(f"{req_prefix(request)}/s/{token}", status_code=302)
+    doc = db.doc_by_id(row["doc_id"])
+    if not doc:
+        raise HTTPException(404, "文档已被删除")
+
+    html = open(os.path.join(STATIC_DIR, "reader.html"), encoding="utf-8").read()
+    html = html.replace("__PREFIX__", req_prefix(request))
+    html = html.replace('data-prefix="' + req_prefix(request) + '"',
+                        'data-prefix="' + req_prefix(request) + '"'
+                        ' data-share="' + token + '"'
+                        ' data-doc="' + row["doc_id"] + '"', 1)
+    for asset in ("static/reader.css", "static/js/reader.js"):
+        html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
+    resp = HTMLResponse(html)
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 

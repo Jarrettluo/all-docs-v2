@@ -6,7 +6,18 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  var docId = location.pathname.replace(/\/+$/, '').split('/').pop();
+  // 分享浏览模式：路径是 /s/{token}/view，文档 id 由页面 data-doc 传进来，
+  // 且后续所有只读接口都要带 ?share=<token> 才被放行（见 app._authed）。
+  var SHARE = document.documentElement.getAttribute('data-share') || '';
+  var docId = SHARE
+    ? (document.documentElement.getAttribute('data-doc') || '')
+    : location.pathname.replace(/\/+$/, '').split('/').pop();
+
+  // 给 URL 追加 share 参数（没有则在末尾加 ?，有则用 &）
+  function withShare(url) {
+    if (!SHARE) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'share=' + encodeURIComponent(SHARE);
+  }
   var doc = null;
   var pages = [];
   var curPage = 1;
@@ -39,7 +50,7 @@
   }
 
   function api(p) {
-    return fetch(PREFIX + '/api' + p).then(function (r) {
+    return fetch(withShare(PREFIX + '/api' + p)).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (j) { if (j.code !== 0) throw new Error(j.msg); return j.data; });
@@ -201,7 +212,7 @@
           fig.className = 'doc-figure';
           var im = document.createElement('img');
           im.loading = 'lazy';
-          im.src = PREFIX + '/api/doc/' + d.id + '/render/1';
+          im.src = withShare(PREFIX + '/api/doc/' + d.id + '/render/1');
           im.alt = d.title || '图片';
           fig.appendChild(im);
           body.appendChild(fig);
@@ -357,8 +368,9 @@
       div.className = 'orig-page';
       div.id = 'op-' + i;
       div.setAttribute('data-page', i);
-      div.innerHTML = '<img loading="lazy" src="' + PREFIX + '/api/doc/' + d.id + '/render/' + i +
-        '?w=1400" alt="第 ' + i + ' 页">' +
+      div.innerHTML = '<img loading="lazy" src="' +
+        withShare(PREFIX + '/api/doc/' + d.id + '/render/' + i + '?w=1400') +
+        '" alt="第 ' + i + ' 页">' +
         '<span class="pno">' + i + ' / ' + total + '</span>' +
         '<button class="ocrbtn" data-ocr="' + i + '">查看文字</button>' +
         '<div class="ocrtxt" id="ocrtxt-' + i + '"></div>';
@@ -501,7 +513,7 @@
           var h = document.documentElement.scrollHeight - window.innerHeight;
           return h > 0 ? Math.min(window.scrollY / h, 1) : 0;
         })();
-      fetch(PREFIX + '/api/doc/' + docId + '/progress', {
+      fetch(withShare(PREFIX + '/api/doc/' + docId + '/progress'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ page: curPage, pct: pct, scroll: window.scrollY })
       });
@@ -667,8 +679,19 @@
   }
 
   // 是否支持原文版面（PDF 与图片都有「原样」可看）
+  // 能看「原文版面」的格式：
+  //   pdf / 图片 → 直接渲染
+  //   Office（ppt/doc/xls）→ 服务端先用 LibreOffice 转 PDF 再渲染
+  //     文本抽取对 PPT 意义不大（一页几句话、排版全丢），看到原样才有用
+  var ORIG_EXTS = {
+    pptx: 1, ppt: 1, dps: 1,
+    docx: 1, doc: 1,
+    xlsx: 1, xls: 1, csv: 1
+  };
   function hasOriginal(d) {
-    return !!d && (d.ext === 'pdf' || d.kind === 'image');
+    if (!d) return false;
+    if (d.ext === 'pdf' || d.kind === 'image') return true;
+    return !!ORIG_EXTS[(d.ext || '').toLowerCase()];
   }
 
   // 同步模式条的可见性与选中态
