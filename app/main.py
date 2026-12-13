@@ -19,7 +19,7 @@ from . import agent, db, parse as parser, search as searcher, service, share, st
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-app = FastAPI(title="All Docs · 课件与文档库", docs_url="/api/_swagger", openapi_url="/api/openapi.json")
+app = FastAPI(title="All Docs · 课件与文档库", docs_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1200)
 
 
@@ -69,6 +69,20 @@ def _page(filename: str, request: Request) -> HTMLResponse:
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     return resp
+
+
+@app.get("/api/_swagger", response_class=HTMLResponse, include_in_schema=False)
+def swagger_ui():
+    """接口文档页。
+
+    坑：FastAPI 默认把 openapi_url 原样写进页面，反代在 /docs/ 前缀下时
+    浏览器会去请求 /api/openapi.json（少了 /docs），于是「Failed to load
+    API definition」。这里改用相对地址 './openapi.json'，在
+    /docs/api/_swagger 与 /api/_swagger 两种入口下都能正确解析。
+    """
+    from fastapi.openapi.docs import get_swagger_ui_html
+    return get_swagger_ui_html(openapi_url="./openapi.json",
+                               title="全文档 · 接口文档")
 
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
@@ -480,10 +494,12 @@ def agent_info(request: Request, key: str = ""):
 
 @app.get("/api/agent/key")
 def agent_key_show(request: Request):
-    """仅在本地回环访问时回传 key，方便用户复制到自己的智能体里。"""
-    ip = _client_ip(request)
-    if ip not in ("127.0.0.1", "::1", "localhost"):
-        raise HTTPException(403, "只能在服务器本机查看")
+    """返回 agent key。
+
+    早先这里限制只能本机访问，但对使用者毫无意义——提示词接口本来就把
+    key 内嵌在文本里，任何人打开接入面板都能看到。限制只会让直接访问
+    本接口的人收到一个费解的 403，故放开。
+    """
     return out({"key": agent.api_key()})
 
 
