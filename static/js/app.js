@@ -7,7 +7,7 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
   var state = {
-    q: '', kind: '', family: '', batch: '', year: '', tag: '',
+    q: '', kind: '', family: '', batch: '', year: '', tag: '', unfiled: 0,
     group: 'family', sort: 'new', mode: 'exact', view: 'home',
     density: 'card',   // card | list
     facets: { kinds: [], families: [], batches: [], years: [], tags: [] },
@@ -231,6 +231,111 @@
     });
   }
 
+  // ---------- 接入 AI ----------
+  function initAgent() {
+    var sheet = $('#agentSheet');
+    if (!sheet) return;
+
+    function open() {
+      sheet.hidden = false;
+      loadPrompt();
+      loadCalls();
+    }
+    function close() { sheet.hidden = true; }
+
+    $('#btnAgent').addEventListener('click', open);
+    $$('[data-close]', sheet).forEach(function (el) {
+      el.addEventListener('click', close);
+    });
+    sheet.addEventListener('click', function (e) {
+      if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
+    });
+
+    function loadPrompt() {
+      var pre = $('#agentPrompt');
+      if (pre.getAttribute('data-loaded') === '1') return;
+      api('/agent/prompt').then(function (r) {
+        pre.textContent = r.prompt || '';
+        pre.setAttribute('data-loaded', '1');
+        state.agentPrompt = r.prompt || '';
+        var base = r.base || '';
+        var list = $('#agentApi');
+        var eps = [
+          ['POST', '/api/agent/search', '检索，结果已相关度重排'],
+          ['GET', '/api/agent/doc/{id}', '读全文（按页）'],
+          ['GET', '/api/agent/doc/{id}/download', '下载原件'],
+          ['POST', '/api/agent/upload', '上传入库'],
+        ];
+        list.innerHTML = eps.map(function (x) {
+          return '<li><span class="m">' + x[0] + '</span>' +
+            '<span class="p">' + esc(x[1].replace('/api/agent', base + '/api/agent')) + '</span>' +
+            '<span class="d">' + esc(x[2]) + '</span></li>';
+        }).join('');
+      }).catch(function (e) {
+        pre.textContent = '加载失败：' + e.message;
+      });
+    }
+
+    function loadCalls() {
+      var box = $('#agentCalls');
+      api('/agent/calls?limit=40').then(function (r) {
+        var calls = r.calls || [];
+        if (!calls.length) {
+          box.innerHTML = '<p class="agent-empty">还没有调用记录。智能体第一次检索后会出现在这里。</p>';
+          return;
+        }
+        box.innerHTML = calls.map(function (c) {
+          var t = (c.created_at || '').slice(5, 16).replace('T', ' ');
+          var kind = c.kind || 'call';
+          var text = c.query || c.detail || c.doc_id || '';
+          var n = kind === 'search' ? (c.results + ' 命中')
+                : kind === 'read' ? (c.results + ' 页')
+                : (c.status === 'denied' ? '拒绝' : '');
+          return '<div class="agent-call k-' + esc(kind) + '">' +
+            '<span class="t">' + esc(t) + '</span>' +
+            '<span class="k">' + esc(kind) + '</span>' +
+            '<span class="q" title="' + esc(text) + '">' + esc(text.slice(0, 60)) + '</span>' +
+            '<span class="n">' + esc(n) + '</span></div>';
+        }).join('');
+      }).catch(function (e) {
+        box.innerHTML = '<p class="agent-empty">加载失败：' + esc(e.message) + '</p>';
+      });
+    }
+
+    $('#btnCopyPrompt').addEventListener('click', function () {
+      var txt = state.agentPrompt || $('#agentPrompt').textContent || '';
+      var btn = this;
+      function done() {
+        var span = btn.querySelector('span');
+        var old = span.textContent;
+        span.textContent = '已复制';
+        setTimeout(function () { span.textContent = old; }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(done).catch(fallback);
+      } else fallback();
+
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); }
+        catch (e) { toast('复制失败，请长按提示词手动选择'); }
+        document.body.removeChild(ta);
+      }
+    });
+
+    $('#btnClearCalls').addEventListener('click', function () {
+      del('/agent/calls').then(function () {
+        toast('调用记录已清空');
+        loadCalls();
+      }).catch(function (e) { toast('清空失败：' + e.message); });
+    });
+  }
+
   // ---------- 左侧栏（只留类型 + 合集）----------
   function loadFacets() {
     return api('/facets').then(function (f) {
@@ -297,17 +402,20 @@
         : emptyHtml('还没有文档', '点右上角「入库」，把课件、专利、标准批量拖进来。');
       return;
     }
-    $('#groups').innerHTML = families.map(function (f) {
+    $('#groups').innerHTML = families.map(function (f, i) {
+      var name = f.orphan ? '未归类' : f.key;
       return '<div class="group">' +
-        '<button class="group-head" data-family="' + esc(f.key) + '">' +
-        '<span class="g-name">' + esc(f.key) + '</span>' +
+        '<button class="group-head" data-family="' + esc(f.key) + '" data-orphan="' + (f.orphan ? 1 : 0) + '">' +
+        '<span class="g-name">' + esc(name) + '</span>' +
         '<span class="g-count">' + f.count + '</span>' +
         '<span class="g-more">全部 →</span></button>' +
-        '<div class="group-docs" data-gdocs="' + esc(f.key) + '"></div></div>';
+        '<div class="group-docs" data-gdocs="' + i + '"></div></div>';
     }).join('');
-    families.forEach(function (f) {
-      api('/docs?family=' + encodeURIComponent(f.key) + '&limit=4').then(function (r) {
-        var box = $('[data-gdocs="' + cssEsc(f.key) + '"]');
+    families.forEach(function (f, i) {
+      var url = f.orphan ? '/docs?unfiled=1&limit=4'
+                         : '/docs?family=' + encodeURIComponent(f.key) + '&limit=4';
+      api(url).then(function (r) {
+        var box = $('[data-gdocs="' + i + '"]');
         if (box) box.innerHTML = r.docs.map(docCard).join('');
       });
     });
@@ -490,6 +598,7 @@
     ['q', 'kind', 'family', 'batch', 'year', 'tag'].forEach(function (k) {
       if (state[k]) params.push(k + '=' + encodeURIComponent(state[k]));
     });
+    if (state.unfiled) params.push('unfiled=1');
     params.push('group=' + state.group);
     params.push('sort=' + (state.sort || 'new'));
     params.push('mode=' + (state.mode || 'exact'));
@@ -517,6 +626,7 @@
     // 标题：搜索词优先，其次当前唯一的筛选条件，最后「全部文档」
     // （只显示单一筛选，多条件同时存在时回到「全部文档」，避免标题过长）
     var activeConds = [
+      state.unfiled ? { text: '未归类', label: '专题' } : null,
       state.family ? { text: state.family, label: '专题' } : null,
       state.kind ? { text: kindLabel(state.kind), label: '类型' } : null,
       state.batch ? { text: state.batch, label: '批次' } : null,
@@ -1252,13 +1362,25 @@
         return;
       }
       var fam = e.target.closest('[data-family]');
-      if (fam) { state.family = fam.getAttribute('data-family'); state.kind = ''; renderSidebar(); doSearch(); }
+      if (fam) {
+        var isOrphan = fam.getAttribute('data-orphan') === '1';
+        state.family = isOrphan ? '' : fam.getAttribute('data-family');
+        state.unfiled = isOrphan ? 1 : 0;
+        state.kind = '';
+        renderSidebar(); doSearch();
+      }
     });
     $('#docSheet').addEventListener('click', function (e) {
       if (e.target === this || e.target.classList.contains('sheet-backdrop')) closeDoc();
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { closeDoc(); $('#uploadSheet').hidden = true; closeSidebar(); }
+      if (e.key === 'Escape') {
+        closeDoc();
+        $('#uploadSheet').hidden = true;
+        var ag = $('#agentSheet');
+        if (ag) ag.hidden = true;
+        closeSidebar();
+      }
     });
     var sideScrim = $('#sideScrim');
     if (sideScrim) sideScrim.addEventListener('click', closeSidebar);
@@ -1337,6 +1459,7 @@
   function boot() {
     initTheme();
     initUpload();
+    initAgent();
     bind();
 
     // 底栏避让 iOS 悬浮工具栏
@@ -1386,6 +1509,7 @@
     ['q', 'kind', 'family', 'batch', 'year', 'tag', 'group', 'sort', 'mode'].forEach(function (k) {
       if (sp.get(k)) state[k] = sp.get(k);
     });
+    if (sp.get('unfiled')) state.unfiled = 1;
     if (state.q) $('#q').value = state.q;
     if (state.sort) {
       $$('#sortSeg button').forEach(function (x) {
@@ -1405,7 +1529,7 @@
 
     loadFacets().then(function () {
       loadCollections();
-      if (state.q || state.kind || state.family || state.batch || state.year || state.tag) doSearch(false);
+      if (state.q || state.kind || state.family || state.batch || state.year || state.tag || state.unfiled) doSearch(false);
       else loadHome();
     });
   }

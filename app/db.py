@@ -124,6 +124,22 @@ CREATE TABLE IF NOT EXISTS shares (
   last_access TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
+
+-- 智能体调用记录：谁在什么时候查了什么、读/传了哪份文档
+CREATE TABLE IF NOT EXISTS agent_calls (
+  id TEXT PRIMARY KEY,
+  kind TEXT DEFAULT 'search',
+  query TEXT DEFAULT '',
+  doc_id TEXT DEFAULT '',
+  results INT DEFAULT 0,
+  ms INT DEFAULT 0,
+  agent TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  status TEXT DEFAULT 'ok',
+  detail TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_time ON agent_calls(created_at DESC);
 """
 
 

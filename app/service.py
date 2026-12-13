@@ -209,15 +209,24 @@ def _guess_family(title: str, doc_no: str = "") -> str:
     sm = STANDARD_NO.match(doc_no or "") or STANDARD_NO.match(t)
     if sm:
         return re.sub(r"\s+", " ", sm.group(1).upper())
+    # 只有「确实存在系列结构」的文件才自动归组（第01讲 / 日期 / 上中下 …）。
+    # 否则返回空 → 归入「未归类」，避免每传一个随手文件就冒出一个单篇专题。
+    stripped = t
     prev = None
-    while prev != t:
-        prev = t
-        t = SERIES_SUFFIX.sub("", t).strip()
-        if len(t) < 4:
-            t = prev
+    hit = False
+    while prev != stripped:
+        prev = stripped
+        nxt = SERIES_SUFFIX.sub("", stripped).strip()
+        if nxt != stripped:
+            hit = True
+        stripped = nxt
+        if len(stripped) < 4:
+            stripped = prev
             break
-    t = re.sub(r"[\s_\-]+$", "", t).strip()
-    return t[:80] or title[:80]
+    if not hit:
+        return ""
+    stripped = re.sub(r"[\s_\-]+$", "", stripped).strip()
+    return stripped[:80]
 
 
 def _guess_tags(title: str, text: str, kind: str) -> list[str]:

@@ -11,3 +11,6 @@ cache/
 .env.*
 .env.bak*
 *.bak-*
+
+# 运行时数据：agent API key 等，绝不要提交
+data/

@@ -130,7 +130,7 @@ def _esc(s: str) -> str:
 # ---------- 主检索 ----------
 
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
-           tag: str = "", year: str = "", group: str = "family",
+           tag: str = "", year: str = "", unfiled: int = 0, group: str = "family",
            sort: str = "new", mode: str = "exact",
            limit: int = 60, offset: int = 0) -> dict:
     q = (q or "").strip()
@@ -152,6 +152,8 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         if v:
             where.append(f"{k}=%s")
             args.append(v)
+    if unfiled:
+        where.append("(family='' OR family IS NULL)")
     if tag:
         where.append("tags LIKE %s")
         args.append(f'%"{tag}"%')

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.parse
 from typing import Optional
 
@@ -13,13 +14,23 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 
-from . import db, parse as parser, search as searcher, service, share, store
+from . import agent, db, parse as parser, search as searcher, service, share, store
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 app = FastAPI(title="All Docs · 课件与文档库", docs_url="/api/_swagger", openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1200)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    """启动时确保表结构存在（新增表只需改 db.SCHEMA，无需再跑迁移脚本）。"""
+    try:
+        db.init()
+    except Exception as e:  # 不阻塞启动：DB 暂时不可用时页面仍可打开
+        print(f"[startup] db.init failed: {e}", flush=True)
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 PREFIX = os.environ.get("VAULT_PREFIX", "")  # 默认空；反代会通过 X-Forwarded-Prefix 告知
@@ -80,12 +91,14 @@ def healthz():
 
 @app.get("/api/docs")
 def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
-              sort: str = "new", limit: int = 60, offset: int = 0):
+              unfiled: int = 0, sort: str = "new", limit: int = 60, offset: int = 0):
     where, args = [], []
     for k, v in (("kind", kind), ("family", family), ("batch", batch), ("year", year)):
         if v:
             where.append(f"{k}=?")
             args.append(v)
+    if unfiled:
+        where.append("(family='' OR family IS NULL)")
     sql = "SELECT * FROM docs"
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -190,11 +203,11 @@ async def upload(files: list[UploadFile] = File(default=[]),
 
 @app.get("/api/search")
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
-           tag: str = "", year: str = "", group: str = "family", sort: str = "new",
-           mode: str = "exact", limit: int = 60, offset: int = 0):
+           tag: str = "", year: str = "", unfiled: int = 0, group: str = "family",
+           sort: str = "new", mode: str = "exact", limit: int = 60, offset: int = 0):
     return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
-                               year=year, group=group, sort=sort, mode=mode,
-                               limit=limit, offset=offset))
+                               year=year, unfiled=unfiled, group=group, sort=sort,
+                               mode=mode, limit=limit, offset=offset))
 
 
 # ---------------- 阅读 ----------------
@@ -312,6 +325,10 @@ def home():
                                      (r["family"],))]}
            for r in db.q("SELECT family, COUNT(*) c FROM docs WHERE family<>'' "
                          "GROUP BY family ORDER BY c DESC, MAX(created_at) DESC LIMIT 18")]
+    # 未归专题的文档也要在书架出现（之前 family<>'' 把它们全过滤掉了）
+    orphan = db.q1("SELECT COUNT(*) c FROM docs WHERE family='' OR family IS NULL")
+    if orphan and orphan["c"]:
+        fam.append({"key": "", "count": orphan["c"], "kinds": [], "orphan": True})
     prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
                 "FROM progress p JOIN docs d ON d.id=p.doc_id "
                 "ORDER BY p.updated_at DESC LIMIT 6")
@@ -404,6 +421,187 @@ def bulk(payload: dict = Body(...)):
             db.ex("UPDATE docs SET tags=?, updated_at=? WHERE id=?",
                   (json.dumps(merged, ensure_ascii=False), db.now(), i))
     return out({"done": len(ids)})
+
+
+# ---------------- 智能体接口 ----------------
+
+def _client_ip(request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return xff or (request.client.host if request.client else "")
+
+
+def _agent_guard(request, key: str = ""):
+    if not agent.check_key(request.headers, key):
+        agent.log("denied", ip=_client_ip(request),
+                 agent=(request.headers.get("user-agent") or "")[:80],
+                 status="denied", detail=request.url.path)
+        raise HTTPException(401, "API Key 无效；请在请求头带 Authorization: Bearer <key>")
+
+
+def _agent_name(request) -> str:
+    return (request.headers.get("x-agent-name")
+            or request.headers.get("user-agent") or "")[:80]
+
+
+def public_base(request) -> str:
+    """对外可见的站点根地址。
+
+    反代后面 request.base_url 会是 127.0.0.1:7020（内网），
+    提示词里绝不能出现这种地址。优先用 X-Forwarded-*，其次 Host。
+    """
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if not host:
+        host = (request.headers.get("host") or "").strip()
+    if not proto:
+        proto = "https" if request.url.scheme == "https" else "http"
+    # 内网/回环地址降级为配置项
+    if not host or host.startswith("127.0.0.1") or host.startswith("localhost"):
+        host = os.environ.get("PUBLIC_HOST", "alldocs.tech")
+    prefix = req_prefix(request)
+    return f"{proto}://{host}{prefix}"
+
+
+@app.get("/api/agent/info")
+def agent_info(request: Request, key: str = ""):
+    """给前端展示用的元信息：接口清单 + 是否有 key（不回传 key 本身）。"""
+    base = public_base(request)
+    return out({
+        "base": base,
+        "key_set": bool(agent.api_key()),
+        "endpoints": [
+            {"method": "POST", "path": "/api/agent/search", "desc": "检索（结果已相关度重排）"},
+            {"method": "GET", "path": "/api/agent/doc/{id}", "desc": "读全文"},
+            {"method": "GET", "path": "/api/agent/doc/{id}/download", "desc": "下载原件"},
+            {"method": "POST", "path": "/api/agent/upload", "desc": "上传入库"},
+        ],
+    })
+
+
+@app.get("/api/agent/key")
+def agent_key_show(request: Request):
+    """仅在本地回环访问时回传 key，方便用户复制到自己的智能体里。"""
+    ip = _client_ip(request)
+    if ip not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "只能在服务器本机查看")
+    return out({"key": agent.api_key()})
+
+
+@app.post("/api/agent/search")
+async def agent_search(request: Request, key: str = ""):
+    _agent_guard(request, key)
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    q = str(body.get("q") or "").strip()
+    limit = min(int(body.get("limit") or 10), 50)
+    mode = str(body.get("mode") or "exact")
+    family = str(body.get("family") or "")
+    kind = str(body.get("kind") or "")
+    t0 = time.time()
+    r = searcher.search(q=q, family=family, kind=kind, mode=mode, limit=limit, group="")
+    ms = int((time.time() - t0) * 1000)
+    docs = [{
+        "id": d["id"], "title": d["title"], "kind": d.get("kind"),
+        "family": d.get("family"), "page_count": d.get("page_count"),
+        "size": d.get("size"), "created_at": d.get("created_at"),
+        "hit_count": d.get("hit_count"), "hit_pages": (d.get("hit_pages") or [])[:12],
+        "score": round(float(d.get("score") or 0), 3),
+        "snippet": (d.get("snippet") or "")[:500],
+        "snippet_page": d.get("snippet_page"),
+    } for d in (r.get("docs") or [])]
+    agent.log("search", query=q, results=len(docs), ms=ms,
+              agent=_agent_name(request), ip=_client_ip(request),
+              detail=f"mode={mode} limit={limit}")
+    return out({"q": q, "total": r.get("total", 0), "ms": ms,
+                "terms": r.get("terms") or [], "docs": docs})
+
+
+@app.get("/api/agent/doc/{doc_id}")
+def agent_doc(doc_id: str, request: Request, key: str = ""):
+    _agent_guard(request, key)
+    row = db.doc_by_id(doc_id)
+    if not row:
+        agent.log("read", doc_id=doc_id, status="404",
+                  agent=_agent_name(request), ip=_client_ip(request))
+        raise HTTPException(404, "文档不存在")
+    d = db.row_to_doc(row)
+    pages = [{"page": p["page"], "text": p["text"]}
+             for p in db.q("SELECT page, text FROM pages WHERE doc_id=? ORDER BY page", (doc_id,))]
+    blocks = []
+    try:
+        blocks = json.loads(row.get("blocks") or "[]")
+    except Exception:
+        pass
+    agent.log("read", doc_id=doc_id, results=len(pages),
+              agent=_agent_name(request), ip=_client_ip(request), detail=d.get("title", "")[:80])
+    return out({
+        "id": d["id"], "title": d["title"], "kind": d.get("kind"),
+        "family": d.get("family"), "batch": d.get("batch"), "tags": d.get("tags"),
+        "page_count": d.get("page_count"), "size": d.get("size"),
+        "summary": d.get("summary") or "", "pages": pages, "blocks": blocks,
+        "download": f"/api/agent/doc/{doc_id}/download",
+    })
+
+
+@app.get("/api/agent/doc/{doc_id}/download")
+def agent_download(doc_id: str, request: Request, key: str = ""):
+    _agent_guard(request, key)
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    try:
+        url = store.presign_get(service.object_key(row["stored"]), expires=3600,
+                                filename=row["title"],
+                                content_type=row.get("mime") or "application/octet-stream",
+                                inline=False)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    agent.log("download", doc_id=doc_id, agent=_agent_name(request),
+              ip=_client_ip(request), detail=row.get("title", "")[:80])
+    return RedirectResponse(url, status_code=302)
+
+
+@app.post("/api/agent/upload")
+async def agent_upload(request: Request, files: list[UploadFile] = File(default=[]),
+                       family: str = Form(""), batch: str = Form(""),
+                       tags: str = Form(""), kind: str = Form(""), key: str = ""):
+    _agent_guard(request, key)
+    results = []
+    for f in files or []:
+        name = f.filename or "未命名"
+        try:
+            res = service.save_upload(name, f.file,
+                                      {"family": family, "batch": batch,
+                                       "tags": tags, "kind": kind})
+            results.append(res)
+            agent.log("upload", doc_id=res.get("id", ""), agent=_agent_name(request),
+                      ip=_client_ip(request), status="dup" if res.get("duplicate") else "ok",
+                      detail=name[:80])
+        except Exception as e:
+            results.append({"error": f"{name}: {e}"})
+            agent.log("upload", agent=_agent_name(request), ip=_client_ip(request),
+                      status="error", detail=f"{name[:40]}: {e}"[:200])
+    return out({"files": results})
+
+
+@app.get("/api/agent/calls")
+def agent_calls(limit: int = 50):
+    return out(agent.recent(limit))
+
+
+@app.delete("/api/agent/calls")
+def agent_calls_clear():
+    agent.clear()
+    return out({"ok": True})
+
+
+@app.get("/api/agent/prompt")
+def agent_prompt(request: Request):
+    base = public_base(request)
+    return out({"prompt": agent.instruction(base), "base": base})
 
 
 # ---------------- 分享 ----------------
