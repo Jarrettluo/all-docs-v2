@@ -718,27 +718,55 @@ def agent_doc(doc_id: str, request: Request, key: str = ""):
         "id": d["id"], "title": d["title"], "kind": d.get("kind"),
         "family": d.get("family"), "batch": d.get("batch"), "tags": d.get("tags"),
         "page_count": d.get("page_count"), "size": d.get("size"),
+        # status: pending / parsing / ready / failed
+        # 调用方据此判断解析是否已完成（刚上传时可能还没切完页）
+        "status": d.get("status") or "",
         "summary": d.get("summary") or "", "pages": pages, "blocks": blocks,
         "download": f"/api/agent/doc/{doc_id}/download",
     })
 
 
 @app.get("/api/agent/doc/{doc_id}/download")
-def agent_download(doc_id: str, request: Request, key: str = ""):
+def agent_download(doc_id: str, request: Request, key: str = "", redirect: int = 0):
+    """下载原件。
+
+    默认「流式直出」（本服务直接把字节吐出来），不 302 到对象存储：
+    很多调用方（企业网关/agent 平台）只放行 443，而预签名直链在 7010 上，
+    跳过去会被中间层拦掉。redirect=1 时才回退到 302（省服务器带宽）。
+    """
     _agent_guard(request, key)
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
-    try:
-        url = store.presign_get(service.object_key(row["stored"]), expires=3600,
-                                filename=row["title"],
-                                content_type=row.get("mime") or "application/octet-stream",
-                                inline=False)
-    except store.StorageError as e:
-        raise HTTPException(e.status, str(e))
+
     agent.log("download", doc_id=doc_id, agent=_agent_name(request),
               ip=_client_ip(request), detail=row.get("title", "")[:80])
-    return RedirectResponse(url, status_code=302)
+
+    if redirect:
+        try:
+            url = store.presign_get(service.object_key(row["stored"]), expires=3600,
+                                    filename=row["title"],
+                                    content_type=row.get("mime") or "application/octet-stream",
+                                    inline=False)
+        except store.StorageError as e:
+            raise HTTPException(e.status, str(e))
+        return RedirectResponse(url, status_code=302)
+
+    try:
+        path = service.local_path(row)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+
+    ext = (row.get("ext") or "").lower()
+    filename = f'{(row.get("title") or "document")}.{ext}' if ext else (row.get("title") or "document")
+    # 文件名可能含中文/空格，用 RFC 5987 编码，避免 header 报错
+    quoted = urllib.parse.quote(filename)
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+        "Cache-Control": "private, max-age=0",
+    }
+    return FileResponse(path, media_type=row.get("mime") or "application/octet-stream",
+                        headers=headers)
 
 
 @app.post("/api/agent/upload")
