@@ -25,6 +25,8 @@
 <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3.6 8 4.2-8 4.2-8-4.2 8-4.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m4 12 8 4.2 8-4.2M4 16.2 12 20.4l8-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.6h8l4.4 4.4v12.4A1.6 1.6 0 0 1 16.8 22H7.2A1.6 1.6 0 0 1 5.6 20.4V5.2A1.6 1.6 0 0 1 7.2 3.6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3.8V8.4h4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
 <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.6" width="16" height="14.8" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 10h16M8.4 3.6v3.4M15.6 3.6v3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.6" y="4.6" width="16.8" height="14.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.4 4.8v14.4" stroke="currentColor" stroke-width="1.5"/></symbol>
+<symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6.4h16M7 12h10M10 17.6h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4.6v14.8m0 0-3-3m3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 7.2h6M14 12h4.6M14 16.8h3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 <symbol id="i-check-square" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m8 12.3 2.8 2.9L16.4 9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="4.4" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
@@ -79,6 +81,12 @@
 
 <div class="shell">
   <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <button class="icon-btn sm" id="btnSlim" title="收起侧栏 / Collapse（[）" aria-label="收起侧栏">
+        <svg class="ic-collapse" width="16" height="16" aria-hidden="true"><use href="#i-sidebar"/></svg>
+        <svg class="ic-expand" width="16" height="16" aria-hidden="true" hidden><use href="#i-sidebar"/></svg>
+      </button>
+    </div>
     <div class="side-block">
       <p class="side-label">类型</p>
       <nav class="navlist" id="kindnav"></nav>
@@ -114,30 +122,60 @@
         <h1 id="listTitle">全部文档</h1>
         <span class="page-meta" id="listMeta"></span>
         <div class="head-tools">
-          <div class="segmented" id="modeSeg" role="tablist" aria-label="检索方式" hidden>
-            <button data-mode="exact" class="on" title="整词匹配，相关度排序">精确</button>
-            <button data-mode="fuzzy" title="容错：漏字、错字也能找到">模糊</button>
+          <!-- 视图密度：卡片 / 列表 -->
+          <button class="icon-btn sm" id="btnView" title="切换视图 / View" aria-label="切换视图">
+            <svg class="ic-list" width="17" height="17" aria-hidden="true"><use href="#i-list"/></svg>
+            <svg class="ic-grid" width="17" height="17" aria-hidden="true" hidden><use href="#i-grid"/></svg>
+          </button>
+
+          <!-- 手机端：筛选入口（桌面端隐藏） -->
+          <button class="icon-btn sm only-mobile" id="btnFilter" title="筛选 / Filters" aria-label="筛选">
+            <svg width="17" height="17" aria-hidden="true"><use href="#i-filter"/></svg>
+          </button>
+
+          <!-- 筛选面板：桌面端内联（display:contents），手机端变底部抽屉 -->
+          <div class="filter-panel" id="filterPanel">
+            <p class="fp-title" id="fpTitle">筛选</p>
+            <div class="fp-group" id="fpMode">
+              <p class="fp-label">检索方式</p>
+              <div class="segmented" id="modeSeg" role="tablist" aria-label="检索方式" hidden>
+                <button data-mode="exact" class="on" title="整词匹配，相关度排序">精确</button>
+                <button data-mode="fuzzy" title="容错：漏字、错字也能找到">模糊</button>
+              </div>
+            </div>
+            <div class="fp-group">
+              <p class="fp-label">分组方式</p>
+              <div class="segmented" id="groupSeg" role="tablist" aria-label="分组方式">
+                <button data-group="family" class="on">专题</button>
+                <button data-group="batch">批次</button>
+                <button data-group="kind">类型</button>
+                <button data-group="year">年份</button>
+              </div>
+            </div>
+            <div class="fp-group">
+              <p class="fp-label">排序</p>
+              <div class="segmented" id="sortSeg" role="tablist" aria-label="排序">
+                <button data-sort="new" class="on">最新</button>
+                <button data-sort="title">标题</button>
+                <button data-sort="pages">页数</button>
+                <button data-sort="size">大小</button>
+              </div>
+            </div>
+            <div class="fp-foot only-mobile">
+              <button class="btn ghost sm" id="fpReset">重置</button>
+              <button class="btn primary sm" id="fpApply">查看结果</button>
+            </div>
+            <button class="icon-btn fp-close only-mobile" id="fpClose" title="关闭 / Close" aria-label="关闭">
+              <svg width="17" height="17" aria-hidden="true"><use href="#i-x"/></svg>
+            </button>
           </div>
-          <div class="segmented" id="groupSeg" role="tablist" aria-label="分组方式">
-            <button data-group="family" class="on">专题</button>
-            <button data-group="batch">批次</button>
-            <button data-group="kind">类型</button>
-            <button data-group="year">年份</button>
-          </div>
+
           <button class="icon-btn sm" id="btnPick" title="批量选择 / Select" aria-label="批量选择">
             <svg width="17" height="17" aria-hidden="true"><use href="#i-check-square"/></svg>
           </button>
-          <span class="select-wrap">
-            <svg width="15" height="15" aria-hidden="true"><use href="#i-sort"/></svg>
-            <select id="sortSel" class="select" aria-label="排序">
-              <option value="new">最新</option>
-              <option value="title">标题</option>
-              <option value="pages">页数</option>
-              <option value="size">大小</option>
-            </select>
-          </span>
         </div>
       </div>
+      <div class="filter-scrim" id="filterScrim" hidden></div>
       <div class="filters" id="filters"></div>
       <div id="listBody"></div>
     </section>
@@ -184,6 +222,15 @@
 <div class="sheet-wrap" id="docSheet" hidden>
   <div class="sheet-backdrop" data-close="1"></div>
   <div class="sheet wide" id="docSheetBody"></div>
+</div>
+
+<!-- 全局拖拽上传遮罩 -->
+<div class="dropzone" id="dropzone" hidden>
+  <div class="dz-inner">
+    <svg width="46" height="46" aria-hidden="true"><use href="#i-upload"/></svg>
+    <p class="dz-title">松手即入库</p>
+    <p class="dz-hint">PDF · Word · PPT · Excel · 图片 · 文本</p>
+  </div>
 </div>
 
 <!-- 轻提示 -->

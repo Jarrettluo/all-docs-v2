@@ -9,6 +9,7 @@
   var state = {
     q: '', kind: '', family: '', batch: '', year: '', tag: '',
     group: 'family', sort: 'new', mode: 'exact', view: 'home',
+    density: 'card',   // card | list
     facets: { kinds: [], families: [], batches: [], years: [], tags: [] },
     collections: [], files: [], stats: {},
     selected: {}, hitPages: {}
@@ -62,6 +63,7 @@
 
   // ---------- 文档卡（只留标题 + 页数/大小）----------
   function docCard(d) {
+    if (state.density === 'list') return docRow(d);
     var cover = d.thumb
       ? '<img loading="lazy" src="' + PREFIX + '/api/doc/' + d.id + '/thumb" alt="">'
       : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>';
@@ -86,6 +88,33 @@
       '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
       ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
       '</a></div>';
+  }
+
+  // 紧凑列表行：单行 46px，扫读效率优先
+  function docRow(d) {
+    var sel = state.selected && state.selected[d.id];
+    var metaBits = [];
+    if (d.page_count) metaBits.push(d.page_count + ' 页');
+    metaBits.push(fmtSize(d.size));
+    var meta = metaBits.join(' · ');
+    var hits = d.hit_count ? '<span class="dr-hits">' + d.hit_count + ' 处</span>' : '';
+    var snip = d.snippet ? '<span class="dr-snip">' + d.snippet + '</span>' : '';
+    var pct = d.pct && d.pct > 0
+      ? '<span class="dr-prog"><i style="width:' + Math.min(d.pct, 100) + '%"></i></span>' : '';
+
+    return '<div class="doc-wrap row' + (sel ? ' sel' : '') + '" data-wrap="' + d.id + '">' +
+      '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
+      '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '</button>' +
+      '<a class="doc-row" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(d.title) + '">' +
+      '<span class="dr-icon"><svg width="16" height="16" aria-hidden="true"><use href="#i-file"/></svg></span>' +
+      '<span class="dr-main"><span class="dr-title">' + esc(d.title) + '</span>' + snip + '</span>' +
+      hits +
+      '<span class="dr-meta">' + esc(meta) + '</span>' + pct +
+      '</a>' +
+      '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
+      ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
+      '</div>';
   }
 
   // ---------- 批量操作 ----------
@@ -200,11 +229,15 @@
   function renderSidebar() {
     var f = state.facets;
     var total = f.kinds.reduce(function (s, k) { return s + k.count; }, 0);
-    var html = '<button data-kind="" class="' + (state.kind ? '' : 'on') + '">' +
-      '全部<span class="n-count">' + total + '</span></button>';
+    var html = '<button data-kind="" class="' + (state.kind ? '' : 'on') + '" title="全部 / All">' +
+      '<span class="n-dot"></span><span class="nav-text">全部</span>' +
+      '<span class="n-count">' + total + '</span></button>';
     f.kinds.forEach(function (k) {
-      html += '<button data-kind="' + esc(k.key) + '" class="' + (state.kind === k.key ? 'on' : '') + '">' +
-        esc(kindLabel(k.key)) + '<span class="n-count">' + k.count + '</span></button>';
+      var label = kindLabel(k.key);
+      html += '<button data-kind="' + esc(k.key) + '" class="' + (state.kind === k.key ? 'on' : '') + '"' +
+        ' title="' + esc(label) + '">' +
+        '<span class="n-dot"></span><span class="nav-text">' + esc(label) + '</span>' +
+        '<span class="n-count">' + k.count + '</span></button>';
     });
     $('#kindnav').innerHTML = html;
 
@@ -273,6 +306,154 @@
     return '<div class="empty"><h3>' + esc(title) + '</h3><p>' + esc(desc) + '</p></div>';
   }
 
+  // 全局拖拽上传用到的入口（由 initUpload 注入）
+  var uploadSheetOpen = null;
+  var uploadAddFiles = null;
+
+  // ---- 全局拖拽上传（桌面端）----
+  function initGlobalDrop() {
+    // 只在「主要输入是触屏」的设备上跳过。
+    // 注意不要用 (hover: hover)：部分桌面环境/远程桌面/无头浏览器会误报 false，
+    // 导致拖拽彻底失效。以 pointer: coarse 为唯一判据更稳。
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    var zone = $('#dropzone');
+    if (!zone) return;
+    var depth = 0;          // dragenter/leave 会成对冒出，用计数避免闪烁
+
+    function hasFiles(e) {
+      var dt = e.dataTransfer;
+      if (!dt) return false;
+      if (dt.types) {
+        for (var i = 0; i < dt.types.length; i++) {
+          if (dt.types[i] === 'Files') return true;
+        }
+      }
+      return false;
+    }
+
+    window.addEventListener('dragenter', function (e) {
+      if (!hasFiles(e)) return;
+      // 上传抽屉已打开时走抽屉内部拖拽，不弹全屏遮罩
+      if (uploadSheetOpen && !$('#uploadSheet').hidden) return;
+      e.preventDefault();
+      depth++;
+      if (depth === 1) zone.hidden = false;
+    });
+
+    window.addEventListener('dragover', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();          // 不阻止的话浏览器会直接打开文件
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+
+    window.addEventListener('dragleave', function (e) {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) zone.hidden = true;
+    });
+
+    window.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      zone.hidden = true;
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      // 松手后才打开抽屉，并把文件预填进去
+      if (uploadSheetOpen) uploadSheetOpen();
+      if (uploadAddFiles) uploadAddFiles(files);
+      toast('已添加 ' + files.length + ' 个文件，确认后开始入库');
+    });
+
+    // Esc 取消拖拽态
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !zone.hidden) { zone.hidden = true; depth = 0; }
+    });
+  }
+
+  // ---- 键盘导航（桌面端：j/k 移动，Enter 阅读，Space 详情）----
+  var cursor = -1;
+
+  function items() {
+    // 当前可见的文档项（卡片或列表行都算）
+    return $$('.doc-wrap');
+  }
+  function clearCursor() {
+    $$('.doc-wrap.kbd').forEach(function (w) { w.classList.remove('kbd'); });
+    cursor = -1;
+  }
+  function moveCursor(delta) {
+    var list = items();
+    if (!list.length) return;
+    cursor += delta;
+    if (cursor < 0) cursor = 0;
+    if (cursor >= list.length) cursor = list.length - 1;
+    list.forEach(function (w) { w.classList.remove('kbd'); });
+    var el = list[cursor];
+    el.classList.add('kbd');
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function cursorItem() {
+    var list = items();
+    if (cursor < 0 || cursor >= list.length) return null;
+    return list[cursor];
+  }
+
+  // ---- 骨架屏（加载占位，尺寸与真实卡片一致，避免布局跳动）----
+  function skeletonHtml(n) {
+    n = n || 6;
+    var rows = '';
+    var isList = state.density === 'list';
+    for (var i = 0; i < n; i++) {
+      if (isList) {
+        rows += '<div class="sk-row">' +
+          '<span class="sk-bar" style="width:14px;height:14px;border-radius:3px"></span>' +
+          '<span class="sk-bar" style="flex:1 1 auto;max-width:' + (30 + (i % 4) * 12) + '%"></span>' +
+          '<span class="sk-bar" style="width:64px"></span></div>';
+      } else {
+        rows += '<div class="sk-card">' +
+          '<div class="sk-cover"></div>' +
+          '<div class="sk-body">' +
+          '<span class="sk-bar" style="width:' + (72 + (i % 3) * 8) + '%"></span>' +
+          '<span class="sk-bar" style="width:44%"></span>' +
+          '</div></div>';
+      }
+    }
+    return '<div class="sk-wrap' + (isList ? ' sk-list' : '') + '">' + rows + '</div>';
+  }
+
+  // ---- 侧栏瘦身（模块作用域）----
+  function applySlim(on) {
+    document.body.classList.toggle('slim-side', !!on);
+    var btn = $('#btnSlim');
+    if (btn) {
+      var isSlim = document.body.classList.contains('slim-side');
+      var icC = btn.querySelector('.ic-collapse');
+      var icE = btn.querySelector('.ic-expand');
+      if (icC) icC.hidden = isSlim;
+      if (icE) icE.hidden = !isSlim;
+      btn.title = isSlim ? '展开侧栏 / Expand（[）' : '收起侧栏 / Collapse（[）';
+      btn.setAttribute('aria-label', btn.title);
+    }
+  }
+
+  // ---- 视图密度（模块作用域，boot 与 bind 都可调用）----
+  function syncViewBtn() {
+    var btn = $('#btnView');
+    if (!btn) return;
+    var isList = state.density === 'list';
+    var icList = btn.querySelector('.ic-list');
+    var icGrid = btn.querySelector('.ic-grid');
+    if (icList) icList.hidden = isList;
+    if (icGrid) icGrid.hidden = !isList;
+    btn.title = isList ? '切换为卡片 / Cards' : '切换为列表 / List';
+    btn.setAttribute('aria-label', btn.title);
+  }
+  function applyDensity() {
+    document.body.classList.toggle('density-list', state.density === 'list');
+    syncViewBtn();
+  }
+
   function showView(v) {
     state.view = v;
     $('#viewHome').hidden = v !== 'home';
@@ -301,7 +482,8 @@
     var qs = params.join('&');
     if (push !== false) history.replaceState(null, '', PREFIX + '/' + (qs ? '?' + qs : ''));
 
-    $('#listBody').innerHTML = '<div class="loadline">检索中…</div>';
+    clearCursor();
+    $('#listBody').innerHTML = skeletonHtml(state.density === 'list' ? 8 : 6);
     return api('/search?' + qs).then(renderList).catch(function (e) {
       $('#listBody').innerHTML = emptyHtml('检索出错了', e.message);
     });
@@ -321,6 +503,8 @@
       ? r.total + ' 份 · ' + r.total_hits + ' 处命中'
       : r.total + ' 份';
     $('#filters').innerHTML = renderFilterChips();
+    var fpApplyBtn = $('#fpApply');
+    if (fpApplyBtn) fpApplyBtn.textContent = '查看 ' + r.total + ' 份';
 
     if (!r.total) {
       $('#listBody').innerHTML = emptyHtml(state.q ? '没有找到匹配内容' : '这里还是空的',
@@ -380,6 +564,7 @@
     var sheet = $('#uploadSheet');
     function open() { sheet.hidden = false; }
     function close() { sheet.hidden = true; }
+    uploadSheetOpen = open;   // 供全局拖拽调用
     $('#btnUpload').addEventListener('click', open);
     $$('[data-close]', sheet).forEach(function (el) { el.addEventListener('click', close); });
 
@@ -400,6 +585,7 @@
       });
       renderUpList();
     }
+    uploadAddFiles = addFiles;   // 供全局拖拽调用
     function renderUpList() {
       $('#upList').innerHTML = state.files.map(function (f, i) {
         return '<div class="upitem" data-i="' + i + '"><span class="u-name">' + esc(f.name) + '</span>' +
@@ -744,8 +930,33 @@
       q.value = ''; state.q = ''; $('#qclear').hidden = true; loadHome();
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key === '/' && document.activeElement !== q && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
-        e.preventDefault(); q.focus();
+      var ae = document.activeElement || {};
+      var typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName || '') || ae.isContentEditable;
+      if (typing) return;
+      // 有抽屉/弹层打开时不抢键
+      if (!$('#docSheet').hidden || !$('#uploadSheet').hidden) return;
+
+      if (e.key === '/') { e.preventDefault(); q.focus(); return; }
+
+      // 仅桌面端启用文档导航
+      if (!window.matchMedia('(min-width: 861px)').matches) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'j') { e.preventDefault(); moveCursor(1); return; }
+      if (e.key === 'k') { e.preventDefault(); moveCursor(-1); return; }
+      if (e.key === 'Enter') {
+        var it = cursorItem();
+        if (!it) return;
+        var a = it.querySelector('[data-read]');
+        if (a) { e.preventDefault(); location.href = a.getAttribute('href'); }
+        return;
+      }
+      if (e.key === ' ') {
+        var it2 = cursorItem();
+        if (!it2) return;
+        var m = it2.querySelector('[data-doc]');
+        if (m) { e.preventDefault(); openDoc(m.getAttribute('data-doc')); }
+        return;
       }
     });
 
@@ -788,9 +999,88 @@
       $$('#groupSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
       doSearch(false);
     });
-    $('#sortSel').addEventListener('change', function () {
-      state.sort = this.value; doSearch(false);
+    var sortSeg = $('#sortSeg');
+    if (sortSeg) sortSeg.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sort]');
+      if (!b) return;
+      state.sort = b.getAttribute('data-sort');
+      $$('#sortSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      doSearch(false);
     });
+    // ---- 筛选抽屉（手机端） ----
+    function openFilter() {
+      document.body.classList.add('filter-open');
+      var sc = $('#filterScrim');
+      if (sc) sc.hidden = false;
+      updateFilterCount();
+    }
+    function closeFilter() {
+      document.body.classList.remove('filter-open');
+      var sc = $('#filterScrim');
+      if (sc) sc.hidden = true;
+    }
+    function updateFilterCount() {
+      var btn = $('#fpApply');
+      if (!btn) return;
+      var m = /^(\d+)/.exec(($('#listMeta') || {}).textContent || '');
+      btn.textContent = m ? ('查看 ' + m[1] + ' 份') : '查看结果';
+    }
+    var btnFilter = $('#btnFilter');
+    if (btnFilter) btnFilter.addEventListener('click', function (e) {
+      e.stopPropagation();
+      openFilter();
+    });
+    var fpClose = $('#fpClose');
+    if (fpClose) fpClose.addEventListener('click', closeFilter);
+    var fpApply = $('#fpApply');
+    if (fpApply) fpApply.addEventListener('click', closeFilter);
+    var fpReset = $('#fpReset');
+    if (fpReset) fpReset.addEventListener('click', function () {
+      state.mode = 'exact'; state.group = 'family'; state.sort = 'new';
+      $$('#modeSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-mode') === 'exact');
+      });
+      $$('#groupSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-group') === 'family');
+      });
+      $$('#sortSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-sort') === 'new');
+      });
+      doSearch(false);
+      updateFilterCount();
+    });
+    var fscrim = $('#filterScrim');
+    if (fscrim) fscrim.addEventListener('click', closeFilter);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && document.body.classList.contains('filter-open')) closeFilter();
+    });
+
+    // ---- 视图密度切换（卡片 / 列表） ----
+    // ---- 侧栏瘦身 ----
+    var btnSlim = $('#btnSlim');
+    if (btnSlim) btnSlim.addEventListener('click', function () {
+      var on = !document.body.classList.contains('slim-side');
+      try { localStorage.setItem('ad-slim', on ? '1' : '0'); } catch (e) {}
+      applySlim(on);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== '[') return;
+      if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+      if (!window.matchMedia('(min-width: 821px)').matches) return;
+      e.preventDefault();
+      var on = !document.body.classList.contains('slim-side');
+      try { localStorage.setItem('ad-slim', on ? '1' : '0'); } catch (e) {}
+      applySlim(on);
+    });
+
+    var btnView = $('#btnView');
+    if (btnView) btnView.addEventListener('click', function () {
+      state.density = state.density === 'list' ? 'card' : 'list';
+      try { localStorage.setItem('ad-density', state.density); } catch (e) {}
+      applyDensity();
+      refresh();   // 卡片与列表是两套 DOM，需重新渲染
+    });
+
     $('#btnPick').addEventListener('click', function () {
       var on = !document.body.classList.contains('pick-mode');
       document.body.classList.toggle('pick-mode', on);
@@ -884,6 +1174,29 @@
     _sbTimer = setTimeout(syncBottomBars, 80);
   }
 
+  // iOS/Android 软键盘弹起时隐藏底部 tabbar，避免浮在键盘上挡内容
+  function syncKeyboard() {
+    var de = document.documentElement;
+    var open = false;
+    if (window.visualViewport) {
+      var vv = window.visualViewport;
+      // 可视高度明显小于布局高度 → 键盘占位
+      open = de.clientHeight - vv.height > 140;
+    }
+    // 兜底：有输入框聚焦且设备是触屏
+    if (!open) {
+      var ae = document.activeElement;
+      var typing = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName || '');
+      open = !!(typing && window.matchMedia('(max-width: 860px)').matches);
+    }
+    document.body.classList.toggle('keyboard-open', open);
+  }
+  var _kbTimer = null;
+  function scheduleKeyboardSync() {
+    clearTimeout(_kbTimer);
+    _kbTimer = setTimeout(syncKeyboard, 100);
+  }
+
   // ---------- 启动 ----------
   function boot() {
     initTheme();
@@ -892,19 +1205,46 @@
 
     // 底栏避让 iOS 悬浮工具栏
     syncBottomBars();
+    syncKeyboard();
     window.addEventListener('resize', scheduleBottomSync, { passive: true });
     window.addEventListener('orientationchange', scheduleBottomSync, { passive: true });
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', scheduleBottomSync, { passive: true });
       window.visualViewport.addEventListener('scroll', scheduleBottomSync, { passive: true });
+      window.visualViewport.addEventListener('resize', scheduleKeyboardSync, { passive: true });
     }
+    // 输入框聚焦/失焦（含中文输入法）
+    document.addEventListener('focusin', scheduleKeyboardSync, true);
+    document.addEventListener('focusout', function () { setTimeout(syncKeyboard, 180); }, true);
+
+    initGlobalDrop();
+
+    // 侧栏瘦身：记住用户选择
+    try {
+      if (localStorage.getItem('ad-slim') === '1') applySlim(true);
+    } catch (e) {}
+
+    // 密度：记住用户选择；手机端首次使用默认列表（窄屏卡片密度太低）
+    try {
+      var savedDensity = localStorage.getItem('ad-density');
+      if (savedDensity === 'card' || savedDensity === 'list') {
+        state.density = savedDensity;
+      } else if (window.matchMedia('(max-width: 860px)').matches) {
+        state.density = 'list';
+      }
+    } catch (e) {}
+    applyDensity();
 
     var sp = new URLSearchParams(location.search);
     ['q', 'kind', 'family', 'batch', 'year', 'tag', 'group', 'sort', 'mode'].forEach(function (k) {
       if (sp.get(k)) state[k] = sp.get(k);
     });
     if (state.q) $('#q').value = state.q;
-    if (state.sort) $('#sortSel').value = state.sort;
+    if (state.sort) {
+      $$('#sortSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-sort') === state.sort);
+      });
+    }
     if (state.mode) {
       $$('#modeSeg button').forEach(function (x) {
         x.classList.toggle('on', x.getAttribute('data-mode') === state.mode);

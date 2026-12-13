@@ -475,6 +475,17 @@ body.mode-original .paper::before { display: none; }
 
   /* 底栏浮动条：更贴近底部，不挡正文 */
   .rd-foot { bottom: 10px; padding: 6px 10px; }
+
+  /* 沉浸模式：手机端进入即收起工具栏，点屏中央唤出 */
+  .rd-top { transition: transform .26s cubic-bezier(.2,.8,.3,1), opacity .2s; }
+  .rd-foot { transition: opacity .22s, transform .26s cubic-bezier(.2,.8,.3,1); }
+  .rd-top.hide { box-shadow: none; }
+  /* 工具栏收起时给个更明显的滑出距离，避免只露出一点边 */
+  body.chrome-hidden .rd-foot { transform: translateX(-50%) translateY(140%); opacity: 0; pointer-events: none; }
+
+  /* 沉浸态下正文上边距减少，多显示两行 */
+  body.chrome-hidden .rd-main { padding-top: 0; }
+  body.chrome-hidden .paper { padding-top: 14px; }
   .rd-pos { min-width: 92px; }
   .rd-pos span { font-size: 10.5px; }
 

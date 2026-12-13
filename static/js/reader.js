@@ -163,7 +163,9 @@
         if (!txtp) return;
         if (txtp === lastHead) return;
         var p = document.createElement('p');
-        if (b._list) p.className = 'li';
+        // 条目前已自带符号（✅ ✔ → 等）时不再补小圆点，避免双重符号
+        var hasOwnMark = /^[\u2705\u2714\u2611\u274c\u26a0\u2192\u25b8\u2022\u00b7\u25cf\u25cb\u25aa\u2713\u2717\u2b50\u2728]/.test(txtp);
+        if (b._list && !hasOwnMark) p.className = 'li';
         p.appendChild(highlight(txtp));
         body.appendChild(p);
         lastHead = '';
@@ -463,10 +465,26 @@
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  // ---------- 自动隐藏 UI ----------
+  // ---------- 沉浸式 / 自动隐藏 UI ----------
   var lastY = 0, hideTimer = null;
+  var isMobile = window.matchMedia('(max-width: 820px)').matches;
+
+  function chromeHidden() {
+    var top = $('#rdTop');
+    return !!(top && top.classList.contains('hide'));
+  }
+  function setChrome(hidden) {
+    var top = $('#rdTop'), foot = $('#rdFoot');
+    if (top) top.classList.toggle('hide', hidden);
+    if (foot) foot.classList.toggle('hide', hidden);
+    document.body.classList.toggle('chrome-hidden', hidden);
+  }
+  function toggleChrome() { setChrome(!chromeHidden()); }
+
   function onScroll() {
     updatePos();
+    // 手机端用点屏切换，不跟随滚动（避免阅读时工具栏忽隐忽现）
+    if (isMobile) return;
     var top = $('#rdTop'), foot = $('#rdFoot');
     var y = window.scrollY;
     if (mode === 'original') return;
@@ -477,6 +495,26 @@
     hideTimer = setTimeout(function () {
       if (window.scrollY > 300) { top.classList.add('hide'); }
     }, 4000);
+  }
+
+  // 手机端点屏幕中央 → 切换工具栏
+  function onContentTap(e) {
+    if (!isMobile) return;
+    // 点在交互元素上不切换
+    if (e.target.closest('a, button, input, select, textarea, .rd-side, .pop, .toast, .doc-nav')) return;
+    // 有选中文字时不切换（用户在做选择）
+    var sel = window.getSelection && window.getSelection();
+    if (sel && String(sel).length > 0) return;
+    // 侧栏/字号面板打开时不切换
+    if (document.body.classList.contains('side-open')) return;
+    var pop = $('#typePop');
+    if (pop && !pop.hidden) return;
+
+    // 只在中间 70% 区域响应，避开顶部状态栏与底部安全区
+    var vh = window.innerHeight;
+    if (e.clientY < vh * 0.15 || e.clientY > vh * 0.85) return;
+
+    toggleChrome();
   }
 
   function openSide() {
@@ -499,6 +537,7 @@
   function bind() {
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', updatePos);
+    document.getElementById('rdMain').addEventListener('click', onContentTap);
 
     $('#btnToc').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -583,6 +622,9 @@
     loadPref();
     applyPref();
     bind();
+
+    // 手机端：进入即沉浸（无干扰）
+    if (isMobile) setChrome(true);
     if (!docId) { $('#rdTitle').textContent = '缺少文档参数'; return; }
 
     var sp = new URLSearchParams(location.search);
