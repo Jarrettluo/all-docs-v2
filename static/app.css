@@ -464,7 +464,7 @@ body.slim-side .side-action span { display: none; }
   border: 1.5px solid rgba(0,0,0,.16);
   background: rgba(255,255,255,.72); color: transparent;
   display: grid; place-items: center; padding: 0;
-  backdrop-filter: blur(4px); transition: all .15s;
+  transition: all .15s;
   opacity: 0;
   /* 关键：非批量模式下完全不可交互，点卡片直接进阅读 */
   pointer-events: none;
@@ -502,8 +502,10 @@ body.pick-mode .doc-wrap .doc-kind { left: 34px; }
   position: absolute; top: 8px; right: 8px; z-index: 6;
   width: 26px; height: 26px; border-radius: 7px;
   display: grid; place-items: center;
-  background: color-mix(in srgb, var(--paper) 86%, transparent);
-  backdrop-filter: blur(6px);
+  /* 不用 backdrop-filter：这个按钮在列表模式下每个文档一个，
+     实测 326 个 backdrop-filter 会让滚动明显掉帧（每个都单独合成一层）。
+     改成不透明底色，26px 的小按钮上根本看不出差别。 */
+  background: var(--card);
   border: 1px solid var(--line);
   color: var(--ink-3); cursor: pointer;
   transition: background .15s, color .15s, border-color .15s, opacity .15s;
@@ -531,8 +533,8 @@ body.pick-mode .doc-wrap .doc-kind { left: 34px; }
 .doc-kind {
   position: absolute; top: 8px; left: 8px; z-index: 2;
   font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em;
-  background: color-mix(in srgb, var(--paper) 88%, transparent);
-  backdrop-filter: blur(6px); color: var(--ink-3);
+  background: var(--paper);
+  color: var(--ink-3);
   padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line);
 }
 .doc-badge {
@@ -596,6 +598,24 @@ body.density-list .group-docs {
 
 /* 行容器：勾选框 + 主行 + 详情按钮 排在同一行 */
 .doc-wrap.row { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+
+/* 让屏幕外的行跳过布局与绘制。
+   首页持续加载后可能有几百行，全量渲染时滚动明显掉帧；
+   content-visibility 让不可见的行直接不参与渲染，滚动时只处理视口附近几十行。
+   contain-intrinsic-size 给一个占位高度，避免滚动条长度反复跳变。 */
+.doc-wrap.row,
+.docs-grid .doc-wrap {
+  content-visibility: auto;
+}
+/* 占位高度要贴着实测值，估大了滚动条会算长、页面长度看着虚增。
+   实测：列表行 46px、桌面卡片 209px。
+   前面的 auto 关键字让浏览器记住真实渲染尺寸，这里只是首屏估算用的。 */
+.doc-wrap.row { contain-intrinsic-size: auto 46px; }
+.docs-grid .doc-wrap { contain-intrinsic-size: auto 209px; }
+@media (max-width: 860px) {
+  /* 手机端卡片是横向行布局，比桌面矮很多 */
+  .docs-grid .doc-wrap, .group-docs .doc-wrap { contain-intrinsic-size: auto 82px; }
+}
 
 .doc-row {
   position: relative;
@@ -672,9 +692,34 @@ body.pick-mode.density-list .doc-wrap.row .doc-pick {
 /* 列表模式下详情按钮 */
 body.density-list .doc-wrap.row .doc-more {
   position: static; margin-left: 4px; flex: 0 0 auto;
-  opacity: .6; background: transparent; border-color: transparent;
+  /* 用颜色本身带透明度，而不是 opacity：
+     opacity < 1 会让每个按钮成为独立合成层，几百个累计很吃性能。
+     混入比例给到 92%：实测 80% 时与纸色底的对比度只有 2.96:1（略低于
+     WCAG 对非文本 UI 组件要求的 3:1），92% 可以到 3.6:1 左右。 */
+  color: color-mix(in srgb, var(--ink-3) 92%, transparent);
+  background: transparent; border-color: transparent;
 }
-body.density-list .doc-wrap.row:hover .doc-more { opacity: 1; }
+body.density-list .doc-wrap.row:hover .doc-more { color: var(--ink-3); }
+
+/* 悬停时的「朱砂底 + 白图标」。
+   必须带上 body.density-list 前缀，否则选择器权重（0,2,0）打不过上面的
+   （0,4,1），会出现背景没变、文字却变白的惨况 —— 白图标画在透明底上等于隐形。 */
+body.density-list .doc-wrap.row .doc-more:hover {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: #fff;
+  opacity: 1;
+}
+/* 键盘聚焦也要看得清 */
+body.density-list .doc-wrap.row .doc-more:focus-visible {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: #fff;
+  opacity: 1;
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
 body.pick-mode .doc-wrap.row .doc-more { display: none; }
 
 /* 空态 */
