@@ -166,6 +166,12 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
     sql = "SELECT * FROM docs"
     if where:
         sql += " WHERE " + " AND ".join(where)
+    # 浏览态按 sort 排序（检索态在下面按相关度重排）
+    if not q:
+        order = {"new": "created_at DESC", "old": "created_at ASC",
+                 "title": "title ASC", "pages": "page_count DESC",
+                 "size": "size DESC"}.get(sort, "created_at DESC")
+        sql += f" ORDER BY {order}"
     rows = db.q(sql, args)
 
     docs = []
