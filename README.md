@@ -5,7 +5,7 @@
 这是从 `Jarrettluo/all-docs` 的 `v2/` 目录独立出来的仓库（原版 Spring Boot + Vue2 + ES 四件套仍在旧仓库，不再维护）。
 **后端 Python FastAPI，前端原生 HTML/CSS/JS（无框架、无构建、无 npm）**，用单进程栈替掉「MySQL + Redis + ES + MinIO」，解决部署重、检索易挂、移动端不可用的问题。
 
-线上地址：**https://alldocs.tech/docs/**
+线上地址：**http://alldocs.tech/docs/**（另可用 https://alldocs.tech:7009/docs/）
 
 ## 独立部署
 
