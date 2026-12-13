@@ -1213,6 +1213,14 @@
       post('/collections', { name: name }).then(function () { loadCollections(); toast('已创建'); });
     });
 
+    var lo = $('#btnLogout');
+    if (lo) lo.addEventListener('click', function () {
+      if (!confirm('退出登录？')) return;
+      post('/logout').then(function () {
+        location.replace(PREFIX + '/login');
+      }).catch(function () { location.replace(PREFIX + '/login'); });
+    });
+
     var modeSeg = $('#modeSeg');
     if (modeSeg) modeSeg.addEventListener('click', function (e) {
       var b = e.target.closest('[data-mode]');

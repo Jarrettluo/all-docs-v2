@@ -2,6 +2,7 @@
 <html lang="zh-CN" data-prefix="__PREFIX__">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#faf8f3">
 <title>全文档 · 课件与文档库</title>
@@ -15,6 +16,7 @@
 <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4.5h10a1 1 0 0 1 1 1v14l-6-3.6-6 3.6v-14a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
 <symbol id="i-share" viewBox="0 0 24 24"><circle cx="17.5" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6.5" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="17.5" cy="18" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m8.9 10.8 6.2-3.3M8.9 13.2l6.2 3.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5m0 0L7.8 8.7M12 4.5l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.6 15.4v3.1a1.6 1.6 0 0 0 1.6 1.6h11.6a1.6 1.6 0 0 0 1.6-1.6v-3.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 8.4V6.2a1.8 1.8 0 0 0-1.8-1.8H6.2A1.8 1.8 0 0 0 4.4 6.2v11.6a1.8 1.8 0 0 0 1.8 1.8h7a1.8 1.8 0 0 0 1.8-1.8v-2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M10.6 12h9m0 0-3-3m3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2l2.1 5.4 5.4 2.1-5.4 2.1L12 18.2l-2.1-5.4-5.4-2.1 5.4-2.1L12 3.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18.6 15.4l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15.6 5.2H6.4a2 2 0 0 0-2 2v9.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -109,6 +111,12 @@
       <ul class="collist" id="collist"></ul>
       <button class="icon-btn sm" id="btnNewColl" title="新建合集 / New collection" aria-label="新建合集">
         <svg width="16" height="16" aria-hidden="true"><use href="#i-folder"/></svg>
+      </button>
+    </div>
+    <div class="side-foot">
+      <button class="side-action" id="btnLogout" title="退出登录 / Sign out">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-logout"/></svg>
+        <span>退出登录</span>
       </button>
     </div>
   </aside>

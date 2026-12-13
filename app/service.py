@@ -246,11 +246,18 @@ def _guess_tags(title: str, text: str, kind: str) -> list[str]:
     return list(dict.fromkeys(tags))[:6]
 
 
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
+
+
 def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
     """stream: 文件对象（支持 .read()）。先落临时文件算哈希，再传对象存储。"""
     extra = extra or {}
     base = os.path.basename(filename or "未命名")
     ext = base.rsplit(".", 1)[-1].lower() if "." in base else ""
+
+    # 扩展名白名单：只收自己解析器认识的类型，避免把服务器当网盘
+    if ext not in parse.KIND_BY_EXT:
+        raise ValueError(f"不支持的文件类型 .{ext or '(无扩展名)'}")
     doc_id = db.new_id()
     stored = f"{doc_id}.{ext}" if ext else f"{doc_id}.bin"
 
@@ -263,8 +270,11 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
                 chunk = stream.read(1 << 20)
                 if not chunk:
                     break
-                h.update(chunk)
                 size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise ValueError(
+                        f"文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024} MB 上限")
+                h.update(chunk)
                 f.write(chunk)
         digest = h.hexdigest()
 

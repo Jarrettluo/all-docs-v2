@@ -14,13 +14,74 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, db, parse as parser, search as searcher, service, share, store
+from . import agent, auth, db, parse as parser, search as searcher, service, share, store
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 app = FastAPI(title="All Docs · 课件与文档库", docs_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1200)
+
+
+# ---------------- 鉴权中间件 ----------------
+# 公开路径：登录页、静态资源、分享链接（自带 token/密码/有效期）
+PUBLIC_EXACT = {
+    "/login", "/api/login", "/api/logout", "/api/auth/state",
+    "/favicon.ico", "/robots.txt", "/healthz",
+}
+PUBLIC_PREFIX = ("/static/", "/s/", "/api/s/")
+
+
+def _is_public(path: str) -> bool:
+    if path in PUBLIC_EXACT:
+        return True
+    return any(path.startswith(x) for x in PUBLIC_PREFIX)
+
+
+def _authed(request: Request) -> bool:
+    # 1) 会话 Cookie（人用浏览器）
+    if auth.verify_session(request.cookies.get(auth.COOKIE_NAME, "")):
+        return True
+    # 2) 智能体 Bearer key（agent 无人值守调用）
+    if request.url.path.startswith("/api/agent/"):
+        if agent.check_key(request.headers):
+            return True
+    return False
+
+
+@app.middleware("http")
+async def auth_and_headers(request: Request, call_next):
+    path = request.url.path
+    if not _is_public(path) and not _authed(request):
+        # API 返回 401，页面跳登录
+        if path.startswith("/api/"):
+            return JSONResponse({"code": 401, "msg": "未登录", "data": None}, status_code=401)
+        target = req_prefix(request) + "/login"
+        if request.url.query:
+            target += "?next=" + urllib.parse.quote(
+                req_prefix(request) + path + "?" + request.url.query)
+        else:
+            target += "?next=" + urllib.parse.quote(req_prefix(request) + path)
+        return RedirectResponse(target, status_code=302)
+
+    resp = await call_next(request)
+
+    # ---- 安全响应头 ----
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    resp.headers.setdefault("X-XSS-Protection", "0")
+    resp.headers.setdefault(
+        "Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    # CSP：脚本只允许同源（无内联 script），样式放开 inline（SVG/style 属性较多）
+    if not path.startswith("/static/"):
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "font-src 'self' data:; object-src 'none'; base-uri 'self'; "
+            "frame-ancestors 'self'")
+    return resp
 
 
 @app.on_event("startup")
@@ -69,6 +130,71 @@ def _page(filename: str, request: Request) -> HTMLResponse:
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     return resp
+
+
+# ---------------- 登录 / 登出 ----------------
+
+@app.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def login_page(request: Request):
+    # 已登录直接回首页，免得来回跳
+    if auth.verify_session(request.cookies.get(auth.COOKIE_NAME, "")):
+        return RedirectResponse(req_prefix(request) + "/", status_code=302)
+    page = _page("login.html", request)
+    # 登录页不缓存，退出后按返回键不能看到
+    page.headers["Cache-Control"] = "no-store"
+    return page
+
+
+@app.post("/api/login")
+async def do_login(request: Request):
+    ip = _client_ip(request)
+    remain = auth.remaining_lock(ip)
+    if remain > 0:
+        return JSONResponse(
+            {"code": 429, "msg": f"尝试次数过多，请 {remain} 秒后再试", "data": None},
+            status_code=429)
+
+    if not auth.password_configured():
+        return JSONResponse(
+            {"code": 500, "msg": "服务端未设置访问口令（ADMIN_PASSWORD_HASH）", "data": None},
+            status_code=500)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    pw = str((body or {}).get("password") or "")
+
+    if not auth.check_password(pw):
+        auth.note_failure(ip)
+        left = max(0, 8 - len(auth._FAILS.get(ip, [])))
+        return JSONResponse(
+            {"code": 401, "msg": f"口令不正确（还可试 {left} 次）", "data": None},
+            status_code=401)
+
+    auth.clear_failures(ip)
+    token = auth.make_session()
+    resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True}})
+    resp.set_cookie(
+        auth.COOKIE_NAME, token,
+        max_age=auth.SESSION_DAYS * 86400,
+        httponly=True, samesite="lax", path="/",
+        secure=(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() == "https",
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def do_logout():
+    resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True}})
+    resp.delete_cookie(auth.COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/auth/state")
+def auth_state(request: Request):
+    return out({"authed": _authed(request),
+                "password_set": auth.password_configured()})
 
 
 @app.get("/api/_swagger", response_class=HTMLResponse, include_in_schema=False)

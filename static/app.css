@@ -702,6 +702,24 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
 .upitem.is-ok .u-bar i { background: #2e7d32; }
 .upitem.is-busy .u-state { color: var(--cinnabar); }
 
+/* 侧栏底部：退出登录 */
+.sidebar { display: flex; flex-direction: column; }
+.side-foot {
+  margin-top: auto; padding: 14px 12px 18px;
+}
+.side-action {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 9px 10px; font-size: 12.5px; color: var(--ink-3);
+  background: transparent; border: 1px solid var(--line);
+  border-radius: var(--r-sm); cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.side-action:hover {
+  color: var(--cinnabar); border-color: color-mix(in srgb, var(--cinnabar) 35%, var(--line));
+  background: var(--cinnabar-wash);
+}
+.side-action svg { flex: 0 0 auto; }
+
 /* ---------- 接入 AI 面板 ---------- */
 .agent-body { padding: 4px 22px 22px; overflow-y: auto; flex: 1; }
 .agent-lead { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); margin: 10px 0 16px; }
