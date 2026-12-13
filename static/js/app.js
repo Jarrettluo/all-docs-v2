@@ -500,7 +500,25 @@
 
     var modeSeg = $('#modeSeg');
     if (modeSeg) modeSeg.hidden = !state.q;
-    $('#listTitle').textContent = state.q ? '「' + state.q + '」' : '全部文档';
+
+    // 标题：搜索词优先，其次当前唯一的筛选条件，最后「全部文档」
+    // （只显示单一筛选，多条件同时存在时回到「全部文档」，避免标题过长）
+    var activeConds = [
+      state.family ? { text: state.family, label: '专题' } : null,
+      state.kind ? { text: kindLabel(state.kind), label: '类型' } : null,
+      state.batch ? { text: state.batch, label: '批次' } : null,
+      state.year ? { text: state.year, label: '年份' } : null,
+      state.tag ? { text: state.tag, label: '标签' } : null,
+    ].filter(Boolean);
+
+    var title = '全部文档';
+    if (state.q) {
+      title = '「' + state.q + '」';
+    } else if (activeConds.length === 1) {
+      title = activeConds[0].text;
+    }
+
+    $('#listTitle').textContent = title;
     $('#listMeta').textContent = state.q
       ? r.total + ' 份 · ' + r.total_hits + ' 处命中'
       : r.total + ' 份';
