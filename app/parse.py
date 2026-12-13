@@ -23,6 +23,7 @@ KIND_BY_EXT = {
     "ppt": "ppt", "pptx": "ppt", "dps": "ppt",
     "xls": "excel", "xlsx": "excel", "csv": "excel", "et": "excel",
     "txt": "text", "md": "text", "markdown": "text", "log": "text",
+    "html": "text", "htm": "text",
     "png": "image", "jpg": "image", "jpeg": "image", "bmp": "image",
     "gif": "image", "webp": "image", "tif": "image", "tiff": "image",
 }
@@ -45,6 +46,8 @@ MIME_BY_EXT = {
     "md": "text/markdown",
     "markdown": "text/markdown",
     "log": "text/plain",
+    "html": "text/html",
+    "htm": "text/html",
     "rtf": "application/rtf",
     "png": "image/png",
     "jpg": "image/jpeg",

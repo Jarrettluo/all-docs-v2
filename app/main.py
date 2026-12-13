@@ -758,6 +758,11 @@ def agent_download(doc_id: str, request: Request, key: str = "", redirect: int =
         raise HTTPException(e.status, str(e))
 
     ext = (row.get("ext") or "").lower()
+    # mime 兜底：早期迁移进来的记录 mime 存的是 application/octet-stream，
+    # 直接透传给调用方会让它认不出文件类型，这里按扩展名重新推断。
+    ctype = row.get("mime") or ""
+    if not ctype or ctype == "application/octet-stream":
+        ctype = parser.MIME_BY_EXT.get(ext, ctype or "application/octet-stream")
     filename = f'{(row.get("title") or "document")}.{ext}' if ext else (row.get("title") or "document")
     # 文件名可能含中文/空格，用 RFC 5987 编码，避免 header 报错
     quoted = urllib.parse.quote(filename)
@@ -765,8 +770,7 @@ def agent_download(doc_id: str, request: Request, key: str = "", redirect: int =
         "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
         "Cache-Control": "private, max-age=0",
     }
-    return FileResponse(path, media_type=row.get("mime") or "application/octet-stream",
-                        headers=headers)
+    return FileResponse(path, media_type=ctype, headers=headers)
 
 
 @app.post("/api/agent/upload")

@@ -100,44 +100,112 @@ def clear() -> None:
 
 
 def instruction(base_url: str, include_key: bool = True) -> str:
-    """给智能体看的提示词（用户复制到自己的 agent 里）。"""
+    """给智能体看的提示词（用户复制到自己的 agent 里）。
+
+    注意：这里是 f-string，JSON 示例中的花括号要写成双花括号。
+    """
     base = (base_url or "").rstrip("/")
     key = api_key() if include_key else "<你的 API Key>"
-    return f"""你是接入了「全文档」（All Docs）的智能体。全文档是一个私有文档库，存放课件、专利、标准、技术方案、每日日报等资料。
+    return f"""你是接入了「全文档」（All Docs）的智能体。全文档是一个私有文档库，存放课件、专利、标准、技术方案与每日日报。
 
-## 你能做的四件事
+站点地址：{base}
+⚠️ 必须使用 https 与默认端口 443，不要用 http，也不要换端口。
 
-1) 检索
-   POST {base}/api/agent/search
-   Content-Type: application/json
-   {{"q": "关键词", "limit": 10, "mode": "exact"}}
+## 一、先验证链路（不需要 Key）
+GET {base}/api/agent/ping
 
-   返回结果已经过相关度重排：标题完整命中 > 短语命中 > 分词召回，
-   中文短词会自动做二元组扩展（不会因为少一个字就搜不到）。
-   每条结果包含：id、title、kind、page_count、hit_count（命中处数）、
-   hit_pages（命中页）、snippet（命中原文片段）、score（相关度分）。
-   如果 mode=exact 召回为空，服务端会自动降级为模糊召回。
+返回 JSON 且 ok=true 就说明能连上。这一步失败时先别怀疑 Key——
+如果是 403、超时或英文的 policy 类报错，说明被网络中间层（你的平台
+出口策略 / 防火墙）拦掉了，需要先让平台把 {base} 加入白名单。
 
-2) 阅读全文
-   GET {base}/api/agent/doc/{{id}}
-   返回元信息 + 按页切分的正文（blocks）。适合通读、总结、抽取。
+## 二、四个接口
 
-3) 取原文件
-   GET {base}/api/agent/doc/{{id}}/download
-   返回 302 跳转到预签名直链，可直接下载 PDF/Word/PPT/Excel/图片原件。
+### 1) 检索
+POST {base}/api/agent/search
+Content-Type: application/json
 
-4) 上传入库
-   POST {base}/api/agent/upload
-   multipart/form-data: files=<文件>[, files=<文件2>], family=<专题名>, tags=<逗号分隔>
-   支持 PDF / Word / PPT / Excel / CSV / TXT / Markdown / 图片（含 OCR）。
-   入库后会自动解析、切页、建检索索引，几秒内即可被搜索到。
+{{"q": "关键词", "limit": 10, "mode": "exact"}}
 
-## 鉴权
-在请求头带上：Authorization: Bearer {key}
-（也可以用 X-Agent-Key: {key}，便于不方便改 header 的场景）
+可选参数：
+  limit   1–50，默认 10
+  mode    exact（默认）| fuzzy
+  family  只搜某个专题
+  kind    只搜某类型：pdf / word / ppt / excel / text / image
 
-## 推荐工作流
-先 /search 拿候选 → 用 snippet 与 hit_pages 判断是否切题 →
-需要细节就 /doc 取全文，需要原件就 /download →
-读完有新资料就 /upload 补进库里，下次检索即可命中。
+返回字段：
+  total    命中总数
+  ms       耗时（毫秒）
+  terms    实际使用的检索词（中文已自动做二元组扩展）
+  docs[]   每条含 id / title / kind / family / page_count / size /
+           created_at / hit_count（命中处数）/ hit_pages（命中页）/
+           score（相关度分）/ snippet（命中原文片段）/ snippet_page
+
+排序已按相关度重排：标题完整命中 > 短语命中 > 分词召回。
+mode=exact 没有结果时会自动降级为模糊召回，不会返回空列表。
+
+检索技巧：
+  · 中文不必加空格，直接写「个人信息安全」即可（服务端会拆词）
+  · 找标准或专利，把编号原样贴进去最准，如「GB/T 35273」「CN202310123456.7」
+  · 命中太杂时用 kind / family 收窄，而不是换更长的词
+
+### 2) 读全文
+GET {base}/api/agent/doc/{{id}}
+
+返回：
+  title / kind / family / batch / tags / page_count / size / summary
+  status    pending | parsing | ready | failed
+  pages[]   [{{"page": 1, "text": "..."}}] 按页切好
+  blocks[]  结构化块（标题 / 段落 / 列表 / 表格 / 代码 / 引用）
+  download  该文档的下载路径
+
+status 不是 ready 说明还在解析，等几秒再取。
+
+### 3) 下载原件
+GET {base}/api/agent/doc/{{id}}/download
+
+默认直接返回文件字节（响应头带原文件名），PDF / Word / PPT / Excel /
+图片都能下。加 ?redirect=1 会改为 302 跳对象存储直链——能省服务器带宽，
+但如果你的出口只放行 443，跳转会失败，所以默认不跳。
+
+### 4) 上传入库
+POST {base}/api/agent/upload
+Content-Type: multipart/form-data
+
+字段：
+  files   要传的文件，可重复多次以传多个
+  family  专题名（留空则按文件名 / 标准号 / 专利号自动归组）
+  batch   批次（可选）
+  tags    标签，逗号分隔（可选）
+
+支持格式：PDF / Word(doc,docx,wps) / PPT(ppt,pptx,dps) /
+         Excel(xls,xlsx,csv,et) / TXT / Markdown / 图片(png,jpg,webp,gif,bmp,tif，含 OCR)
+其它类型（.sh/.exe 等）会被拒绝；单文件上限 200 MB。
+
+返回 files[]，每项 {{id, duplicate, title, size}}：
+  duplicate=true 表示库里已有相同内容（按 sha256 去重），不会重复入库，
+  此时 id 指向已存在的那份，可直接用于读取或下载。
+
+上传后一般 1–3 秒解析完成（大文件或扫描件更久），期间 status 为 parsing。
+
+## 三、鉴权
+请求头二选一：
+  Authorization: Bearer {key}
+  X-Agent-Key: {key}
+
+鉴权失败一律返回 401，文案是中文（「未登录」或「API Key 无效」）。
+若你收到 403 且文案为英文的 policy_xxx / No policy rule matched the request，
+那不是本站返回的，是调用方平台的出口策略拦截，需要平台侧放行 {base}。
+
+## 四、推荐工作流
+1. 找资料     → /search 取候选，用 snippet 与 hit_pages 判断是否切题
+2. 要细节     → /doc/{{id}} 取全文（按页，适合总结与引用）
+3. 要原件     → /doc/{{id}}/download
+4. 有新资料   → /upload 入库，几秒后即可被检索到
+5. 汇报结果   → 带上文档 id 或标题，便于后续追溯
+
+## 五、注意事项
+· 地址固定为 {base}（https + 443）
+· 每次调用都会被记录，可在网页「接入 AI」面板查看调用记录
+· 不确定库里有什么时，先用宽泛的词检索一次，再用 kind / family 收窄
+· 同一文件重复上传不会产生副本，会返回 duplicate=true
 """
