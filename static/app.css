@@ -528,12 +528,13 @@ body.pick-mode .doc-meta { padding-right: 26px; }
 /* 列表模式下：网格改为单列堆叠 */
 body.density-list .docs-grid,
 body.density-list .group-docs {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
 }
 
 /* 行容器：勾选框 + 主行 + 详情按钮 排在同一行 */
-.doc-wrap.row { display: flex; align-items: center; }
+.doc-wrap.row { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 
 .doc-row {
   display: flex; align-items: center; gap: 10px;
@@ -541,6 +542,7 @@ body.density-list .group-docs {
   border-radius: 7px; color: inherit; text-decoration: none;
   border-bottom: 1px solid var(--line);
   flex: 1 1 auto; min-width: 0;
+  overflow: hidden;
 }
 .doc-wrap.row:last-child .doc-row { border-bottom: 0; }
 .doc-row:hover { background: var(--paper-2); }
@@ -822,40 +824,74 @@ body.has-bulk .tabbar { bottom: 74px; }
   .select { height: 32px; }
   .select-wrap { height: 32px; }
   .page-meta { font-size: 12px; }
-  .rail { grid-auto-columns: 158px; }
+  /* 横滑书架：手机端去掉右缘渐隐，避免文字被裁得像残缺/竖排 */
+  .rail {
+    grid-auto-columns: 158px;
+    -webkit-mask-image: none;
+    mask-image: none;
+    padding-right: 2px;
+  }
   .rail .doc { flex-direction: column; }
   .rail .doc-cover { width: 100%; flex: none; aspect-ratio: 4 / 3; }
   .rail .doc-kind { display: block; }
   .rail .doc-pick { right: auto; left: 8px; top: 8px; margin-top: 0; }
   .docs-grid { grid-template-columns: 1fr; gap: 8px; }
   .group-docs { grid-template-columns: 1fr; gap: 8px; }
-  /* 手机端：卡片变横向行（缩略图 + 标题），高度压到 ~72px */
-  .docs-grid .doc, .group-docs .doc { flex-direction: row; align-items: stretch; }
+  /* 手机端卡片：横向行 —— 固定尺寸缩略图 + 正文列（不再用 row 撑破） */
+  .docs-grid .doc, .group-docs .doc {
+    flex-direction: row;
+    align-items: center;
+    min-height: 76px;
+    padding: 6px;
+    gap: 10px;
+  }
+  /* 缩略图：定宽定高，圆角，不再被 stretch 拉成窄条 */
   .docs-grid .doc-cover, .group-docs .doc-cover {
-    width: 54px; flex: 0 0 54px; aspect-ratio: auto;
+    width: 54px; flex: 0 0 54px;
+    height: 62px;
+    aspect-ratio: auto;
+    border-radius: 5px;
+    overflow: hidden;
   }
   .docs-grid .doc-cover img, .group-docs .doc-cover img { object-position: top center; }
   .docs-grid .doc-glyph, .group-docs .doc-glyph { font-size: 15px; }
   .docs-grid .doc-kind, .group-docs .doc-kind { display: none; }
-  .docs-grid .doc-badge, .group-docs .doc-badge { top: 4px; right: 4px; font-size: 9.5px; padding: 1px 5px; }
-  /* 单行标题 + 右侧元信息，压缩到 ~72px */
+  .docs-grid .doc-badge, .group-docs .doc-badge {
+    top: 3px; right: 3px; font-size: 9px; padding: 1px 4px;
+  }
+
+  /* 正文列：标题单行 + 元信息，右侧给 ⓘ 留出安全距离 */
   .docs-grid .doc-body, .group-docs .doc-body {
-    padding: 8px 12px; gap: 3px; justify-content: center;
-    flex-direction: row; flex-wrap: wrap; align-items: baseline;
+    flex: 1 1 auto; min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 3px;
+    padding: 0 30px 0 0;
   }
   .docs-grid .doc-title, .group-docs .doc-title {
-    font-size: 14px; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
-    flex: 1 1 auto; min-width: 0;
+    font-size: 14.5px; line-height: 1.35;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: normal;
   }
   .docs-grid .doc-meta, .group-docs .doc-meta {
-    flex: 0 0 auto; font-size: 10.5px; margin-left: auto;
+    font-size: 10.5px; margin-left: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .docs-grid .doc-snip, .group-docs .doc-snip { display: none; }
-  .docs-grid .doc-progress, .group-docs .doc-progress { flex: 0 0 100%; margin-top: 1px; }
-  .docs-grid .doc-pick, .group-docs .doc-pick { left: auto; right: 8px; top: 50%; margin-top: -9px; }
-  /* 手机端：详情按钮固定在卡片右中位置，与阅读主区分离 */
+  .docs-grid .doc-progress, .group-docs .doc-progress {
+    width: 100%; margin-top: 1px; flex: 0 0 auto;
+  }
+
+  /* 勾选框与详情按钮：贴右中，不压文字 */
+  .docs-grid .doc-pick, .group-docs .doc-pick {
+    left: auto; right: 8px; top: 50%; margin-top: -9px;
+  }
   .docs-grid .doc-more, .group-docs .doc-more {
-    top: 50%; right: 8px; margin-top: -13px;
+    top: 50%; right: 6px; margin-top: -11px;
+    width: 22px; height: 22px; border-radius: 6px;
   }
   body.pick-mode .docs-grid .doc-more, body.pick-mode .group-docs .doc-more { display: none; }
   body.pick-mode .docs-grid .doc-body, body.pick-mode .group-docs .doc-body { padding-right: 34px; }
