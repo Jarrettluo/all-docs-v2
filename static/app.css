@@ -537,21 +537,39 @@ body.density-list .group-docs {
 .doc-wrap.row { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 
 .doc-row {
+  position: relative;
   display: flex; align-items: center; gap: 10px;
   min-height: 46px; padding: 6px 8px 6px 10px;
-  border-radius: 7px; color: inherit; text-decoration: none;
-  border-bottom: 1px solid var(--line);
+  color: inherit; text-decoration: none;
   flex: 1 1 auto; min-width: 0;
   overflow: hidden;
 }
-.doc-wrap.row:last-child .doc-row { border-bottom: 0; }
-.doc-row:hover { background: var(--paper-2); }
-.doc-wrap.row.sel .doc-row { background: var(--cinnabar-wash); }
+/* 分隔线：用伪元素画一条平直的线（左右内缩 10px），
+   不再用 border-bottom —— 圆角会让底线两端弯成弧形 */
+.doc-row::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: 0;
+  height: 1px; background: var(--line);
+}
+.doc-wrap.row:last-child .doc-row::after { display: none; }
+.doc-row:hover { background: var(--paper-2); border-radius: 7px; }
+.doc-wrap.row.sel .doc-row { background: var(--cinnabar-wash); border-radius: 7px; }
+/* 悬停/选中时隐藏分隔线，避免和圆角底色打架 */
+.doc-row:hover::after, .doc-wrap.row.sel .doc-row::after { opacity: 0; }
 
 .dr-icon {
-  flex: 0 0 auto; color: var(--ink-4); display: grid; place-items: center;
-  width: 20px; height: 20px;
+  flex: 0 0 auto; display: grid; place-items: center;
+  width: 22px; height: 22px; color: var(--ink-4);
 }
+/* Tabler 格式图标在文件轮廓里带类型字样，20px 以下会糊，这里放大并放宽描边 */
+.dr-icon svg { width: 20px; height: 20px; }
+/* 按格式给图标上色，一眼能分辨文件类型 */
+.dr-icon.k-pdf   { color: #c0392b; }
+.dr-icon.k-word  { color: #2b579a; }
+.dr-icon.k-excel { color: #217346; }
+.dr-icon.k-ppt   { color: #c0501e; }
+.dr-icon.k-text  { color: var(--ink-3); }
+.dr-icon.k-image { color: #7a4fa3; }
+.dr-icon.k-other { color: var(--ink-4); }
 .dr-main {
   flex: 1 1 auto; min-width: 0;
   display: flex; align-items: baseline; gap: 10px; overflow: hidden;

@@ -91,6 +91,19 @@
   }
 
   // 紧凑列表行：单行 46px，扫读效率优先
+  // 文档类型 → 格式图标（Tabler Icons，MIT）
+  function fmtIcon(kind) {
+    switch (kind) {
+      case 'pdf': return 'pdf';
+      case 'word': return 'word';
+      case 'excel': return 'excel';
+      case 'ppt': return 'ppt';
+      case 'image': return 'image';
+      case 'text': return 'text';
+      default: return 'other';
+    }
+  }
+
   function docRow(d) {
     var sel = state.selected && state.selected[d.id];
     var metaBits = [];
@@ -107,7 +120,7 @@
       '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '</button>' +
       '<a class="doc-row" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(d.title) + '">' +
-      '<span class="dr-icon"><svg width="16" height="16" aria-hidden="true"><use href="#i-file"/></svg></span>' +
+      '<span class="dr-icon k-' + fmtIcon(d.kind) + '"><svg width="20" height="20" aria-hidden="true"><use href="#i-fmt-' + fmtIcon(d.kind) + '"/></svg></span>' +
       '<span class="dr-main"><span class="dr-title">' + esc(d.title) + '</span>' + snip + '</span>' +
       hits +
       '<span class="dr-meta">' + esc(meta) + '</span>' + pct +
