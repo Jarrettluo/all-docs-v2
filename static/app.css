@@ -591,6 +591,9 @@ body.density-list .group-docs {
   min-width: 0;
 }
 
+/* 合集视图的列表容器（不是 grid，直接纵向堆叠） */
+.doc-list { display: flex; flex-direction: column; padding: 16px 0 20px; min-width: 0; }
+
 /* 行容器：勾选框 + 主行 + 详情按钮 排在同一行 */
 .doc-wrap.row { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 
@@ -762,6 +765,61 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
   background: var(--cinnabar-wash);
 }
 .side-action svg { flex: 0 0 auto; }
+
+/* ---------- 收藏到合集 ---------- */
+.coll-modal {
+  position: fixed; inset: 0; z-index: 125; background: rgba(18,15,8,.45);
+  backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.coll-box {
+  width: min(400px, 100%); max-height: 84vh; display: flex; flex-direction: column;
+  background: var(--paper); border-radius: 14px; box-shadow: var(--shadow-lg);
+  padding: 20px 20px 18px;
+}
+.coll-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.coll-head h3 { font-size: 15.5px; font-weight: 600; margin: 0; }
+.coll-sub { font-size: 12px; color: var(--ink-4); margin: 5px 0 14px; }
+.coll-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 60px; }
+.coll-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 11px; border-radius: 8px; cursor: pointer; text-align: left;
+  background: transparent; border: 1px solid transparent; color: var(--ink-2);
+  font-family: inherit; font-size: 13.5px; transition: background .14s, border-color .14s;
+}
+.coll-row:hover { background: var(--paper-2); }
+.coll-row.on { background: var(--cinnabar-wash); border-color: color-mix(in srgb, var(--cinnabar) 22%, transparent); color: var(--ink); }
+.coll-check {
+  width: 17px; height: 17px; flex: 0 0 auto; border-radius: 4px;
+  border: 1.5px solid var(--line-2); display: grid; place-items: center;
+  font-size: 11px; color: transparent; background: var(--card);
+}
+.coll-row.on .coll-check { background: var(--cinnabar); border-color: var(--cinnabar); color: #fff; }
+.coll-row .coll-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coll-row .coll-n { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); flex: 0 0 auto; }
+.coll-new { display: flex; gap: 7px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.coll-new input {
+  flex: 1; min-width: 0; height: 34px; border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--card); color: var(--ink); padding: 0 10px; font-size: 13px;
+  font-family: inherit; outline: 0;
+}
+.coll-new input:focus { border-color: var(--cinnabar); }
+.coll-new button {
+  flex: 0 0 auto; height: 34px; padding: 0 13px; border: 0; border-radius: 8px;
+  background: var(--cinnabar); color: #fff; font-size: 13px; font-family: inherit; cursor: pointer;
+}
+.coll-new button:disabled { opacity: .45; cursor: not-allowed; }
+.coll-empty { font-size: 12.5px; color: var(--ink-4); padding: 14px 4px; }
+
+/* ---------- 首页继续加载 ---------- */
+.home-more { padding: 30px 0 8px; text-align: center; }
+.home-more .hm-hint { font-size: 12px; color: var(--ink-4); }
+.home-more .hm-spin {
+  width: 16px; height: 16px; margin: 0 auto 8px;
+  border: 2px solid var(--line-2); border-top-color: var(--cinnabar);
+  border-radius: 50%; animation: hmspin .7s linear infinite;
+}
+@keyframes hmspin { to { transform: rotate(360deg); } }
 
 /* ---------- 接入 AI 面板 ---------- */
 .agent-body { padding: 4px 22px 22px; overflow-y: auto; flex: 1; }

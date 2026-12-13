@@ -12,7 +12,14 @@
     density: 'card',   // card | list
     facets: { kinds: [], families: [], batches: [], years: [], tags: [] },
     collections: [], files: [], stats: {},
-    selected: {}, hitPages: {}
+    selected: {}, hitPages: {},
+    // 当前正在看的合集 id。切密度/切卡片时会用到：
+    // 之前没记这个，导致切一下密度就退回「全部文档」。
+    coll: '',
+    // 首页每个专题默认显示几份，滚到底再加（持续加载）
+    homeLimit: 4,
+    homeFamilies: [],
+    detailDoc: null
   };
 
   // ---------- 基础 ----------
@@ -379,6 +386,7 @@
   // ---------- 首页 ----------
   function loadHome() {
     showView('home');
+    state.coll = '';
     return Promise.all([api('/home'), loadCollections()]).then(function (res) {
       var h = res[0];
       state.stats = h.stats;
@@ -403,6 +411,7 @@
   }
 
   function renderGroups(families, recent) {
+    state.homeFamilies = families || [];
     if (!families || !families.length) {
       $('#groups').innerHTML = recent && recent.length
         ? '<div class="group"><div class="group-head"><span class="g-name">最近入库</span>' +
@@ -421,13 +430,64 @@
         '<div class="group-docs" data-gdocs="' + i + '"></div></div>';
     }).join('');
     families.forEach(function (f, i) {
-      var url = f.orphan ? '/docs?unfiled=1&limit=4'
-                         : '/docs?family=' + encodeURIComponent(f.key) + '&limit=4';
-      api(url).then(function (r) {
-        var box = $('[data-gdocs="' + i + '"]');
-        if (box) box.innerHTML = r.docs.map(docCard).join('');
-      });
+      loadGroupDocs(f, i, state.homeLimit, true);
     });
+    updateHomeSentinel();
+  }
+
+  // 取某专题的前 n 份；append=true 时只追加新增部分（不重排已有卡片，避免滚动跳）
+  function loadGroupDocs(f, i, limit, reset) {
+    var url = f.orphan
+      ? '/docs?unfiled=1&limit=' + limit
+      : '/docs?family=' + encodeURIComponent(f.key) + '&limit=' + limit;
+    return api(url).then(function (r) {
+      var box = $('[data-gdocs="' + i + '"]');
+      if (!box) return 0;
+      var docs = r.docs || [];
+      var have = box.querySelectorAll('.doc-wrap').length;
+      var extra = reset ? docs : docs.slice(have);
+      if (extra.length) {
+        var html = extra.map(docCard).join('');
+        box.insertAdjacentHTML('beforeend', html);
+      }
+      return have + extra.length;
+    });
+  }
+
+  // 底部哨兵：滚到它就再加载一批
+  function updateHomeSentinel() {
+    var old = $('#homeMore');
+    if (old) old.remove();
+    if (!state.homeFamilies.length) return;
+    var maxCount = 0;
+    state.homeFamilies.forEach(function (f) { maxCount = Math.max(maxCount, f.count || 0); });
+    if (state.homeLimit >= maxCount) return;
+
+    var div = document.createElement('div');
+    div.id = 'homeMore';
+    div.className = 'home-more';
+    div.innerHTML = '<div class="hm-spin"></div><p class="hm-hint">继续加载…</p>';
+    $('#groups').appendChild(div);
+
+    if (!homeObserver) {
+      homeObserver = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) return;
+          if (homeLoading) return;
+          homeLoading = true;
+          state.homeLimit += 12;
+          var jobs = state.homeFamilies.map(function (f, i) {
+            return loadGroupDocs(f, i, state.homeLimit, false);
+          });
+          Promise.all(jobs).then(function () {
+            homeLoading = false;
+            updateHomeSentinel();
+          }).catch(function () { homeLoading = false; });
+        });
+      }, { rootMargin: '600px 0px' });
+    }
+    homeObserver.disconnect();
+    homeObserver.observe(div);
   }
 
   function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }
@@ -439,6 +499,47 @@
   // 全局拖拽上传用到的入口（由 initUpload 注入）
   var uploadSheetOpen = null;
   var uploadAddFiles = null;
+  var homeObserver = null;
+  var homeLoading = false;
+
+  // ---------- 返回位置记忆 ----------
+  // 点开文档 → 阅读页 → 返回书架，应该回到原来那一屏，而不是页首。
+  // 阅读页是整页导航（不是 history.back），浏览器不会自动恢复滚动，
+  // 所以自己记：导航前存 {y, path, limit}，回到同一状态后滚回去。
+  var SCROLL_KEY = 'ad-scroll-restore';
+
+  function saveScrollPos() {
+    try {
+      sessionStorage.setItem(SCROLL_KEY, JSON.stringify({
+        y: Math.round(window.scrollY),
+        path: location.pathname + location.search,
+        view: state.view,
+        coll: state.coll,
+        limit: state.homeLimit
+      }));
+    } catch (e) {}
+  }
+
+  function takeScrollPos() {
+    try {
+      var raw = sessionStorage.getItem(SCROLL_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(SCROLL_KEY);
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+
+  // 渲染完成后把位置还原（图片/懒加载会改变高度，所以多试几次）
+  function restoreScroll(y) {
+    var tries = [0, 120, 350, 700];
+    tries.forEach(function (delay) {
+      setTimeout(function () {
+        var max = document.documentElement.scrollHeight - window.innerHeight;
+        if (max <= 0) return;
+        window.scrollTo(0, Math.min(y, max));
+      }, delay);
+    });
+  }
 
   // ---- 全局拖拽上传（桌面端）----
   function initGlobalDrop() {
@@ -597,12 +698,18 @@
     window.scrollTo({ top: 0 });
   }
 
-  function refresh() { if (state.view === 'home') loadHome(); else doSearch(false); }
+  function refresh() {
+    if (state.view === 'home') return loadHome();
+    // 正在看某个合集时，切密度要重渲染合集，而不是掉回全量检索
+    if (state.coll) return showCollection(state.coll);
+    return doSearch(false);
+  }
 
   // ---------- 列表 / 检索 ----------
   function doSearch(push) {
     showView('list');
     state.view = 'list';
+    state.coll = '';   // 进入检索/筛选态就不再是「合集视图」了
     var params = [];
     ['q', 'kind', 'family', 'batch', 'year', 'tag'].forEach(function (k) {
       if (state[k]) params.push(k + '=' + encodeURIComponent(state[k]));
@@ -711,12 +818,29 @@
   function showCollection(cid) {
     var c = state.collections.filter(function (x) { return x.id === cid; })[0];
     if (!c) return;
+    // 记住当前合集，并清掉检索条件，避免和检索态互相干扰
+    state.coll = cid;
+    state.q = ''; state.kind = ''; state.family = ''; state.batch = '';
+    state.year = ''; state.tag = ''; state.unfiled = 0;
+    if ($('#q')) $('#q').value = '';
+
     showView('list');
     $('#listTitle').textContent = c.name;
     $('#listMeta').textContent = (c.docs || []).length + ' 份';
     $('#filters').innerHTML = '';
-    $('#listBody').innerHTML = '<div class="docs-grid">' +
-      (c.docs || []).map(docCard).join('') + '</div>';
+    ensureBulkBar();
+
+    var docs = c.docs || [];
+    if (!docs.length) {
+      $('#listBody').innerHTML = emptyHtml('这个合集还是空的',
+        '在文档详情里点书签图标，就能把它收藏进来。');
+      return;
+    }
+    // docCard 内部会按 state.density 决定渲染卡片还是列表行，
+    // 所以这里不能写死 docs-grid（列表模式会被套进 grid 里）。
+    $('#listBody').innerHTML = state.density === 'list'
+      ? '<div class="doc-list">' + docs.map(docCard).join('') + '</div>'
+      : '<div class="docs-grid">' + docs.map(docCard).join('') + '</div>';
   }
 
   // ---------- 上传 ----------
@@ -894,6 +1018,7 @@
   function closeDoc() { $('#docSheet').hidden = true; }
 
   function renderDetail(d) {
+    state.detailDoc = d;
     var cover = d.thumb
       ? '<img src="' + PREFIX + '/api/doc/' + d.id + '/thumb" alt="">'
       : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>';
@@ -1131,21 +1256,107 @@
     return qs.length ? '?' + qs.join('&') : '';
   }
 
+  // 收藏到合集：勾选式面板（原先让人「输入序号」，手机上还得调键盘，很难用）
   function promptAddToCollection(docId) {
-    if (!state.collections.length) {
-      var name = prompt('新建合集名称：');
-      if (!name) return;
-      post('/collections', { name: name }).then(function (r) {
-        return post('/collections/' + r.id + '/docs', { doc_id: docId });
-      }).then(function () { toast('已收藏'); loadCollections(); });
-      return;
+    var d = state.detailDoc || {};
+    var already = (d.collections || []);
+    var picked = {};
+    already.forEach(function (id) { picked[id] = true; });
+
+    var wrap = document.createElement('div');
+    wrap.className = 'coll-modal';
+    wrap.innerHTML =
+      '<div class="coll-box">' +
+        '<div class="coll-head"><h3>收藏到合集</h3>' +
+        '<button class="iconbtn" data-collclose="1" aria-label="关闭">' +
+        '<svg width="17" height="17" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
+        '<p class="coll-sub">可多选；已在的合集已勾上，取消勾选即移出</p>' +
+        '<div class="coll-list" id="collList"></div>' +
+        '<div class="coll-new">' +
+          '<input id="collNewName" placeholder="新建合集…" maxlength="40">' +
+          '<button id="collNewBtn" disabled>创建</button>' +
+        '</div>' +
+        '<div class="d-more-actions" style="margin-top:14px">' +
+          '<button class="btn primary sm" id="collSave" style="flex:1">保存</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(wrap);
+
+    function renderList() {
+      var box = $('#collList', wrap);
+      if (!state.collections.length) {
+        box.innerHTML = '<p class="coll-empty">还没有合集，在下面新建一个吧</p>';
+        return;
+      }
+      box.innerHTML = state.collections.map(function (c) {
+        var on = !!picked[c.id];
+        return '<button class="coll-row' + (on ? ' on' : '') + '" data-cid="' + c.id + '">' +
+          '<span class="coll-check">✓</span>' +
+          '<span class="coll-name">' + esc(c.name) + '</span>' +
+          '<span class="coll-n">' + ((c.docs || []).length) + '</span></button>';
+      }).join('');
     }
-    var names = state.collections.map(function (c, i) { return (i + 1) + '. ' + c.name; }).join('\n');
-    var pick = prompt('加入哪个合集？输入序号（留空取消）\n' + names);
-    var idx = parseInt(pick, 10) - 1;
-    if (isNaN(idx) || !state.collections[idx]) return;
-    post('/collections/' + state.collections[idx].id + '/docs', { doc_id: docId })
-      .then(function () { toast('已收藏'); loadCollections(); });
+    renderList();
+
+    function close() {
+      if (wrap.parentNode) document.body.removeChild(wrap);
+    }
+
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap) return close();
+      if (e.target.closest('[data-collclose]')) return close();
+      var row = e.target.closest('[data-cid]');
+      if (row) {
+        var cid = row.getAttribute('data-cid');
+        picked[cid] = !picked[cid];
+        row.classList.toggle('on', picked[cid]);
+      }
+    });
+
+    var inp = $('#collNewName', wrap);
+    var newBtn = $('#collNewBtn', wrap);
+    inp.addEventListener('input', function () { newBtn.disabled = !inp.value.trim(); });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && inp.value.trim()) newBtn.click();
+    });
+    newBtn.addEventListener('click', function () {
+      var name = inp.value.trim();
+      if (!name) return;
+      newBtn.disabled = true;
+      post('/collections', { name: name }).then(function (r) {
+        // 新建后直接勾上，等「保存」一起提交，避免中途产生半成品状态
+        return loadCollections().then(function () {
+          picked[r.id] = true;
+          inp.value = '';
+          renderList();
+        });
+      }).catch(function (e) { toast('创建失败：' + e.message); })
+        .then(function () { newBtn.disabled = !inp.value.trim(); });
+    });
+
+    $('#collSave', wrap).addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      var jobs = [];
+      state.collections.forEach(function (c) {
+        var want = !!picked[c.id];
+        var has = already.indexOf(c.id) >= 0;
+        if (want && !has) {
+          jobs.push(post('/collections/' + c.id + '/docs', { doc_id: docId }));
+        } else if (!want && has) {
+          jobs.push(del('/collections/' + c.id + '/docs/' + docId));
+        }
+      });
+      if (!jobs.length) { close(); return; }
+      Promise.all(jobs).then(function () {
+        toast('已保存');
+        close();
+        loadCollections();
+      }).catch(function (e) {
+        toast('保存失败：' + e.message);
+        btn.disabled = false;
+      });
+    });
   }
 
   // ---------- 事件 ----------
@@ -1186,7 +1397,7 @@
         var it = cursorItem();
         if (!it) return;
         var a = it.querySelector('[data-read]');
-        if (a) { e.preventDefault(); location.href = a.getAttribute('href'); }
+        if (a) { e.preventDefault(); saveScrollPos(); location.href = a.getAttribute('href'); }
         return;
       }
       if (e.key === ' ') {
@@ -1214,7 +1425,11 @@
         return;
       }
       var b = e.target.closest('[data-coll]');
-      if (b) { showCollection(b.getAttribute('data-coll')); closeSidebar(); }
+      if (b) {
+        // 手机端侧栏是抽屉：先收起再渲染，否则抽屉会盖住刚加载出来的列表
+        closeSidebar();
+        showCollection(b.getAttribute('data-coll'));
+      }
     });
     $('#btnNewColl').addEventListener('click', function () {
       var name = prompt('合集名称');
@@ -1360,6 +1575,10 @@
       }
       // 批量模式下点卡片本身 = 选择，而不是跳转阅读
       var readEl = e.target.closest('[data-read]');
+      if (readEl && !document.body.classList.contains('pick-mode')) {
+        // 即将整页跳到阅读页，先把当前滚动位置记下来，返回时还原
+        saveScrollPos();
+      }
       if (readEl && document.body.classList.contains('pick-mode')) {
         e.preventDefault();
         var rid = readEl.getAttribute('data-read');
@@ -1544,10 +1763,28 @@
       });
     }
 
+    // 从阅读页返回时，先取出上次的位置（读完即清，只恢复一次）
+    var restore = takeScrollPos();
+    if (restore && restore.limit && restore.limit > state.homeLimit) {
+      state.homeLimit = restore.limit;   // 先把分组加载量撑回去，否则滚不到原位
+    }
+
     loadFacets().then(function () {
-      loadCollections();
-      if (state.q || state.kind || state.family || state.batch || state.year || state.tag || state.unfiled) doSearch(false);
-      else loadHome();
+      return loadCollections();
+    }).then(function () {
+      var p;
+      if (state.q || state.kind || state.family || state.batch ||
+          state.year || state.tag || state.unfiled) {
+        p = doSearch(false);
+      } else if (restore && restore.coll) {
+        // 返回时还在原来那个合集里
+        p = Promise.resolve(showCollection(restore.coll));
+      } else {
+        p = loadHome();
+      }
+      return Promise.resolve(p).then(function () {
+        if (restore && restore.y > 0) restoreScroll(restore.y);
+      });
     });
   }
 
