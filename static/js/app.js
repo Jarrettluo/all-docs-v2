@@ -24,6 +24,11 @@
     // 必须记在 state 里，不能去读 DOM —— 重渲染瞬间容器是空的，
     // 读出来全是 0，展开量会被「记忆」成 0 而丢失。
     homeShown: {},
+    // 时间序列专题（日报类）当前选中的月份，键=专题名 → 'YYYY-MM'
+    // 空值表示「全部月份」。默认只展开最近一个月，避免一个专题就铺几百行。
+    homeMonth: {},
+    // 侧栏专题目录的搜索词
+    famFilter: '',
     detailDoc: null
   };
 
@@ -380,12 +385,49 @@
     });
     $('#kindnav').innerHTML = html;
 
+    renderFamNav();
+
     $('#collist').innerHTML = (state.collections || []).map(function (c) {
       return '<li><button class="c-open" data-coll="' + c.id + '">' +
         '<span class="c-name">' + esc(c.name) + '</span>' +
         '<span class="f-count">' + (c.docs ? c.docs.length : c.n || 0) + '</span></button>' +
         '<button class="c-del" data-coll-del="' + c.id + '" aria-label="删除合集">×</button></li>';
     }).join('') || '<li class="side-empty">暂无合集</li>';
+  }
+
+  // 侧栏「专题」目录：这里是完整清单（/api/facets 返回，最多 300 个），
+  // 书架只平铺最近更新的 8 个。专题再多，也只是这个列表变长 + 搜索过滤，
+  // 不会把书架撑爆。
+  function renderFamNav() {
+    var box = $('#famnav');
+    if (!box) return;
+    var fams = (state.facets && state.facets.families) || [];
+    var kw = (state.famFilter || '').trim().toLowerCase();
+    var shown = kw
+      ? fams.filter(function (f) { return String(f.key).toLowerCase().indexOf(kw) >= 0; })
+      : fams;
+    $('#famCount').textContent = fams.length ? fams.length : '';
+
+    if (!fams.length) { box.innerHTML = '<p class="side-empty">暂无专题</p>'; return; }
+    if (!shown.length) {
+      box.innerHTML = '<p class="side-empty">没有匹配「' + esc(state.famFilter) + '」的专题</p>';
+      return;
+    }
+    box.innerHTML = shown.map(function (f) {
+      var on = state.family === f.key && !state.unfiled ? ' on' : '';
+      return '<button data-fam-pick="' + esc(f.key) + '" class="' + on.trim() + '" title="' + esc(f.key) + '">' +
+        '<span class="n-name">' + esc(f.key) + '</span>' +
+        '<span class="n-count">' + f.count + '</span></button>';
+    }).join('');
+  }
+
+  function pickFamily(key) {
+    state.family = key;
+    state.unfiled = 0;
+    state.kind = '';
+    renderSidebar();
+    doSearch();
+    if (window.matchMedia('(max-width: 860px)').matches) closeSidebar();
   }
 
   // ---------- 首页 ----------
@@ -435,6 +477,7 @@
         '<span class="g-name">' + esc(name) + '</span>' +
         '<span class="g-count">' + f.count + '</span>' +
         '<span class="g-more">全部 →</span></button>' +
+        monthBar(f, i) +
         '<div class="group-docs" data-gdocs="' + i + '"></div>' +
         '<div class="group-foot" data-gfoot="' + i + '"></div></div>';
     }).join('');
@@ -443,11 +486,40 @@
     // 页面高度只会在用户主动点击时增长 —— 不会再出现「滚到底 → 全站专题
     // 被自动连环展开 → 页面暴涨、往上拉不回开头」。
     return Promise.all(families.map(function (f, i) {
-      var want = state.homeShown[famKey(f)] || state.homeLimit;
+      var m = activeMonth(f);
+      var want = state.homeShown[famKey(f) + '|' + m] || state.homeLimit;
       return loadGroupDocs(f, i, want, true).then(function () {
         updateGroupFoot(f, i);
       });
     })).catch(function () {});
+  }
+
+  // 时间序列专题（日报类）的月份分层：默认最近一个月，可切「全部」
+  function activeMonth(f) {
+    var m = state.homeMonth[famKey(f)];
+    if (!f.months || !f.months.length) return '';
+    if (!m) return f.months[0].key;      // 默认最近一个月
+    return m === '*' ? '' : m;           // '*' = 全部月份
+  }
+
+  // 某一专题在「当前月份」下应该显示多少份
+  function monthCount(f) {
+    var m = activeMonth(f);
+    if (!m || !f.months) return f.count || 0;
+    var hit = f.months.filter(function (x) { return x.key === m; })[0];
+    return hit ? hit.count : (f.count || 0);
+  }
+
+  function monthBar(f, i) {
+    if (!f.series || !f.months || !f.months.length) return '';
+    var cur = state.homeMonth[famKey(f)] || f.months[0].key;
+    var opts = f.months.map(function (m) {
+      return '<option value="' + esc(m.key) + '"' + (m.key === cur ? ' selected' : '') + '>' +
+        esc(m.key) + '（' + m.count + '）</option>';
+    }).join('');
+    opts += '<option value="*"' + (cur === '*' ? ' selected' : '') + '>全部月份（' + f.count + '）</option>';
+    return '<div class="month-bar"><label>按月份</label>' +
+      '<select data-gmonth="' + i + '">' + opts + '</select></div>';
   }
 
   // 每个专题底部的「展开更多」：只给这一个专题追加，其它专题一动不动
@@ -458,10 +530,29 @@
     if (!foot) return;
     var box = $('[data-gdocs="' + i + '"]');
     var shown = box ? box.querySelectorAll('.doc-wrap').length : 0;
-    var left = Math.max((f.count || 0) - shown, 0);
+    var left = Math.max(monthCount(f) - shown, 0);
     if (!left) { foot.innerHTML = ''; return; }
     foot.innerHTML = '<button class="btn ghost sm group-more" data-gmore="' + i + '">' +
       '展开更多<span class="gm-left">还有 ' + left + ' 份</span></button>';
+  }
+
+  function switchMonth(i, val) {
+    var f = state.homeFamilies[i];
+    if (!f) return;
+    state.homeMonth[famKey(f)] = val;
+    delete state.homeShown[famKey(f) + '|' + (val === '*' ? '' : val)];
+    var bar = $('[data-gmonth="' + i + '"]');
+    var host = bar && bar.closest('.group');
+    var box = $('[data-gdocs="' + i + '"]');
+    if (box) box.innerHTML = '';
+    if (host) {
+      var old = host.querySelector('.group-docs');
+      if (old) old.innerHTML = '';
+    }
+    groupGen++;    // 让上一批在飞请求作废，不要写进刚清空的容器
+    loadGroupDocs(f, i, state.homeLimit, true).then(function () {
+      updateGroupFoot(f, i);
+    });
   }
 
   function expandGroup(i) {
@@ -504,9 +595,11 @@
     var key = gen + ':' + i;
     if (groupInFlight[key]) return groupInFlight[key];
 
+    var month = activeMonth(f);
     var have = reset ? 0 : box.querySelectorAll('.doc-wrap').length;
-    // 该专题已经全部加载完，不必再请求
-    if (!reset && f.count && have >= f.count) return Promise.resolve(have);
+    // 该专题（当前月份下）已经全部加载完，不必再请求
+    var cap = monthCount(f);
+    if (!reset && cap && have >= cap) return Promise.resolve(have);
 
     var want = Math.max(limit, 0);
     if (want <= 0) return Promise.resolve(have);
@@ -514,6 +607,7 @@
     var base = f.orphan
       ? '/docs?unfiled=1'
       : '/docs?family=' + encodeURIComponent(f.key);
+    if (month) base += '&month=' + encodeURIComponent(month);
     var url = base + '&limit=' + want + (have ? '&offset=' + have : '');
 
     var job = api(url).then(function (r) {
@@ -527,7 +621,8 @@
       if (reset) box.innerHTML = docs.map(docCard).join('');
       else if (extra.length) box.insertAdjacentHTML('beforeend', extra.map(docCard).join(''));
       var n = nowHave + (reset ? docs.length : extra.length);
-      state.homeShown[famKey(f)] = n;   // 记住这一组现在展开到多少份
+      // 记住这一组（这个月份下）现在展开到多少份
+      state.homeShown[famKey(f) + '|' + (month || '')] = n;
       return n;
     }).catch(function () { return have; }).then(function (n) {
       delete groupInFlight[key];
@@ -1597,6 +1692,21 @@
       refresh();   // 卡片与列表是两套 DOM，需重新渲染
     });
 
+    // 月份下拉：必须用 change（click 委托拿到的是切换前的旧值）
+    document.addEventListener('change', function (e) {
+      var mon = e.target.closest('[data-gmonth]');
+      if (!mon) return;
+      switchMonth(Number(mon.getAttribute('data-gmonth')), mon.value);
+    });
+
+    var famFilter = $('#famFilter');
+    if (famFilter) {
+      famFilter.addEventListener('input', function () {
+        state.famFilter = famFilter.value;
+        renderFamNav();
+      });
+    }
+
     $('#btnPick').addEventListener('click', function () {
       var on = !document.body.classList.contains('pick-mode');
       document.body.classList.toggle('pick-mode', on);
@@ -1650,6 +1760,11 @@
         else if (state.group === 'kind') state.kind = key;
         else if (state.group === 'year') state.year = key;
         renderSidebar(); doSearch();
+        return;
+      }
+      var fp = e.target.closest('[data-fam-pick]');
+      if (fp) {
+        pickFamily(fp.getAttribute('data-fam-pick'));
         return;
       }
       var gm = e.target.closest('[data-gmore]');

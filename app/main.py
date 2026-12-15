@@ -275,12 +275,17 @@ def healthz():
 
 @app.get("/api/docs")
 def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
-              unfiled: int = 0, sort: str = "new", limit: int = 60, offset: int = 0):
+              month: str = "", unfiled: int = 0, sort: str = "new",
+              limit: int = 60, offset: int = 0):
     where, args = [], []
     for k, v in (("kind", kind), ("family", family), ("batch", batch), ("year", year)):
         if v:
             where.append(f"{k}=?")
             args.append(v)
+    # 按月分层：时间序列专题（日报类）在专题内再按 YYYY-MM 折叠
+    if month:
+        where.append("substring(created_at,1,7)=?")
+        args.append(month)
     if unfiled:
         where.append("(family='' OR family IS NULL)")
     sql = "SELECT * FROM docs"
@@ -387,11 +392,12 @@ async def upload(files: list[UploadFile] = File(default=[]),
 
 @app.get("/api/search")
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
-           tag: str = "", year: str = "", unfiled: int = 0, group: str = "family",
-           sort: str = "new", mode: str = "exact", limit: int = 60, offset: int = 0):
+           tag: str = "", year: str = "", month: str = "", unfiled: int = 0,
+           group: str = "family", sort: str = "new", mode: str = "exact",
+           limit: int = 60, offset: int = 0):
     return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
-                               year=year, unfiled=unfiled, group=group, sort=sort,
-                               mode=mode, limit=limit, offset=offset))
+                               year=year, month=month, unfiled=unfiled, group=group,
+                               sort=sort, mode=mode, limit=limit, offset=offset))
 
 
 # ---------------- 阅读 ----------------
@@ -510,27 +516,61 @@ def progress_list():
 
 # ---------------- 浏览区块 ----------------
 
+# 书架最多平铺多少个专题。其余全部进侧栏「专题」目录（可搜索）。
+# 以前这里是硬编码 LIMIT 18：专题超过 18 个，靠后的就永远不会出现在书架上，
+# 而且只要有专题份数多，书架就会被拖成几千行。改成「最近更新优先 + 上限」。
+HOME_FAMILY_LIMIT = 8
+# 时间序列专题判据：份数够多、且跨了多个月 → 按年月折叠（日报类都是这种）
+SERIES_MIN_DOCS = 20
+SERIES_MIN_MONTHS = 3
+
+
 @app.get("/api/home")
 def home():
     st = db.stats()
     recent = [db.row_to_doc(r) for r in
               db.q("SELECT * FROM docs ORDER BY created_at DESC LIMIT 12")]
-    # 说明：这里原来还有两处纯浪费，已删除（2026-12-13）——
-    #   · 每个专题再查一次 DISTINCT kind（18 个专题 = 18 次子查询的 N+1），
-    #     但前端 renderGroups 只用到 key/count/orphan，kinds 从未被读取
-    #   · large 字段（页数最多的 8 份）前端也没人用
-    # /api/home 因此从 56ms 降到 ~10ms。
-    fam = [{"key": r["family"], "count": r["c"]}
-           for r in db.q("SELECT family, COUNT(*) c FROM docs WHERE family<>'' "
-                         "GROUP BY family ORDER BY c DESC, MAX(created_at) DESC LIMIT 18")]
+    rows = db.q("SELECT family, COUNT(*) c, MAX(created_at) latest, "
+                "COUNT(DISTINCT substring(created_at,1,7)) nm "
+                "FROM docs WHERE family<>'' GROUP BY family")
+    fams = [{"key": r["family"], "count": r["c"], "latest": r["latest"] or "",
+             "nm": r["nm"] or 0} for r in rows]
+    # 排序分两档，避免「份数多但一段时间没更新」的主力专题被挤下书架：
+    #   1) 大专题（份数 >= BIG_FAMILY_DOCS）优先，按最近更新排 —— 这些是主力内容，
+    #      比如停更了一阵的日报，261 份也不能从书架消失
+    #   2) 其余按最近更新排，填满剩余位置
+    # 长期不动的零星小专题自然沉底，只在侧栏「专题」目录里出现。
+    BIG_FAMILY_DOCS = 20
+    fams.sort(key=lambda x: (x["latest"], x["count"]), reverse=True)
+    big = [f for f in fams if f["count"] >= BIG_FAMILY_DOCS]
+    small = [f for f in fams if f["count"] < BIG_FAMILY_DOCS]
+    fams = (big + small)[:HOME_FAMILY_LIMIT]
+    total_fams = len(big) + len(small)
+    fam = fams
+    # 判据两条，中一条即可：
+    #   · 名字就是周期刊物（日报/周报/速递…）—— 这类天然是时间序列
+    #   · 份数够多且跨了多个月
+    import re as _re
+    periodical = _re.compile(r"日报|周报|月报|速递|digest|daily|weekly", _re.I)
+    for f in fam:
+        if periodical.search(f["key"] or "") or (
+                f["count"] >= SERIES_MIN_DOCS and f["nm"] >= SERIES_MIN_MONTHS):
+            # 日报类专题：给出各月份份数，前端默认只展开最近一个月
+            f["series"] = True
+            f["months"] = [{"key": r["m"], "count": r["c"]} for r in db.q(
+                "SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
+                "WHERE family=? GROUP BY 1 ORDER BY 1 DESC LIMIT 24", (f["key"],))]
+        f.pop("nm", None)
+        f.pop("latest", None)
     # 未归专题的文档也要在书架出现（之前 family<>'' 把它们全过滤掉了）
     orphan = db.q1("SELECT COUNT(*) c FROM docs WHERE family='' OR family IS NULL")
     if orphan and orphan["c"]:
-        fam.append({"key": "", "count": orphan["c"], "kinds": [], "orphan": True})
+        fam.append({"key": "", "count": orphan["c"], "orphan": True})
     prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
                 "FROM progress p JOIN docs d ON d.id=p.doc_id "
                 "ORDER BY p.updated_at DESC LIMIT 6")
     return out({"stats": st, "recent": recent, "families": fam,
+                "families_total": total_fams,
                 "progress": [dict(x) for x in prog]})
 
 

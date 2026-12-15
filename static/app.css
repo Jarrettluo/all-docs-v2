@@ -347,6 +347,38 @@ body.slim-side .side-action span { display: none; }
 .collist .c-del:hover { color: var(--cinnabar); }
 .side-empty { padding: 4px 10px; font-size: 12.5px; color: var(--ink-4); }
 
+/* ---------- 侧栏：全量专题目录（可搜索） ----------
+   书架只平铺最近更新的几个专题；完整清单放这里，
+   专题再多也只是这个列表变长，不会把书架撑爆。 */
+.side-n { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); letter-spacing: 0; }
+.side-search {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 6px; padding: 0 8px; height: 30px;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: var(--paper-2); color: var(--ink-4);
+  transition: border-color .15s;
+}
+.side-search:focus-within { border-color: var(--line-2); }
+.side-search svg { flex: 0 0 auto; }
+.side-search input {
+  flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent;
+  font-size: 12.5px; font-family: inherit; color: var(--ink); padding: 0;
+  -webkit-appearance: none; appearance: none;
+}
+.side-search input::placeholder { color: var(--ink-4); }
+.side-search input::-webkit-search-decoration,
+.side-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+.famnav { max-height: 320px; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
+.famnav::-webkit-scrollbar { width: 4px; }
+.famnav::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+.famnav .n-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.famnav .side-empty { padding: 6px 10px; }
+/* 瘦身态：只留计数，不显示搜索框 */
+body.slim-side .side-search { display: none; }
+body.slim-side .famnav .n-name { display: none; }
+body.slim-side .famnav { max-height: none; overflow: visible; }
+
 .main { min-width: 0; flex: 1 1 auto; padding: 0 0 100px; }
 
 /* ---------- 页头 ---------- */
@@ -855,6 +887,21 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
 }
 .coll-new button:disabled { opacity: .45; cursor: not-allowed; }
 .coll-empty { font-size: 12.5px; color: var(--ink-4); padding: 14px 4px; }
+
+/* ---------- 专题月份分层（日报类时间序列） ----------
+   一个专题几百份时，按 YYYY-MM 折叠，默认只看最近一个月。 */
+.month-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin: -6px 0 10px;
+}
+.month-bar label { font-size: 11.5px; color: var(--ink-4); letter-spacing: .04em; }
+.month-bar select {
+  border: 1px solid var(--line); border-radius: 6px; background: var(--paper-2);
+  color: var(--ink-2); font-size: 12px; font-family: var(--mono);
+  padding: 3px 6px; outline: 0; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.month-bar select:focus { border-color: var(--line-2); }
 
 /* ---------- 专题「展开更多」 ----------
    首页不再整页滚动自动加载（会连环触发把全部文档塞进 DOM），
