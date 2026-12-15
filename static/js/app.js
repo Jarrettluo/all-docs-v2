@@ -19,6 +19,11 @@
     // 首页每个专题默认显示几份，滚到底再加（持续加载）
     homeLimit: 4,
     homeFamilies: [],
+    // 各专题当前展开到多少份，键 = 专题名（未归类用 __orphan__）。
+    // 用名字而不是下标：某次上传后专题按份数重排，下标会错位、张冠李戴。
+    // 必须记在 state 里，不能去读 DOM —— 重渲染瞬间容器是空的，
+    // 读出来全是 0，展开量会被「记忆」成 0 而丢失。
+    homeShown: {},
     detailDoc: null
   };
 
@@ -405,10 +410,12 @@
           '<div class="doc-progress"><i style="width:' + Math.min(p.pct, 100) + '%"></i></div></div></button>';
       }).join('');
 
-      renderGroups(h.families, h.recent);
       renderSidebar();
+      return renderGroups(h.families, h.recent);
     });
   }
+
+  function famKey(f) { return f.orphan ? '__orphan__' : f.key; }
 
   function renderGroups(families, recent) {
     state.homeFamilies = families || [];
@@ -418,8 +425,9 @@
           '<span class="g-count">' + recent.length + '</span></div><div class="group-docs">' +
           recent.map(docCard).join('') + '</div></div>'
         : emptyHtml('还没有文档', '点右上角「入库」，把课件、专利、标准批量拖进来。');
-      return;
+      return Promise.resolve();
     }
+    groupGen++;
     $('#groups').innerHTML = families.map(function (f, i) {
       var name = f.orphan ? '未归类' : f.key;
       return '<div class="group">' +
@@ -427,17 +435,48 @@
         '<span class="g-name">' + esc(name) + '</span>' +
         '<span class="g-count">' + f.count + '</span>' +
         '<span class="g-more">全部 →</span></button>' +
-        '<div class="group-docs" data-gdocs="' + i + '"></div></div>';
+        '<div class="group-docs" data-gdocs="' + i + '"></div>' +
+        '<div class="group-foot" data-gfoot="' + i + '"></div></div>';
     }).join('');
-    // 必须等首屏这批请求都回来再挂哨兵。
-    // 否则分组还是空的时候页面很矮，哨兵立刻进入视口 → 第二波请求拿到的
-    // have 仍是 0（offset=0），把第一批数据又取一次追加，卡片直接翻倍。
-    Promise.all(families.map(function (f, i) {
-      return loadGroupDocs(f, i, state.homeLimit, true);
-    })).then(function () {
-      updateHomeSentinel();
-    }).catch(function () {
-      updateHomeSentinel();
+    // 每个专题各自决定展开多少份：默认 state.homeLimit（4），
+    // 用户点该专题自己的「展开更多」才继续加下一批。
+    // 页面高度只会在用户主动点击时增长 —— 不会再出现「滚到底 → 全站专题
+    // 被自动连环展开 → 页面暴涨、往上拉不回开头」。
+    return Promise.all(families.map(function (f, i) {
+      var want = state.homeShown[famKey(f)] || state.homeLimit;
+      return loadGroupDocs(f, i, want, true).then(function () {
+        updateGroupFoot(f, i);
+      });
+    })).catch(function () {});
+  }
+
+  // 每个专题底部的「展开更多」：只给这一个专题追加，其它专题一动不动
+  var GROUP_PAGE = 20;
+
+  function updateGroupFoot(f, i) {
+    var foot = $('[data-gfoot="' + i + '"]');
+    if (!foot) return;
+    var box = $('[data-gdocs="' + i + '"]');
+    var shown = box ? box.querySelectorAll('.doc-wrap').length : 0;
+    var left = Math.max((f.count || 0) - shown, 0);
+    if (!left) { foot.innerHTML = ''; return; }
+    foot.innerHTML = '<button class="btn ghost sm group-more" data-gmore="' + i + '">' +
+      '展开更多<span class="gm-left">还有 ' + left + ' 份</span></button>';
+  }
+
+  function expandGroup(i) {
+    var f = state.homeFamilies[i];
+    if (!f) return;
+    var foot = $('[data-gfoot="' + i + '"]');
+    var btn = foot && foot.querySelector('[data-gmore]');
+    if (btn) {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      var lbl = btn.querySelector('.gm-left');
+      if (lbl) lbl.textContent = '加载中…';
+    }
+    loadGroupDocs(f, i, GROUP_PAGE, false).then(function () {
+      updateGroupFoot(f, i);
     });
   }
 
@@ -449,19 +488,27 @@
   // 早先的实现每次都重取全量再靠 slice 丢掉已有部分，导致滚动一次要发
   // 11 次请求、且每次都把已显示的数据重新传一遍（实测滚到底共 88 次
   // /api/docs）。改成 offset 增量后，请求量和流量都大幅下降。
+  // 在飞的请求：key = 渲染代际 + ':' + 分组下标。
+  // 用代际做 key 是为了让「切密度 / 重载首页」这类整体重渲染天然作废旧请求：
+  // 旧请求回来时代际已经变了，直接丢弃不写 DOM（否则会把数据写进已经被
+  // 替换掉的旧容器，新容器永远空白 —— 这个坑踩过）。
+  // 同一代之内同一个分组仍然只允许一个请求，防止任何并发路径重复追加。
   var groupInFlight = {};
+  // 每次重渲染 #groups 就 +1
+  var groupGen = 0;
 
   function loadGroupDocs(f, i, limit, reset) {
     var box = $('[data-gdocs="' + i + '"]');
     if (!box) return Promise.resolve(0);
-    // 同一分组同时只允许一个请求（防抖：任何并发路径都不该重复追加）
-    if (groupInFlight[i]) return groupInFlight[i];
+    var gen = groupGen;
+    var key = gen + ':' + i;
+    if (groupInFlight[key]) return groupInFlight[key];
 
     var have = reset ? 0 : box.querySelectorAll('.doc-wrap').length;
     // 该专题已经全部加载完，不必再请求
     if (!reset && f.count && have >= f.count) return Promise.resolve(have);
 
-    var want = reset ? limit : Math.max(limit - have, 0);
+    var want = Math.max(limit, 0);
     if (want <= 0) return Promise.resolve(have);
 
     var base = f.orphan
@@ -469,7 +516,9 @@
       : '/docs?family=' + encodeURIComponent(f.key);
     var url = base + '&limit=' + want + (have ? '&offset=' + have : '');
 
-    groupInFlight[i] = api(url).then(function (r) {
+    var job = api(url).then(function (r) {
+      // 容器已换（切了密度 / 首页重渲染），这批数据无处可写，丢弃
+      if (gen !== groupGen) return null;
       var docs = r.docs || [];
       if (!docs.length) return have;
       // 追加前重新量一次实际已渲染数量，避免和别的路径叠加
@@ -477,50 +526,24 @@
       var extra = docs.slice(Math.max(0, nowHave - have));
       if (reset) box.innerHTML = docs.map(docCard).join('');
       else if (extra.length) box.insertAdjacentHTML('beforeend', extra.map(docCard).join(''));
-      return nowHave + (reset ? docs.length : extra.length);
+      var n = nowHave + (reset ? docs.length : extra.length);
+      state.homeShown[famKey(f)] = n;   // 记住这一组现在展开到多少份
+      return n;
     }).catch(function () { return have; }).then(function (n) {
-      groupInFlight[i] = null;
+      delete groupInFlight[key];
       return n;
     });
-    return groupInFlight[i];
+    groupInFlight[key] = job;
+    return job;
   }
 
-  // 底部哨兵：滚到它就再加载一批
-  function updateHomeSentinel() {
-    var old = $('#homeMore');
-    if (old) old.remove();
-    if (!state.homeFamilies.length) return;
-    var maxCount = 0;
-    state.homeFamilies.forEach(function (f) { maxCount = Math.max(maxCount, f.count || 0); });
-    if (state.homeLimit >= maxCount) return;
-
-    var div = document.createElement('div');
-    div.id = 'homeMore';
-    div.className = 'home-more';
-    div.innerHTML = '<div class="hm-spin"></div><p class="hm-hint">继续加载…</p>';
-    $('#groups').appendChild(div);
-
-    if (!homeObserver) {
-      homeObserver = new IntersectionObserver(function (entries) {
-        entries.forEach(function (en) {
-          if (!en.isIntersecting) return;
-          if (homeLoading) return;
-          homeLoading = true;
-          state.homeLimit += 20;
-          // 只对「还有剩余」的专题发请求（loadGroupDocs 内部也会再判断一次）
-          var jobs = state.homeFamilies.map(function (f, i) {
-            return loadGroupDocs(f, i, state.homeLimit, false);
-          });
-          Promise.all(jobs).then(function () {
-            homeLoading = false;
-            updateHomeSentinel();
-          }).catch(function () { homeLoading = false; });
-        });
-      }, { rootMargin: '600px 0px' });
-    }
-    homeObserver.disconnect();
-    homeObserver.observe(div);
-  }
+  // 注意：这里原先有个「底部哨兵 + IntersectionObserver」的整页无限加载，已删除。
+  // 它在手机上会把页面高度指数级撑大：
+  //   滚到底触发一次 → state.homeLimit += 20 → 所有专题各追加 20 份 →
+  //   页面瞬间变高、浏览器滚动锚定把你留在底部、重新挂上的哨兵仍在
+  //   rootMargin 内 → 立刻再触发……直到全部文档都塞进 DOM 才停。
+  // 表现就是「某个专题突然把全部文档展开、往上再也拉不回开头」。
+  // 现在改成每个专题各自的「展开更多」，只有用户点那一组才变长。
 
   function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 
@@ -531,9 +554,6 @@
   // 全局拖拽上传用到的入口（由 initUpload 注入）
   var uploadSheetOpen = null;
   var uploadAddFiles = null;
-  var homeObserver = null;
-  var homeLoading = false;
-
   // ---------- 返回位置记忆 ----------
   // 点开文档 → 阅读页 → 返回书架，应该回到原来那一屏，而不是页首。
   // 阅读页是整页导航（不是 history.back），浏览器不会自动恢复滚动，
@@ -547,7 +567,9 @@
         path: location.pathname + location.search,
         view: state.view,
         coll: state.coll,
-        limit: state.homeLimit
+        // 记下每个专题已经展开到多少份，返回时按同样的量重渲染；
+        // 否则回退后页面变矮，restoreScroll 会被夹到新的底部
+        groups: JSON.parse(JSON.stringify(state.homeShown))
       }));
     } catch (e) {}
   }
@@ -731,6 +753,7 @@
   }
 
   function refresh() {
+    // 切密度会整套重渲染；展开量记在 state.homeShown 里，不会缩回 4 份
     if (state.view === 'home') return loadHome();
     // 正在看某个合集时，切密度要重渲染合集，而不是掉回全量检索
     if (state.coll) return showCollection(state.coll);
@@ -1629,6 +1652,12 @@
         renderSidebar(); doSearch();
         return;
       }
+      var gm = e.target.closest('[data-gmore]');
+      if (gm) {
+        e.preventDefault();
+        expandGroup(Number(gm.getAttribute('data-gmore')));
+        return;
+      }
       var fam = e.target.closest('[data-family]');
       if (fam) {
         var isOrphan = fam.getAttribute('data-orphan') === '1';
@@ -1797,8 +1826,9 @@
 
     // 从阅读页返回时，先取出上次的位置（读完即清，只恢复一次）
     var restore = takeScrollPos();
-    if (restore && restore.limit && restore.limit > state.homeLimit) {
-      state.homeLimit = restore.limit;   // 先把分组加载量撑回去，否则滚不到原位
+    if (restore && restore.groups && Object.keys(restore.groups).length) {
+      // 先把各专题的展开量撑回去，页面高度还原，才能滚回原来那一屏
+      state.homeShown = restore.groups;
     }
 
     loadFacets().then(function () {

@@ -856,15 +856,17 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
 .coll-new button:disabled { opacity: .45; cursor: not-allowed; }
 .coll-empty { font-size: 12.5px; color: var(--ink-4); padding: 14px 4px; }
 
-/* ---------- 首页继续加载 ---------- */
-.home-more { padding: 30px 0 8px; text-align: center; }
-.home-more .hm-hint { font-size: 12px; color: var(--ink-4); }
-.home-more .hm-spin {
-  width: 16px; height: 16px; margin: 0 auto 8px;
-  border: 2px solid var(--line-2); border-top-color: var(--cinnabar);
-  border-radius: 50%; animation: hmspin .7s linear infinite;
+/* ---------- 专题「展开更多」 ----------
+   首页不再整页滚动自动加载（会连环触发把全部文档塞进 DOM），
+   改成每个专题底部各自一个按钮，只展开这一组。 */
+.group-foot { display: flex; justify-content: center; padding: 2px 0 4px; }
+.group-foot:empty { display: none; }
+.group-more { gap: 8px; color: var(--ink-3); }
+.group-more:hover { color: var(--ink); }
+.group-more .gm-left {
+  font-family: var(--mono); font-size: 11px; color: var(--ink-4); font-weight: 400;
 }
-@keyframes hmspin { to { transform: rotate(360deg); } }
+.group-more:disabled { opacity: .6; cursor: default; }
 
 /* ---------- 接入 AI 面板 ---------- */
 .agent-body { padding: 4px 22px 22px; overflow-y: auto; flex: 1; }
