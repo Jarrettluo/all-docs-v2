@@ -28,7 +28,7 @@ import os
 import secrets
 import time
 
-from . import db, tokens
+from . import db, timeutil, tokens
 
 KEY_PATH = os.environ.get("AGENT_KEY_PATH", "")
 
@@ -142,14 +142,8 @@ def log(kind: str, *, query: str = "", doc_id: str = "", results: int = 0,
 
 
 def _fmt(v) -> str:
-    if v is None:
-        return ""
-    if isinstance(v, str):
-        return v
-    try:
-        return v.strftime("%Y-%m-%d %H:%M:%S")
-    except Exception:
-        return str(v)
+    """timestamptz → 本地时间字符串（见 app/timeutil.py）。"""
+    return timeutil.fmt_ts(v)
 
 
 def recent(limit: int = 50, *, user_id: str = "") -> dict:

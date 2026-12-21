@@ -17,7 +17,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 from fastapi.staticfiles import StaticFiles
 
 from . import (agent, audit, auth, db, parse as parser, search as searcher,
-               service, share, store, tokens, users)
+               service, share, store, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -2000,7 +2000,7 @@ def share_info(token: str, request: Request):
         "downloads": row["downloads"],
         "views": row.get("views") or 0,
         "note": row["note"],
-        "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
+        "expires_at": timeutil.iso_ts(row.get("expires_at")),
         "permanent": row["expires_at"] is None,
         "doc": {
             "id": doc["id"], "title": doc["title"], "kind": doc["kind"],

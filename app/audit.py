@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import db
+from . import db, timeutil
 
 # 动作常量：集中定义，避免各处写字符串拼错
 LOGIN = "login"
@@ -90,14 +90,11 @@ def log(action: str, *, user_row: dict | None = None, user_id: str = "",
 
 
 def _fmt_ts(v) -> str:
-    if v is None:
-        return ""
-    if isinstance(v, str):
-        return v
-    try:
-        return v.strftime("%Y-%m-%d %H:%M:%S")
-    except Exception:
-        return str(v)
+    """统一走 timeutil：库里是 timestamptz（UTC），必须转成本地时区再显示。
+
+    之前这里直接 strftime()，拿到的是 UTC 钟面值，列表上慢了 8 小时。
+    """
+    return timeutil.fmt_ts(v)
 
 
 def query(*, action: str = "", user_id: str = "", target_id: str = "",

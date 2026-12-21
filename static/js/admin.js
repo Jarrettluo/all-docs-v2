@@ -92,11 +92,287 @@
     if (e.key === 'Escape' && !$('#drawerWrap').hidden) drawer.close();
   });
 
+  // ================= 手机端整页详情 + 会话状态 =================
+  //
+  // 为什么手机不用抽屉：抽屉会盖住列表上下文，返回时滚动位置会丢。
+  // 改成整页 + 顶部返回，history 语义更自然，也能精确恢复滚动位置。
+  // 桌面端维持抽屉（不挡列表，能边看边对照）。
+
+  var isMobile = function () {
+    return window.matchMedia('(max-width: 820px)').matches;
+  };
+
+  var STATE_KEY = 'adm:state';
+  var detailFrom = '';        // 从哪个分页进的详情
+
+  // 每个分页要保存的筛选状态（字段名 → DOM id）
+  var FILTER_MAP = {
+    docs: { q: 'docQ', kind: 'docKind', status: 'docStatus', ocr: 'docOcr', sort: 'docSort' },
+    audit: { q: 'audQ', action: 'audAction', days: 'audDays' }
+  };
+
+  function stateObj() {
+    // 把各分页的筛选与页码、以及表格滚动位置一起存
+    var o = { tab: current, filters: {}, scroll: {} };
+    Object.keys(FILTER_MAP).forEach(function (name) {
+      var st = (name === 'docs') ? docState : audState;
+      var f = {};
+      Object.keys(FILTER_MAP[name]).forEach(function (k) { f[k] = st[k]; });
+      f.offset = st.offset;
+      o.filters[name] = f;
+      var wrap = $('#panel-' + name + ' .adm-table-wrap');
+      o.scroll[name] = wrap ? wrap.scrollTop : 0;
+    });
+    var sw = $('#panel-shares .adm-table-wrap');
+    var tw = $('#panel-tokens .adm-table-wrap');
+    o.scroll.shares = sw ? sw.scrollTop : 0;
+    o.scroll.tokens = tw ? tw.scrollTop : 0;
+    return o;
+  }
+
+  function saveState() {
+    try { sessionStorage.setItem(STATE_KEY, JSON.stringify(stateObj())); } catch (e) {}
+  }
+
+  function clearState() {
+    try { sessionStorage.removeItem(STATE_KEY); } catch (e) {}
+  }
+
+  function readState() {
+    try {
+      var raw = sessionStorage.getItem(STATE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  // 把保存的筛选值写回 state 变量与表单控件，再由 switchTab 触发加载
+  function applySavedState(st) {
+    if (!st) return null;
+    Object.keys(FILTER_MAP).forEach(function (name) {
+      var saved = (st.filters || {})[name];
+      if (!saved) return;
+      var target = (name === 'docs') ? docState : audState;
+      Object.keys(FILTER_MAP[name]).forEach(function (k) {
+        if (saved[k] !== undefined) target[k] = saved[k];
+      });
+      if (saved.offset !== undefined) target.offset = saved.offset;
+      // 控件值要在 DOM ready 后写
+      Object.keys(FILTER_MAP[name]).forEach(function (k) {
+        var el = document.getElementById(FILTER_MAP[name][k]);
+        if (el && saved[k] !== undefined) el.value = saved[k];
+      });
+    });
+    return st;
+  }
+
+  // 下拉选项是异步加载的，恢复状态时要等选项存在了再设值。
+  // 调用时机：每个 load*() 里把 <option> 填完之后。
+  function reapplySavedSelects(name) {
+    var st = readState();
+    var saved = st && st.filters && st.filters[name];
+    if (!saved) return;
+    Object.keys(FILTER_MAP[name] || {}).forEach(function (k) {
+      var el = document.getElementById(FILTER_MAP[name][k]);
+      if (el && saved[k] !== undefined && el.value !== saved[k]) {
+        el.value = saved[k];
+      }
+    });
+  }
+
+  // ---- 详情页 ----
+  function detailRow(label, value, mono) {
+    if (value === undefined || value === null || value === '') value = '—';
+    return '<dt>' + esc(label) + '</dt><dd' + (mono ? ' class="mono"' : '') + '>' +
+      esc(value) + '</dd>';
+  }
+
+  function openDetail(kind, row, extraActions) {
+    detailFrom = current;
+    if (isMobile()) saveState();
+
+    var title = '', kv = '', acts = '';
+
+    if (kind === 'doc') {
+      title = row.title || '文档详情';
+      kv = detailRow('标题', row.title) +
+        detailRow('类型', kindLabel(row.kind)) +
+        detailRow('专题', row.family) +
+        detailRow('批次', row.batch) +
+        detailRow('标准号', row.doc_no) +
+        detailRow('年份', row.year) +
+        detailRow('上传者', row.owner_name) +
+        detailRow('状态', STATUS_LABEL[row.status || ''] || row.status) +
+        detailRow('OCR', row.ocr ? '是' : '否') +
+        detailRow('大小', fmtSize(row.size)) +
+        detailRow('页数', row.page_count) +
+        detailRow('字符数', row.char_count) +
+        detailRow('标签', (row.tags || []).join('、')) +
+        detailRow('入库时间', fmtDate(row.created_at)) +
+        detailRow('失败原因', row.error);
+      acts = '<button class="adm-btn primary" data-d="edit">编辑属性</button>' +
+        '<button class="adm-btn" data-d="open">打开阅读页</button>' +
+        '<button class="adm-btn" data-d="history">操作记录</button>';
+    } else if (kind === 'audit') {
+      title = row.action_label || '操作详情';
+      kv = detailRow('时间', row.created_at) +
+        detailRow('用户', row.username) +
+        detailRow('动作', row.action_label) +
+        detailRow('对象类型', row.target_type) +
+        detailRow('对象', row.target_name) +
+        detailRow('IP', row.ip) +
+        detailRow('浏览器', row.ua) +
+        detailRow('详情', row.detail);
+      if (row.target_type === 'doc' && row.target_id) {
+        acts = '<button class="adm-btn" data-d="open">打开该文档</button>';
+      }
+    } else if (kind === 'share') {
+      title = row.title || '分享详情';
+      var st = row.expired ? '已过期'
+        : (row.permanent ? '永久' : ('剩余 ' + (row.days_left != null ? row.days_left : '?') + ' 天'));
+      kv = detailRow('对象', row.title) +
+        detailRow('范围', row.scope === 'family' ? ('专题 · ' + (row.doc_count || 0) + ' 份') : '单份') +
+        detailRow('状态', st) +
+        detailRow('浏览', row.views) +
+        detailRow('下载', row.downloads + (row.max_downloads ? ' / ' + row.max_downloads : '')) +
+        detailRow('过期时间', row.permanent ? '永久' : (row.expires_at_text || row.expires_at)) +
+        detailRow('创建时间', row.created_at) +
+        detailRow('最近访问', row.last_access) +
+        detailRow('密码', row.has_password ? '有' : '无') +
+        detailRow('备注', row.note);
+      acts = '<button class="adm-btn" data-d="visits">访问记录</button>' +
+        '<button class="adm-btn" data-d="open">打开分享</button>' +
+        '<button class="adm-btn danger" data-d="revoke">撤销分享</button>';
+    } else if (kind === 'token') {
+      title = row.name || '令牌详情';
+      var tst = !row.enabled ? '已停用'
+        : (row.expired ? '已过期'
+        : (row.permanent ? '有效 · 永久'
+        : ('剩余 ' + (row.days_left != null ? row.days_left : '?') + ' 天')));
+      kv = detailRow('名称', row.name) +
+        detailRow('所属用户', row.nickname || row.username) +
+        detailRow('状态', tst) +
+        detailRow('调用次数', row.use_count) +
+        detailRow('最近使用', row.last_used) +
+        detailRow('创建时间', row.created_at) +
+        detailRow('过期时间', row.permanent ? '永久' : (row.expires_at_text || row.expires_at));
+      acts = '<button class="adm-btn" data-d="toggle">' + (row.enabled ? '停用' : '启用') + '</button>' +
+        '<button class="adm-btn danger" data-d="revoke">吊销令牌</button>';
+    }
+
+    $('#detailTitle').textContent = title;
+    $('#detailBody').innerHTML =
+      '<dl class="adm-kv">' + kv + '</dl>' +
+      '<div class="adm-detail-acts">' + acts + '</div>';
+
+    $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-detail'; });
+    $('#panel-detail').hidden = false;
+    window.scrollTo(0, 0);
+
+    // 按钮各自绑定（用闭包拿到当前行）
+    $$('#detailBody [data-d]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-d');
+        if (act === 'edit') { openDocEditor(row); }
+        else if (act === 'open') {
+          if (kind === 'doc') window.open(PREFIX + '/r/' + row.id, '_blank');
+          else if (kind === 'share') window.open(PREFIX + '/s/' + row.token, '_blank');
+          else if (kind === 'audit') window.open(PREFIX + '/r/' + row.target_id, '_blank');
+        } else if (act === 'history') { openDocHistory(row); }
+        else if (act === 'visits') { openShareVisits(row); }
+        else if (act === 'revoke') {
+          if (kind === 'share') {
+            if (!confirm('撤销这个分享链接？撤销后旧链接立即失效。')) return;
+            del('/shares/' + row.id).then(function () {
+              toast('已撤销'); closeDetail(); loadShares();
+            }).catch(function (e) { toast(e.message); });
+          } else if (kind === 'token') {
+            if (!confirm('吊销这个令牌？使用它的智能体会立即失效。')) return;
+            del('/agent/tokens/' + row.id).then(function () {
+              toast('已吊销'); closeDetail(); loadTokens();
+            }).catch(function (e) { toast(e.message); });
+          }
+        } else if (act === 'toggle') {
+          post('/agent/tokens/' + row.id + '/toggle', { enabled: !row.enabled })
+            .then(function () { toast(row.enabled ? '已停用' : '已启用'); closeDetail(); loadTokens(); })
+            .catch(function (e) { toast(e.message); });
+        }
+      });
+    });
+  }
+
+  function closeDetail() {
+    $('#panel-detail').hidden = true;
+    var back = detailFrom || 'stats';
+    $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-' + back; });
+    // 恢复滚动位置（详情页前存过）
+    var st = readState();
+    if (st && st.scroll && st.scroll[back] != null) {
+      var wrap = $('#panel-' + back + ' .adm-table-wrap');
+      if (wrap) wrap.scrollTop = st.scroll[back];
+    }
+    current = back;
+    detailFrom = '';
+  }
+
+  function openDocHistory(row) {
+    api('/admin/doc/' + row.id + '/history').then(function (d) {
+      var html = '<div class="adm-hist">' + (d.items.length ? d.items.map(function (h) {
+        return '<div class="adm-hist-item">' +
+          '<span class="adm-hist-time">' + esc(h.created_at) + '</span>' +
+          '<span class="adm-hist-who">' + esc(h.username || '—') + '</span>' +
+          '<span class="adm-hist-act">' + esc(h.action_label) + '</span>' +
+          '<span class="adm-hist-detail">' + esc(h.detail || '') + '</span>' +
+          '</div>';
+      }).join('') : '<p class="adm-empty">还没有操作记录</p>') + '</div>';
+      if (isMobile()) {
+        $('#detailTitle').textContent = '操作记录';
+        $('#detailBody').innerHTML =
+          '<div class="adm-detail-hist">' + html + '</div>';
+      } else {
+        drawer.open('操作记录 · ' + d.doc.title, html);
+      }
+    }).catch(function (e) { toast(e.message); });
+  }
+
+  function openShareVisits(row) {
+    api('/shares/' + row.id + '/visits').then(function (d) {
+      var srow = d.share;
+      var head = '<div class="adm-note-line" style="margin-bottom:10px">' +
+        '范围：' + (srow.scope === 'family' ? '专题「' + esc(srow.family) + '」共 ' +
+          (srow.doc_count || 0) + ' 份' : '单份文档') + '<br>' +
+        '浏览 ' + (srow.views || 0) + ' 次 · 下载 ' + (srow.downloads || 0) + ' 次 · ' +
+        (srow.permanent ? '永久有效' : '过期 ' + esc(srow.expires_at_text || '')) +
+        (srow.has_password ? ' · 有密码' : '') + '</div>';
+      var list = d.items.length ? d.items.map(function (v) {
+        return '<div class="adm-hist-item">' +
+          '<span class="adm-hist-time">' + esc(v.created_at) + '</span>' +
+          '<span class="adm-hist-who">' + esc(v.ip || '—') + '</span>' +
+          '<span class="adm-hist-act">' + (v.action === 'download' ? '下载' : '浏览') + '</span>' +
+          '<span class="adm-hist-detail">' + esc(String(v.ua || '').slice(0, 80)) + '</span>' +
+          '</div>';
+      }).join('') : '<p class="adm-empty">还没有人访问</p>';
+      if (isMobile()) {
+        $('#detailTitle').textContent = '访问记录';
+        $('#detailBody').innerHTML = head + '<div class="adm-detail-hist adm-hist">' + list + '</div>';
+      } else {
+        drawer.open('访问记录 · ' + srow.title, head + '<div class="adm-hist">' + list + '</div>');
+      }
+    }).catch(function (e) { toast(e.message); });
+  }
+
+  $('#detailBack').addEventListener('click', closeDetail);
+  // 手机返回键 / 浏览器后退
+  window.addEventListener('popstate', function () {
+    if (!$('#panel-detail').hidden) closeDetail();
+  });
+
   // ---------------- 分页切换 ----------------
   var current = 'stats';
   var loaded = {};
 
   function switchTab(name) {
+    // 离开当前分页前，把它的筛选/页码/滚动位置存下来
+    if (current && current !== name) saveState();
     current = name;
     $$('.adm-tab').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === name);
@@ -104,6 +380,7 @@
     $$('.adm-panel').forEach(function (p) {
       p.hidden = p.id !== 'panel-' + name;
     });
+    try { sessionStorage.setItem('adm:tab', name); } catch (e) {}
     // 懒加载：第一次进这个分页才请求
     if (!loaded[name]) {
       loaded[name] = true;
@@ -231,6 +508,10 @@
           ss.appendChild(o);
         });
       }
+      // 下拉选项是接口返回后才有的。恢复会话状态时如果选项还不存在，
+      // select.value = "xxx" 会静默失败（选项不存在），刷新后筛选就"丢"了。
+      // 所以选项填完后再套用一次。
+      reapplySavedSelects('docs');
 
       $('#docRows').innerHTML = d.items.length ? d.items.map(function (x) {
         return '<tr>' +
@@ -243,7 +524,12 @@
           '<td class="col-size num">' + fmtSize(x.size) + '</td>' +
           '<td class="col-pages num">' + (x.page_count || 0) + '</td>' +
           '<td class="col-time">' + esc(fmtDate(x.created_at)) + '</td>' +
-          '<td class="col-act"><button class="adm-btn sm" data-doc="' + esc(x.id) + '">编辑</button></td>' +
+          // 手机显示「详情」（进整页），桌面显示「编辑」（开抽屉）。
+          // 两个按钮都在 DOM 里，由 CSS 按断点显隐，避免 JS 判断断点。
+          '<td class="col-act">' +
+            '<button class="adm-btn sm only-mobile-btn" data-detail="' + esc(x.id) + '">详情</button>' +
+            '<button class="adm-btn sm only-desktop-btn" data-doc="' + esc(x.id) + '">编辑</button>' +
+          '</td>' +
           '</tr>';
       }).join('') : '<tr><td colspan="9" class="adm-empty">没有符合条件的文档</td></tr>';
 
@@ -253,11 +539,17 @@
       $('#docPrev').disabled = docState.offset <= 0;
       $('#docNext').disabled = docState.offset + docState.limit >= d.total;
 
+      var findDoc = function (id) {
+        return d.items.filter(function (x) { return x.id === id; })[0];
+      };
       $$('#docRows [data-doc]').forEach(function (b) {
         b.addEventListener('click', function () {
-          var id = b.getAttribute('data-doc');
-          var row = d.items.filter(function (x) { return x.id === id; })[0];
-          openDocEditor(row);
+          openDocEditor(findDoc(b.getAttribute('data-doc')));
+        });
+      });
+      $$('#docRows [data-detail]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          openDetail('doc', findDoc(b.getAttribute('data-detail')));
         });
       });
     }).catch(function (e) {
@@ -428,6 +720,8 @@
           sel.appendChild(o);
         });
       }
+      // 同上：选项就绪后重新套用保存的筛选值
+      reapplySavedSelects('audit');
 
       $('#audRows').innerHTML = d.items.length ? d.items.map(function (x) {
         var target = x.target_name
@@ -444,9 +738,20 @@
           '<td class="col-kind"><span class="adm-badge info">' + esc(x.action_label) + '</span></td>' +
           '<td class="col-title">' + target + '</td>' +
           '<td class="col-ip">' + esc(x.ip || '—') + '</td>' +
-          '<td style="color:var(--ink-4);font-size:12px">' + esc(x.detail || '') + '</td>' +
+          '<td class="col-detail" style="color:var(--ink-4);font-size:12px">' +
+            esc(x.detail || '') + '</td>' +
+          '<td class="col-act"><button class="adm-btn sm only-mobile-btn" data-adetail="' +
+            esc(x.created_at) + '">详情</button></td>' +
           '</tr>';
-      }).join('') : '<tr><td colspan="6" class="adm-empty">这段时间没有记录</td></tr>';
+      }).join('') : '<tr><td colspan="7" class="adm-empty">这段时间没有记录</td></tr>';
+
+      $$('#audRows [data-adetail]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var key = b.getAttribute('data-adetail');
+          var row = d.items.filter(function (x) { return x.created_at === key; })[0];
+          if (row) openDetail('audit', row);
+        });
+      });
 
       var page = Math.floor(audState.offset / audState.limit) + 1;
       var pages = Math.max(1, Math.ceil(d.total / audState.limit));
@@ -454,7 +759,7 @@
       $('#audPrev').disabled = audState.offset <= 0;
       $('#audNext').disabled = audState.offset + audState.limit >= d.total;
     }).catch(function (e) {
-      $('#audRows').innerHTML = '<tr><td colspan="6" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      $('#audRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
     });
 
     api('/admin/audit/stats?days=' + (audState.days || 7)).then(function (d) {
@@ -517,10 +822,21 @@
             (x.max_downloads ? ' / ' + x.max_downloads : '') + '</td>' +
           '<td class="col-time">' + (x.permanent ? '永久' : esc(fmtDate(x.expires_at))) + '</td>' +
           '<td class="col-act">' +
-            '<button class="adm-btn sm" data-visits="' + esc(x.id) + '">访问记录</button> ' +
-            '<button class="adm-btn sm danger" data-revoke="' + esc(x.id) + '">撤销</button>' +
+            '<button class="adm-btn sm only-mobile-btn" data-sdetail="' + esc(x.id) + '">详情</button>' +
+            '<span class="only-desktop-btn">' +
+              '<button class="adm-btn sm" data-visits="' + esc(x.id) + '">访问记录</button> ' +
+              '<button class="adm-btn sm danger" data-revoke="' + esc(x.id) + '">撤销</button>' +
+            '</span>' +
           '</td></tr>';
       }).join('') : '<tr><td colspan="7" class="adm-empty">还没有分享链接</td></tr>';
+
+      $$('#shareRows [data-sdetail]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var sid = b.getAttribute('data-sdetail');
+          var row = d.items.filter(function (x) { return x.id === sid; })[0];
+          if (row) openDetail('share', row);
+        });
+      });
 
       $$('#shareRows [data-visits]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -763,11 +1079,22 @@
           '<td class="col-time">' + esc(t.last_used || '从未') + '</td>' +
           '<td class="col-time">' + (t.permanent ? '永久' : esc(fmtDate(t.expires_at))) + '</td>' +
           '<td class="col-act">' +
-            '<button class="adm-btn sm" data-ttoggle="' + esc(t.id) + '" data-on="' +
-              (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button> ' +
-            '<button class="adm-btn sm danger" data-trevoke="' + esc(t.id) + '">吊销</button>' +
+            '<button class="adm-btn sm only-mobile-btn" data-tdetail="' + esc(t.id) + '">详情</button>' +
+            '<span class="only-desktop-btn">' +
+              '<button class="adm-btn sm" data-ttoggle="' + esc(t.id) + '" data-on="' +
+                (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button> ' +
+              '<button class="adm-btn sm danger" data-trevoke="' + esc(t.id) + '">吊销</button>' +
+            '</span>' +
           '</td></tr>';
       }).join('') : '<tr><td colspan="7" class="adm-empty">还没有令牌</td></tr>';
+
+      $$('#tokenRows [data-tdetail]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var tid = b.getAttribute('data-tdetail');
+          var row = d.items.filter(function (x) { return x.id === tid; })[0];
+          if (row) openDetail('token', row);
+        });
+      });
 
       $$('#tokenRows [data-ttoggle]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -860,13 +1187,53 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var hash = (location.hash || '').replace('#', '');
       var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens'];
-      switchTab(valid.indexOf(hash) >= 0 ? hash : 'stats');
+
+      // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
+      var hash = (location.hash || '').replace('#', '');
+      var target = valid.indexOf(hash) >= 0 ? hash : '';
+      if (!target) {
+        try { target = sessionStorage.getItem('adm:tab') || ''; } catch (e) {}
+      }
+      if (valid.indexOf(target) < 0) target = 'stats';
+
+      // 恢复该分页上次的筛选条件与页码（sessionStorage，关掉标签页即清）
+      var st = readState();
+      if (st) applySavedState(st);
+
+      switchTab(target);
+
+      // 表格滚动位置：要等数据渲染完再恢复
+      if (st && st.scroll) {
+        setTimeout(function () {
+          var wrap = $('#panel-' + target + ' .adm-table-wrap');
+          if (wrap && st.scroll[target]) wrap.scrollTop = st.scroll[target];
+        }, 900);
+      }
     }).catch(function () {
       location.replace(PREFIX + '/login?next=' + encodeURIComponent('/admin'));
     });
   }
+
+  // 表格滚动位置：滚动停止后再存，避免每帧都写 sessionStorage
+  var scrollTimer = null;
+  function bindScrollSave() {
+    ['docs', 'audit', 'shares', 'tokens'].forEach(function (name) {
+      var wrap = $('#panel-' + name + ' .adm-table-wrap');
+      if (!wrap) return;
+      wrap.addEventListener('scroll', function () {
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(saveState, 300);
+      });
+    });
+  }
+  // 筛选变动立刻存（用户可能直接关页面）
+  ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',
+   'audQ', 'audAction', 'audDays'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', saveState);
+  });
+  bindScrollSave();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

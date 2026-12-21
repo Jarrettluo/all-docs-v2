@@ -29,7 +29,7 @@ import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import db
+from . import db, timeutil
 
 PREFIX = "ad_"
 DEFAULT_DAYS = 90
@@ -124,7 +124,7 @@ def default_token(user_id: str, *, days: int = DEFAULT_DAYS) -> dict:
 
     return {
         "token": token,
-        "expires_at": expires_out.isoformat() if expires_out else None,
+        "expires_at": timeutil.iso_ts(expires_out),
         "days": int(days or DEFAULT_DAYS),
         "permanent": expires_out is None,
         "default": True,
@@ -148,14 +148,8 @@ def rotate_default(user_id: str) -> bool:
 
 
 def _fmt(v) -> str:
-    if v is None:
-        return ""
-    if isinstance(v, str):
-        return v
-    try:
-        return v.strftime("%Y-%m-%d %H:%M:%S")
-    except Exception:
-        return str(v)
+    """timestamptz → 本地时间字符串（见 app/timeutil.py）。"""
+    return timeutil.fmt_ts(v)
 
 
 def create(user_id: str, *, name: str = "", days: int = DEFAULT_DAYS) -> dict:
@@ -185,7 +179,7 @@ def create(user_id: str, *, name: str = "", days: int = DEFAULT_DAYS) -> dict:
         "id": tid,
         "token": token,          # 只在这里出现一次
         "name": name,
-        "expires_at": expires.isoformat() if expires else None,
+        "expires_at": timeutil.iso_ts(expires),
         "days": days,
         "permanent": expires is None,
     }
@@ -242,28 +236,20 @@ def list_for_user(user_id: str = "") -> list[dict]:
                     "LEFT JOIN users u ON u.id=t.user_id "
                     "ORDER BY t.created_at DESC")
     out = []
-    now = datetime.now(timezone.utc)
     for r in rows:
         d = dict(r)
         d.pop("token_hash", None)
-        d["expires_at"] = _fmt(d.get("expires_at"))
-        d["created_at"] = _fmt(d.get("created_at"))
-        d["last_used"] = _fmt(d.get("last_used"))
-        exp = r.get("expires_at")
-        expired = False
-        if exp is not None:
-            e = exp
-            if isinstance(e, str):
-                try:
-                    e = datetime.fromisoformat(e.replace("Z", "+00:00"))
-                except ValueError:
-                    e = None
-            if e is not None:
-                if e.tzinfo is None:
-                    e = e.replace(tzinfo=timezone.utc)
-                expired = now > e
-        d["expired"] = expired
-        d["permanent"] = exp is None
+        # 显示用：本地时区字符串
+        d["created_at"] = timeutil.fmt_ts(d.get("created_at"))
+        d["last_used"] = timeutil.fmt_ts(d.get("last_used"))
+        # expires_at 给前端算剩余天数，必须是带偏移的 ISO。
+        # 不能给 "2026-03-21 22:36:32" 这种带空格的格式 —— Safari 的
+        # new Date() 解析不了，会得到 Invalid Date，剩余天数就变 NaN。
+        d["expires_at"] = timeutil.iso_ts(r.get("expires_at"))
+        d["expires_at_text"] = timeutil.fmt_ts(r.get("expires_at"))
+        d["days_left"] = timeutil.days_left(r.get("expires_at"))
+        d["expired"] = timeutil.is_past(r.get("expires_at"))
+        d["permanent"] = r.get("expires_at") is None
         d["enabled"] = bool(d.get("enabled", 1))
         out.append(d)
     return out

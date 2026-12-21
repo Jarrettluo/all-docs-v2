@@ -13,7 +13,7 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import db, service, store
+from . import db, service, store, timeutil
 
 TOKEN_LEN = 10
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -87,7 +87,8 @@ def create(doc_id: str, *, days: int = 0, password: str = "",
         (sid, token, doc_id, _hash_password(password), expires, max_downloads, note,
          created_by, scope, family),
     )
-    return {"id": sid, "token": token, "expires_at": expires.isoformat() if expires else None,
+    # expires_at 用带偏移的 ISO：前端 new Date() 解析后做差值是准的
+    return {"id": sid, "token": token, "expires_at": timeutil.iso_ts(expires),
             "has_password": bool(password), "max_downloads": max_downloads,
             "scope": scope, "family": family}
 
@@ -98,7 +99,9 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
         "id": r["id"], "token": r["token"], "doc_id": r["doc_id"],
         "scope": r.get("scope") or "doc",
         "family": r.get("family") or "",
-        "expires_at": r["expires_at"].isoformat() if r.get("expires_at") else None,
+        "expires_at": timeutil.iso_ts(r.get("expires_at")),
+        "created_at": timeutil.fmt_ts(r.get("created_at")),
+        "last_access": timeutil.fmt_ts(r.get("last_access")),
         "permanent": r.get("expires_at") is None,
         "has_password": bool(r.get("password_hash")),
         "max_downloads": r.get("max_downloads") or 0,
@@ -157,12 +160,7 @@ def visits(share_id: str, limit: int = 100) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
-        ca = d.get("created_at")
-        if ca is not None and not isinstance(ca, str):
-            try:
-                d["created_at"] = ca.strftime("%Y-%m-%d %H:%M:%S")
-            except Exception:
-                d["created_at"] = str(ca)
+        d["created_at"] = timeutil.fmt_ts(d.get("created_at"))
         out.append(d)
     return out
 
@@ -192,14 +190,7 @@ def is_expired(row: dict) -> bool:
     exp = row.get("expires_at")
     if not exp:
         return False
-    if isinstance(exp, str):
-        try:
-            exp = datetime.fromisoformat(exp.replace("Z", "+00:00"))
-        except ValueError:
-            return False
-    if exp.tzinfo is None:
-        exp = exp.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) > exp
+    return timeutil.is_past(exp)
 
 
 def revoke(sid: str) -> bool:

@@ -367,19 +367,9 @@ body.adm {
 
   .adm-usergrid { grid-template-columns: 1fr; }
 
-  /* 表格：手机上避免横向挤压 —— 允许横向滚动，同时把次要列收窄 */
-  .adm-table { font-size: 12.5px; min-width: 640px; }
-  .adm-table th, .adm-table td { padding: 8px 9px; white-space: nowrap; }
-  /* 审计表列少，不需要 640 那么宽，收紧后手机上基本能一屏看完 */
-  #panel-audit .adm-table { min-width: 480px; }
-  #panel-audit .col-ip { display: none; }   /* IP 在手机上意义不大，放 title 里 */
-  #panel-audit .col-time { width: 92px; }
-  #panel-audit .col-user { width: 84px; }
-  #panel-shares .adm-table { min-width: 520px; }
-  #panel-tokens .adm-table { min-width: 560px; }
-  /* 长文本列在手机上也只显示一行，超出省略 */
-  .adm-table td.col-title, .adm-table td:last-child { max-width: 200px;
-    overflow: hidden; text-overflow: ellipsis; }
+  /* 表格在手机上改成「卡片式行」，规则统一放在文件末尾的
+     「手机端整页详情」那一段里，这里只留高度与字号 */
+  .adm-table { font-size: 12.5px; }
   .adm-grow { max-height: calc(100dvh - 210px); }
 
   .adm-drawer { width: 100%; }
@@ -393,4 +383,169 @@ body.adm {
   .adm-cards { grid-template-columns: 1fr; }
   .adm-sep { display: none; }
   .adm-title { font-size: 14px; }
+}
+/* ==========================================================================
+   手机端整页详情
+   --------------------------------------------------------------------------
+   桌面端用抽屉（不挡列表，能边看边对照）；手机屏幕太小，抽屉会盖住上下文，
+   而且返回时滚动位置会丢。改成整页 + 顶部返回，history 语义也更自然。
+
+   只在 <=820px 生效；桌面端 #panel-detail 永远 hidden。
+   ========================================================================== */
+.adm-detail { gap: 0; }
+
+.adm-detail-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 0 12px; margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 96px; z-index: 20;
+  background: var(--paper);
+}
+/* 手机上顶栏 52 + 分页条约 44 = 96 */
+.adm-back-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--card); color: var(--ink-2);
+  padding: 7px 12px 7px 8px; font-size: 13.5px; cursor: pointer;
+  font-family: var(--sans); flex: 0 0 auto;
+}
+.adm-back-btn:hover { border-color: var(--cinnabar); color: var(--cinnabar); }
+.adm-back-btn:active { background: var(--cinnabar-wash); }
+.adm-detail-title {
+  font-size: 14.5px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+
+/* 详情内容：字段列表 */
+.adm-detail-body { padding-bottom: 40px; }
+.adm-kv {
+  display: grid; grid-template-columns: 84px 1fr;
+  gap: 10px 14px; align-items: baseline;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 15px 16px;
+  box-shadow: var(--shadow-sm);
+}
+.adm-kv dt { font-size: 12px; color: var(--ink-4); }
+.adm-kv dd {
+  margin: 0; font-size: 13.5px; color: var(--ink); line-height: 1.65;
+  word-break: break-word;
+}
+.adm-kv dd.mono { font-family: var(--mono); font-size: 12px; }
+.adm-detail-sec {
+  margin-top: 14px; font-size: 12.5px; font-weight: 600;
+  color: var(--ink-3); padding: 0 2px 8px;
+}
+.adm-detail-acts {
+  display: flex; flex-direction: column; gap: 9px; margin-top: 16px;
+}
+.adm-detail-acts .adm-btn { width: 100%; height: 42px; font-size: 14px; }
+.adm-detail-hist {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 12px 14px;
+}
+.adm-detail-hist .adm-hist-time { width: 100px; font-size: 11px; }
+.adm-detail-hist .adm-hist-who { width: 60px; }
+
+/* ---- 手机端：列表改成卡片式行，不再横向滚动 ---- */
+@media (max-width: 820px) {
+  /* 桌面那种宽表格在手机上全部取消 */
+  .adm-table,
+  #panel-audit .adm-table,
+  #panel-shares .adm-table,
+  #panel-tokens .adm-table { min-width: 0 !important; }
+
+  /* 手机列表：只留关键列 + 详情按钮，用 flex 行布局 */
+  .adm-table thead { display: none; }
+  .adm-table, .adm-table tbody { display: block; width: 100%; }
+  .adm-table tbody tr {
+    display: flex; align-items: center; gap: 8px;
+    padding: 11px 12px; border-bottom: 1px solid var(--line);
+    flex-wrap: nowrap;
+  }
+  .adm-table tbody tr:last-child { border-bottom: 0; }
+  .adm-table tbody td {
+    display: block; border: 0; padding: 0; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* 手机上隐藏的列：这些在各分页里都是次要信息，详情页能看全 */
+  .adm-table tbody td.col-family,
+  .adm-table tbody td.col-owner,
+  .adm-table tbody td.col-size,
+  .adm-table tbody td.col-pages,
+  .adm-table tbody td.col-ip { display: none !important; }
+
+  /* 各分页按自己的重点决定留哪几列，不要一刀切。
+     审计的核心是「谁 / 什么时候 / 做了什么」，用户与动作必须留；
+     文档看标题与状态就够；令牌和分享留名称与状态。 */
+
+  /* 文档：类型和入库时间收进详情 */
+  #panel-docs .adm-table tbody td.col-kind,
+  #panel-docs .adm-table tbody td.col-time { display: none !important; }
+
+  /* 审计：保留 用户 + 动作（这两列是审计的全部意义） */
+  #panel-audit .adm-table tbody td.col-user {
+    display: block !important; flex: 0 0 auto;
+    width: auto !important; max-width: 74px; font-size: 12px;
+    color: var(--ink-2);
+  }
+  #panel-audit .adm-table tbody td.col-kind {
+    display: block !important; flex: 0 0 auto; width: auto !important;
+  }
+  /* 审计的「详情」文字列在手机上不显示（内容进详情页） */
+  #panel-audit .adm-table tbody td.col-detail { display: none !important; }
+
+  /* 分享：浏览/下载数收进详情 */
+  #panel-shares .adm-table tbody td.num,
+  #panel-shares .adm-table tbody td.col-time { display: none !important; }
+
+  /* 令牌：所属用户 / 次数 / 时间都收进详情 */
+  #panel-tokens .adm-table tbody td.col-user,
+  #panel-tokens .adm-table tbody td.col-time,
+  #panel-tokens .adm-table tbody td.num { display: none !important; }
+
+  /* 主列吃满剩余宽度。
+     必须同时重置 min-width —— 桌面规则给了 min-width:180px，
+     这里只改 max-width 的话，180px 的下限会和其它列一起把行撑破，
+     容器就出现横向滚动（实测 scrollWidth 415 > clientWidth 364）。 */
+  .adm-table tbody td.col-title {
+    flex: 1 1 auto;
+    min-width: 0 !important;
+    max-width: none !important;
+    font-size: 13.5px;
+  }
+  .adm-table tbody td.col-time {
+    flex: 0 0 auto; width: auto !important; font-size: 11.5px; color: var(--ink-4);
+    font-family: var(--mono);
+  }
+  .adm-table tbody td.col-status { flex: 0 0 auto; width: auto !important; }
+  /* 详情按钮固定在右侧。
+     桌面规则是 width:1%，在 flex 行里会被压成 3px 导致按钮看不见，
+     必须覆盖成 auto 并按内容撑开。 */
+  .adm-table tbody td.col-act {
+    flex: 0 0 auto; width: auto !important; white-space: nowrap;
+  }
+  .adm-table tbody td.col-act .adm-btn { height: 26px; padding: 0 9px; font-size: 11.5px; }
+
+  /* 空态那一行要铺满 */
+  .adm-table tbody tr:has(.adm-empty) { display: block; padding: 0; }
+  .adm-table tbody td.adm-empty { display: block !important; width: 100%; }
+
+  /* 手机不显示桌面抽屉里的内容（走整页详情） */
+  .adm-drawer-wrap.only-desktop { display: none !important; }
+
+  .adm-kv { grid-template-columns: 72px 1fr; gap: 9px 12px; padding: 13px 14px; }
+  .adm-kv dd { font-size: 13px; }
+}
+
+/* 桌面端：整页详情永远不显示 */
+@media (min-width: 821px) {
+  #panel-detail { display: none !important; }
+}
+
+/* ---- 手机/桌面按钮显隐 ----
+   同一行里放两个按钮，由 CSS 按断点控制，JS 不用判断屏幕宽度。 */
+.only-mobile-btn { display: none; }
+@media (max-width: 820px) {
+  .only-mobile-btn { display: inline-block; }
+  .only-desktop-btn { display: none !important; }
 }
