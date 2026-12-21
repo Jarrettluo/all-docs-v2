@@ -439,6 +439,8 @@
       bindOriginalIO(wrap);
       syncZoomBar();
       syncTypeBtn();
+      curPage = Math.min(curPage, PDF.total || curPage);
+      updatePos();          // PDF 的真实页数到手后重算「n / N 页」和进度条
       if (jumpPage > 0) setTimeout(function () { scrollToPage(jumpPage); }, 80);
     }).catch(function (e) {
       var box = $('#origLoading');
@@ -952,7 +954,9 @@
   // ---------- 位置与进度 ----------
   function updatePos() {
     if (mode === 'original') {
-      var total = (doc && doc.page_count) || 1;
+      // Office 的页数以转换后的 PDF 为准（库里记的是解析时的旧值，
+      // 例如某个 docx 记为 1 页、实际转出 4 页）
+      var total = PDF.total || (doc && doc.page_count) || 1;
       $('#posText').textContent = curPage + ' / ' + total + ' 页';
       $('#miniBar').style.width = (curPage / total * 100) + '%';
       $('#rdBar').style.width = (curPage / total * 100) + '%';
