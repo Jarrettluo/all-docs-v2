@@ -452,16 +452,25 @@ def doc_raw(doc_id: str, request: Request):
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
+
+    # PDF 直接给原件；Office（pptx/docx/xlsx…）给服务端转出来的 PDF，
+    # 这样它们也走 pdf.js：能缩放、能选字，和 PDF 完全同一套能力。
+    ext = (row.get("ext") or "").lower()
+    is_preview = ext != "pdf"
     try:
-        path = service.local_path(row)
+        path = service.preview_pdf_path(row) if is_preview else service.local_path(row)
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
     if not path or not os.path.exists(path):
-        raise HTTPException(404, "文件不存在")
+        raise HTTPException(404, "该文档暂无可预览的 PDF")
 
     size = os.path.getsize(path)
-    mime = row.get("mime") or "application/octet-stream"
-    etag = '"%s"' % (row.get("sha256") or "")[:32]
+    mime = "application/pdf" if is_preview else (row.get("mime") or "application/octet-stream")
+    if is_preview:
+        # 转换结果会随原文件/转换器变化，etag 带上 mtime
+        etag = '"%s-p%d"' % ((row.get("sha256") or "")[:24], int(os.stat(path).st_mtime))
+    else:
+        etag = '"%s"' % (row.get("sha256") or "")[:32]
     base = {
         "Accept-Ranges": "bytes",
         "ETag": etag,

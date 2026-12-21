@@ -359,6 +359,13 @@
     paper.appendChild(nav);
   }
 
+  // 由服务端转 PDF 后再交给 pdf.js 的格式（与后端 service.PREVIEW_EXTS 对齐）
+  var OFFICE_EXTS = { pptx: 1, ppt: 1, dps: 1, docx: 1, doc: 1,
+                      xlsx: 1, xls: 1, csv: 1 };
+  function isOfficeExt(ext) {
+    return !!OFFICE_EXTS[String(ext || '').toLowerCase()];
+  }
+
   // ---------- 原文模式（PDF）----------
   function renderOriginal(d, jumpQ, jumpPage) {
     var paper = $('#rdPaper');
@@ -368,8 +375,11 @@
       return;
     }
 
-    // 非 PDF（Office 预览 / 图片）走原来的服务端渲染
-    if (d.ext !== 'pdf') {
+    // 走 pdf.js 的条件：PDF 原件，或 Office（pptx/docx/xlsx）——
+    // 后端会把它们转成 PDF，由 /raw 直出，前端就能共用同一套能力
+    // （缩放、选字、按需取页）。只有图片还留在旧的服务端渲染路径。
+    var pdfLike = (d.ext === 'pdf') || isOfficeExt(d.ext);
+    if (!pdfLike) {
       return renderOriginalLegacy(d, jumpQ, jumpPage);
     }
 
@@ -1167,7 +1177,9 @@
 
   // 只有 PDF 的原文模式需要让 html 可横向滚动（放大后看全页面）
   function syncOrigMode() {
-    var need = (mode === 'original') && doc && doc.ext === 'pdf';
+    // Office 现在也走 pdf.js，放大后同样需要横向滚动
+    var need = (mode === 'original') && doc &&
+               (doc.ext === 'pdf' || isOfficeExt(doc.ext));
     document.documentElement.classList.toggle('orig-mode', !!need);
     if (!need) document.documentElement.scrollLeft = 0;
   }
