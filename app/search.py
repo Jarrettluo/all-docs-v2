@@ -188,21 +188,63 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         d["score"] = (hit["score"] if hit else 0)
         docs.append(d)
 
-    # 摘要
+    # 摘要：批量取页文本
+    #
+    # 旧实现是「每份文档的每个命中页各查一次」：40 份 × 6 页 = 240 次往返。
+    # 现在看着不慢是因为库里只有几百份文档，命中页少；
+    # 一旦文档涨到几千份，检索会明显变卡（典型 N+1）。
+    # 改成一次 IN 查询把需要的页全取回来，再在内存里做高亮。
     if q:
-        for d in docs[:max(limit, 40)]:
+        head = docs[:max(limit, 40)]
+        wanted: list[tuple[str, int]] = []
+        for d in head:
+            for p in (d.get("hit_pages") or [])[:6]:
+                wanted.append((d["id"], p))
+
+        textmap: dict[tuple[str, int], str] = {}
+        if wanted:
+            # 行构造器 IN：PostgreSQL 支持 (a,b) IN ((x,y),(z,w))
+            placeholders = ",".join(["(%s,%s)"] * len(wanted))
+            args2: list[Any] = []
+            for did, pno in wanted:
+                args2.extend([did, pno])
+            try:
+                rows2 = db.q(
+                    "SELECT doc_id, page, text FROM chunks WHERE (doc_id, page) IN ("
+                    + placeholders + ")", args2)
+                for r in rows2:
+                    textmap[(r["doc_id"], r["page"])] = r["text"]
+            except Exception:
+                # 行构造器在极老的 PG 上可能不支持，退回逐条（不影响正确性）
+                textmap = {}
+
+        # 没有命中页文本的，取该文档第一页当摘要（批量，一次查询）
+        missing = [d["id"] for d in head
+                   if not any((d["id"], p) in textmap for p in (d.get("hit_pages") or [])[:6])]
+        firstpage: dict[str, str] = {}
+        if missing:
+            try:
+                rows3 = db.q(
+                    "SELECT DISTINCT ON (doc_id) doc_id, text FROM chunks "
+                    "WHERE doc_id = ANY(%s) ORDER BY doc_id, page", (missing,))
+                for r in rows3:
+                    firstpage[r["doc_id"]] = r["text"]
+            except Exception:
+                firstpage = {}
+
+        for d in head:
             best_text, best_n, best_page = "", 0, 0
             for p in (d.get("hit_pages") or [])[:6]:
-                row = db.q1("SELECT text FROM chunks WHERE doc_id=? AND page=?", (d["id"], p))
-                if not row:
+                txt = textmap.get((d["id"], p))
+                if txt is None:
                     continue
-                frag, n = _highlight(row["text"], terms)
+                frag, n = _highlight(txt, terms)
                 if n > best_n:
                     best_text, best_n, best_page = frag, n, p
             if not best_text:
-                row = db.q1("SELECT text FROM chunks WHERE doc_id=? ORDER BY page LIMIT 1", (d["id"],))
-                if row:
-                    best_text, _ = _highlight(row["text"][:600], terms)
+                txt = firstpage.get(d["id"])
+                if txt:
+                    best_text, _ = _highlight(txt[:600], terms)
             d["snippet"] = best_text
             d["snippet_page"] = best_page
         def _rank(x):

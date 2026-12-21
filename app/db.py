@@ -140,6 +140,10 @@ ALTER TABLE docs ADD COLUMN IF NOT EXISTS owner_id TEXT DEFAULT '';
 ALTER TABLE collections ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 ALTER TABLE progress ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 
+-- 按归属者过滤/统计要索引：管理页「按上传者筛选」、合集列表按用户过滤
+CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id);
+CREATE INDEX IF NOT EXISTS idx_collections_user ON collections(user_id);
+
 -- progress 原本以 doc_id 为唯一键（单用户时代），多用户下会互相覆盖。
 -- 改成 (user_id, doc_id) 唯一。旧数据 user_id 为空串，保留不丢。
 DO $$
@@ -174,7 +178,10 @@ ALTER TABLE shares ADD COLUMN IF NOT EXISTS family TEXT DEFAULT '';
 -- 浏览次数（与 downloads 分开统计：有人只看不下载）
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS views INT DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
+-- 分享列表按创建人过滤，没索引时用户多了会全表扫
 CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(created_by);
+CREATE INDEX IF NOT EXISTS idx_shares_token ON shares(token);
+CREATE INDEX IF NOT EXISTS idx_shares_scope ON shares(scope, family);
 
 -- 智能体令牌：按用户签发、带有效期。
 -- 早期是一个全局 key 存在文件里，谁拿到都能用、也没法追溯是谁调的；

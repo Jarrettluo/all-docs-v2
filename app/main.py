@@ -1291,7 +1291,7 @@ SERIES_MIN_MONTHS = 3
 
 
 @app.get("/api/home")
-def home():
+def home(request: Request):
     st = db.stats()
     recent = [db.row_to_doc(r) for r in
               db.q("SELECT * FROM docs ORDER BY created_at DESC LIMIT 12")]
@@ -1331,9 +1331,13 @@ def home():
     orphan = db.q1("SELECT COUNT(*) c FROM docs WHERE family='' OR family IS NULL")
     if orphan and orphan["c"]:
         fam.append({"key": "", "count": orphan["c"], "orphan": True})
+    # 最近阅读必须按用户过滤。
+    # 之前这里没有 user_id 条件，会读到所有人的进度 —— 首页会显示别人读过的文档，
+    # 属于跨用户信息泄露（虽然只是标题，但也是泄露）。
+    me_row = _current_user(request) or {}
     prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
-                "FROM progress p JOIN docs d ON d.id=p.doc_id "
-                "ORDER BY p.updated_at DESC LIMIT 6")
+                "FROM progress p JOIN docs d ON d.id=p.doc_id WHERE p.user_id=? "
+                "ORDER BY p.updated_at DESC LIMIT 6", (me_row.get("id") or "",))
     return out({"stats": st, "recent": recent, "families": fam,
                 "families_total": total_fams,
                 "progress": [dict(x) for x in prog]})
@@ -1342,9 +1346,17 @@ def home():
 # ---------------- 合集 ----------------
 
 @app.get("/api/collections")
-def collections():
+def collections(request: Request):
+    """我的合集。
+
+    之前没有用户过滤 —— 任何人能看到并删除别人的合集，
+    属于跨用户数据泄露。现在按 user_id 隔离。
+    """
+    me_row = _current_user(request) or {}
+    uid = me_row.get("id") or ""
     rows = db.q("SELECT c.*, (SELECT COUNT(*) FROM collection_docs cd WHERE cd.collection_id=c.id) n "
-                "FROM collections c ORDER BY c.created_at DESC")
+                "FROM collections c WHERE COALESCE(c.user_id,'')=? "
+                "ORDER BY c.created_at DESC", (uid,))
     items = []
     for r in rows:
         d = dict(r)
@@ -1356,15 +1368,30 @@ def collections():
 
 
 @app.post("/api/collections")
-def collection_create(payload: dict = Body(...)):
+def collection_create(request: Request, payload: dict = Body(...)):
+    me_row = _current_user(request) or {}
     cid = db.new_id()
-    db.ex("INSERT INTO collections(id,name,note,created_at) VALUES(?,?,?,?)",
-          (cid, payload.get("name") or "未命名合集", payload.get("note", ""), db.now()))
+    db.ex("INSERT INTO collections(id,name,note,user_id,created_at) VALUES(?,?,?,?,?)",
+          (cid, payload.get("name") or "未命名合集", payload.get("note", ""),
+           me_row.get("id") or "", db.now()))
     return out({"id": cid})
 
 
 @app.post("/api/collections/{cid}/docs")
-def collection_add(cid: str, payload: dict = Body(...)):
+def _own_collection(cid: str, request: Request) -> dict:
+    """校验合集属于当前用户（管理员可操作全部）。"""
+    me_row = _current_user(request) or {}
+    row = db.q1("SELECT * FROM collections WHERE id=?", (cid,))
+    if not row:
+        raise HTTPException(404, "合集不存在")
+    if (row.get("user_id") or "") != (me_row.get("id") or "") \
+            and not users.has_perm(me_row, "manage"):
+        raise HTTPException(403, "只能操作自己的合集")
+    return row
+
+
+def collection_add(cid: str, request: Request, payload: dict = Body(...)):
+    _own_collection(cid, request)
     doc_id = (payload.get("doc_id") or "").strip()
     if not db.doc_by_id(doc_id):
         raise HTTPException(404, "文档不存在")
@@ -1378,13 +1405,15 @@ def collection_add(cid: str, payload: dict = Body(...)):
 
 
 @app.delete("/api/collections/{cid}/docs/{doc_id}")
-def collection_remove(cid: str, doc_id: str):
+def collection_remove(cid: str, doc_id: str, request: Request):
+    _own_collection(cid, request)
     db.ex("DELETE FROM collection_docs WHERE collection_id=? AND doc_id=?", (cid, doc_id))
     return out({"removed": True})
 
 
 @app.delete("/api/collections/{cid}")
-def collection_delete(cid: str):
+def collection_delete(cid: str, request: Request):
+    _own_collection(cid, request)
     db.ex("DELETE FROM collection_docs WHERE collection_id=?", (cid,))
     db.ex("DELETE FROM collections WHERE id=?", (cid,))
     return out({"deleted": True})
@@ -1411,6 +1440,8 @@ def bulk(request: Request, payload: dict = Body(...)):
     # 其余动作都是「改元数据 / 加合集」，属于上传权限范畴
     _require(request, "upload")
     if action == "collection":
+        # 加别人的合集也是越权：先校验归属
+        _own_collection(val, request)
         seq = db.q1("SELECT COALESCE(MAX(seq),0) s FROM collection_docs WHERE collection_id=?", (val,))
         n = 1
         for i in ids:
