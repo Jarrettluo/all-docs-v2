@@ -438,6 +438,9 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
   display: none; padding: 16px 20px; font-family: var(--serif); font-size: 14.5px;
   line-height: 1.85; background: #fffdf7; border-top: 1px solid var(--line); white-space: pre-wrap;
 }
+/* 展开时容器必须让位：.orig-page 平时是固定高度 + overflow:hidden（虚拟滚动
+   要精确占位），不收掉这两个属性，ocr 文字就被裁在页面框外，看着像「没内容」。 */
+.orig-page.show-ocr { height: auto !important; overflow: visible; }
 .orig-page.show-ocr .ocrtxt { display: block; }
 
 /* 文末同专题导航 */
