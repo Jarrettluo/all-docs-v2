@@ -355,7 +355,7 @@ v1 仓库已归档，代码仍可查阅。
 ## 已知限制
 
 - **单用户**：没有多租户与 RBAC。要对外分享请用分享链接，或在 nginx 层加 Basic Auth。
-- **SQLite 已不支持**：早期版本用 SQLite FTS5，现已改为 PostgreSQL（中文检索质量与并发都更好）。
+- **PostgreSQL 是硬依赖**：早期原型用 SQLite FTS5，但中文检索质量与并发都不够，现已全面改为 PostgreSQL（`pg_trgm` + `tsvector`）。`migrate_sqlite.py` 可把旧的 SQLite 数据搬过来。
 - **旧版 `.doc`/`.ppt`/`.xls`** 依赖 `catdoc` 或 LibreOffice，复杂排版可能丢失；建议转成新格式再入库。
 - **扫描版 OCR** 质量取决于扫描清晰度，默认只识别前 30 页（见上文）。
 - **单写入者**：入库是串行队列（2 线程），大批量导入需要等，但不影响读取。
