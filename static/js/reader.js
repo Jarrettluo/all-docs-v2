@@ -26,7 +26,10 @@
   var tocObs = null;
 
   var PREF_KEY = 'ad-reader-pref';
-  var pref = { fs: 17, lh: 1.9, mw: 2, theme: 'light' };
+  // mwZoom：重排模式的「版心缩放」，和原文模式的 PDF.zoom 互不相干
+  var pref = { fs: 17, lh: 1.9, mw: 2, theme: 'light', mwZoom: 1 };
+  var MW_BASE = [30, 34, 40];      // 窄 / 中 / 宽（em）
+  var MW_ZOOM_MIN = 0.6, MW_ZOOM_MAX = 1.8;
 
   function loadPref() {
     try {
@@ -39,8 +42,12 @@
   function applyPref() {
     document.documentElement.style.setProperty('--fs', pref.fs + 'px');
     document.documentElement.style.setProperty('--lh', pref.lh);
-    var widths = ['30em', '34em', '40em'];
-    document.documentElement.style.setProperty('--mw', widths[pref.mw] || '34em');
+    var base = MW_BASE[pref.mw] || 34;
+    var z = pref.mwZoom || 1;
+    // 上限要容得下「最宽预设(40em) × 最大缩放(1.8)=72em」，
+    // 否则 180% 会被截断成 160%，显示和实际宽度不一致
+    var w = Math.max(16, Math.min(80, Math.round(base * z)));
+    document.documentElement.style.setProperty('--mw', w + 'em');
     document.body.classList.remove('theme-sepia', 'theme-dark');
     if (pref.theme === 'sepia') document.body.classList.add('theme-sepia');
     if (pref.theme === 'dark') document.body.classList.add('theme-dark');
@@ -778,9 +785,23 @@
   function syncZoomBar() {
     var bar = $('#zoomBar');
     if (!bar) return;
-    bar.hidden = mode !== 'original' || !PDF.doc;
+    if (mode === 'original') {
+      // 原文模式：要有 PDF 才能缩放
+      bar.hidden = !PDF.doc;
+    } else {
+      // 重排模式：手机端 .paper 是满宽（max-width:100%），调版心没有效果，
+      // 与其留个按了没反应的按钮，不如直接藏起来
+      bar.hidden = isMobileSide();
+    }
     var v = $('#zoomVal');
-    if (v) v.textContent = Math.round(PDF.zoom * 100) + '%';
+    if (!v) return;
+    if (mode === 'original') {
+      v.textContent = Math.round(PDF.zoom * 100) + '%';
+      v.title = '点击还原 100%';
+    } else {
+      v.textContent = Math.round((pref.mwZoom || 1) * 100) + '%';
+      v.title = '版心宽度 · 点击还原 100%';
+    }
   }
 
   // 统一「查看文字」入口（虚拟滚动下每页按钮仍在）
@@ -1151,8 +1172,26 @@
     if (!need) document.documentElement.scrollLeft = 0;
   }
 
+  // 重排模式：放大/缩小版心（每档 10%）
+  function applyMwZoom(z) {
+    pref.mwZoom = Math.min(MW_ZOOM_MAX, Math.max(MW_ZOOM_MIN, Math.round(z * 10) / 10));
+    applyPref();
+    savePref();
+    syncZoomBar();
+  }
+
+  // 同一个按钮，两种模式各管各的：原文改 PDF.zoom，重排改版心
   function zoomBy(step) {
-    applyZoom(Math.round((PDF.zoom + step) * 10) / 10);
+    if (mode === 'original') {
+      applyZoom(Math.round((PDF.zoom + step) * 10) / 10);
+    } else {
+      applyMwZoom((pref.mwZoom || 1) + step);
+    }
+  }
+
+  function zoomReset() {
+    if (mode === 'original') applyZoom(1);
+    else applyMwZoom(1);
   }
 
   function bind() {
@@ -1178,14 +1217,16 @@
       $('#typePop').hidden = !$('#typePop').hidden;
     });
 
-    // 原文模式缩放
+    // 缩放条：两种模式各管各的
+    //   原文 → PDF.zoom（页面栅格倍率）
+    //   重排 → 版心宽度（--mw），和原文互不影响
     var zi = $('#zoomIn'), zo = $('#zoomOut'), zv = $('#zoomVal');
     if (zi) zi.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(0.2); });
     if (zo) zo.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(-0.2); });
     if (zv) zv.addEventListener('click', function (e) {
       e.stopPropagation();
-      applyZoom(1);
-      toast('已还原 100%');
+      zoomReset();
+      toast(mode === 'original' ? '已还原 100%' : '版心已还原');
     });
     // 双击原文页面快速切换 100% / 适应宽度
     document.getElementById('rdMain').addEventListener('dblclick', function (e) {
@@ -1254,9 +1295,9 @@
         if (mode === 'original') { e.preventDefault(); $('#nextPage').click(); }
       }
       if (e.key === 'Escape') closeSide();
-      if (mode === 'original' && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoomBy(0.2); }
-      if (mode === 'original' && (e.key === '-' || e.key === '_')) { e.preventDefault(); zoomBy(-0.2); }
-      if (mode === 'original' && e.key === '0') { e.preventDefault(); applyZoom(1); }
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.2); }
+      if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(-0.2); }
+      if (e.key === '0') { e.preventDefault(); zoomReset(); }
     });
   }
 
@@ -1321,6 +1362,7 @@
     }
     syncModebar();
     syncTypeBtn();          // 切模式必须同步字号按钮可用性
+    syncZoomBar();          // 两种模式的缩放数字不同，要跟着换
     if (remember) toast(mode === 'original' ? '原文版面' : '重排阅读');
   }
 
@@ -1373,6 +1415,7 @@
       }
       syncModebar();
       syncTypeBtn();
+      syncZoomBar();
 
       // 恢复阅读进度 / 跳转到命中页
       var p = d.progress || {};
