@@ -123,6 +123,8 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
   color: var(--ink-3); display: grid; place-items: center; transition: all .15s;
 }
 .rd-icon:hover { background: var(--accent-wash); color: var(--accent); }
+/* 侧栏展开时按钮保持高亮，让人知道再点一下是收起 */
+.rd-icon.on { background: var(--accent-wash); color: var(--accent); }
 
 /* 阅读模式切换条：放在正文最上方，分段控件样式，一眼能看到 */
 .rd-modebar {
@@ -600,6 +602,18 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
   border-radius: 999px; opacity: 0; pointer-events: none; transition: all .22s; z-index: 70;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* 桌面端侧栏收起态（按钮控制，状态存 sessionStorage）
+   —— 原来桌面端侧栏是常驻的，点按钮只加了 .open 类，视觉上毫无变化，
+      所以看起来「按钮没用」。现在收起时整块滑出，正文占满。 */
+@media (min-width: 821px) {
+  .rd-side { transition: transform .28s cubic-bezier(.2,.8,.3,1); }
+  .rd-main { transition: margin-left .28s cubic-bezier(.2,.8,.3,1); }
+  body.side-collapsed .rd-side { transform: translateX(-102%); }
+  body.side-collapsed .rd-main { margin-left: 0; }
+  /* 桌面端不需要遮罩：正文可以正常滚动，收起/展开不打断阅读 */
+  body:not(.side-collapsed) .rd-scrim { display: none !important; }
+}
 
 /* 平板 */
 @media (max-width: 1100px) {

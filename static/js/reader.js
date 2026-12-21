@@ -903,7 +903,10 @@
       a.addEventListener('click', function (e) {
         e.preventDefault();
         var pg = Number(a.getAttribute('data-pg'));
-        if (document.getElementById('op-' + pg)) { scrollToPage(pg); closeSide(); }
+        if (document.getElementById('op-' + pg)) {
+          scrollToPage(pg);
+          if (isMobileSide()) closeSide();   // 手机端覆盖式，跳完收起；桌面保持
+        }
       });
     });
     // 同步高亮当前页
@@ -1029,27 +1032,95 @@
     toggleChrome();
   }
 
-  function openSide() {
-    $('#rdSide').classList.add('open');
-    document.body.classList.add('side-open');
-    var scrim = $('#rdScrim');
-    if (scrim) scrim.hidden = false;
+  // 侧栏状态存 sessionStorage：同一标签页内翻文档保持，关掉标签页就重置
+  var SIDE_KEY = 'ad-reader-side';
+  function sidePref() {
+    try {
+      var v = sessionStorage.getItem(SIDE_KEY);
+      return v === null ? 'open' : v;   // 默认展开
+    } catch (e) { return 'open'; }
   }
-  function closeSide() {
-    $('#rdSide').classList.remove('open');
+  function setSidePref(v) {
+    try { sessionStorage.setItem(SIDE_KEY, v); } catch (e) {}
+  }
+
+  // 桌面端：body.side-collapsed 控制（侧栏滑出，正文占满）
+  // 移动端：.rd-side.open + 遮罩（覆盖式）
+  function isMobileSide() {
+    return window.matchMedia('(max-width: 820px)').matches;
+  }
+
+  function openSide(save) {
+    if (isMobileSide()) {
+      $('#rdSide').classList.add('open');
+      document.body.classList.add('side-open');
+      var scrim = $('#rdScrim');
+      if (scrim) scrim.hidden = false;
+    } else {
+      document.body.classList.remove('side-collapsed');
+    }
+    var b = $('#btnToc');
+    if (b) { b.setAttribute('aria-expanded', 'true'); b.classList.add('on'); }
+    if (save !== false) setSidePref('open');
+  }
+
+  function closeSide(save) {
+    if (isMobileSide()) {
+      $('#rdSide').classList.remove('open');
+      document.body.classList.remove('side-open');
+      var scrim = $('#rdScrim');
+      if (scrim) scrim.hidden = true;
+    } else {
+      document.body.classList.add('side-collapsed');
+    }
+    var b = $('#btnToc');
+    if (b) { b.setAttribute('aria-expanded', 'false'); b.classList.remove('on'); }
+    if (save !== false) setSidePref('closed');
+  }
+
+  function sideIsOpen() {
+    if (isMobileSide()) return $('#rdSide').classList.contains('open');
+    return !document.body.classList.contains('side-collapsed');
+  }
+
+  function toggleSide() {
+    if (sideIsOpen()) closeSide(); else openSide();
+  }
+
+  // 启动时恢复侧栏状态。
+  // 手机端永远默认收起：侧栏是覆盖式的，一进来就展开会直接盖住正文，
+  // 而且遮罩会挡住所有点击。桌面端才读 sessionStorage 的偏好。
+  function restoreSide() {
+    var scrim = $('#rdScrim');
+    if (isMobileSide()) {
+      closeSide(false);
+      if (scrim) scrim.hidden = true;
+      return;
+    }
+    if (sidePref() === 'closed') closeSide(false);
+    else openSide(false);
+    if (scrim) scrim.hidden = true;   // 桌面端不需要遮罩
+  }
+
+  // 跨断点（手机↔桌面）时重置成当前断点该有的样子
+  function onSideBreakpoint() {
     document.body.classList.remove('side-open');
+    $('#rdSide').classList.remove('open');
     var scrim = $('#rdScrim');
     if (scrim) scrim.hidden = true;
-  }
-  function toggleSide() {
-    if ($('#rdSide').classList.contains('open')) closeSide(); else openSide();
+    restoreSide();
   }
 
   // ---------- 绑定 ----------
   // 窗口尺寸变化：原文模式要重算基准缩放并重绘可见页（重排模式交给 CSS）
   var resizeTimer = null;
+  var lastMobile = null;
   function onResize() {
     updatePos();
+    // 跨断点（手机 ↔ 桌面）侧栏的交互方式不同，要重置
+    var nowMobile = window.matchMedia('(max-width: 820px)').matches;
+    if (lastMobile !== null && lastMobile !== nowMobile) onSideBreakpoint();
+    lastMobile = nowMobile;
     if (mode !== 'original' || !PDF.doc) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
@@ -1085,6 +1156,7 @@
   }
 
   function bind() {
+    lastMobile = window.matchMedia('(max-width: 820px)').matches;
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
     document.getElementById('rdMain').addEventListener('click', onContentTap);
@@ -1129,7 +1201,7 @@
       // 侧栏打开时：点到侧栏与目录按钮之外 → 关闭
       var side = $('#rdSide');
       if (side && side.classList.contains('open')) {
-        if (!e.target.closest('#rdSide') && !e.target.closest('#btnToc')) closeSide();
+        if (isMobileSide() && !e.target.closest('#rdSide') && !e.target.closest('#btnToc')) closeSide();
       }
     });
 
@@ -1257,6 +1329,7 @@
     loadPref();
     applyPref();
     bind();
+    restoreSide();
 
     // 手机端：进入即沉浸（无干扰）
     if (isMobile) setChrome(true);
