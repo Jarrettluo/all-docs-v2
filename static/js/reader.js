@@ -387,11 +387,14 @@
     appendDocNav(d);
 
     ensurePdfJs().then(function (lib) {
+      var vbase = PREFIX + '/static/vendor/pdfjs/';
       var task = lib.getDocument({
         url: withShare(PREFIX + '/api/doc/' + d.id + '/raw'),
-        cMapUrl: PREFIX + '/static/vendor/pdfjs/cmaps/',
+        cMapUrl: vbase + 'cmaps/',
         cMapPacked: true,
-        standardFontDataUrl: PREFIX + '/static/vendor/pdfjs/standard_fonts/',
+        standardFontDataUrl: vbase + 'standard_fonts/',
+        wasmUrl: vbase + 'wasm/',      // 6.x 起 JBIG2/JPEG2000/QCMS 走 wasm
+        iccUrl: vbase + 'iccs/',
         withCredentials: true
       });
       return task.promise;
@@ -441,21 +444,23 @@
     io: null, jumpQ: '', jumpPage: 0
   };
 
+  // pdf.js 6.x 只发 ESM（.mjs），用动态 import 加载。
+  // 好处：TextLayer 类内部会自己回填 PDF 内嵌字体、自己算 --font-height
+  // 和 --scale-x，不再需要外部补偿（旧版是靠 sans-serif + scaleX 凑宽度，
+  // 标题这种大字一眼就能看出错位）。
   var PDFJS_LOADING = null;
+  var PDFJS_VER = '6.5.438';
   function ensurePdfJs() {
     if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
     if (PDFJS_LOADING) return PDFJS_LOADING;
-    PDFJS_LOADING = new Promise(function (resolve, reject) {
-      var s = document.createElement('script');
-      s.src = PREFIX + '/static/vendor/pdfjs/pdf.min.js';
-      s.async = true;
-      s.onload = function () {
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          PREFIX + '/static/vendor/pdfjs/pdf.worker.min.js';
-        resolve(window.pdfjsLib);
-      };
-      s.onerror = function () { reject(new Error('pdf.js 加载失败')); };
-      document.head.appendChild(s);
+    var base = PREFIX + '/static/vendor/pdfjs/';
+    PDFJS_LOADING = import(base + 'pdf.min.mjs').then(function (mod) {
+      mod.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
+      window.pdfjsLib = mod;
+      return mod;
+    }).catch(function (e) {
+      PDFJS_LOADING = null;
+      throw new Error('pdf.js ' + PDFJS_VER + ' 加载失败：' + (e && e.message || e));
     });
     return PDFJS_LOADING;
   }
@@ -666,6 +671,8 @@
       // 容器尺寸也按实际 viewport 校正（占位是按 dims 估的，可能有取整误差）
       el.style.width = Math.round(vp.width) + 'px';
       el.style.height = Math.round(vp.height) + 'px';
+      // 6.x 的 TextLayer 依赖这个变量算字号与字符宽度
+      el.style.setProperty('--total-scale-factor', String(scale));
 
       var ctx = canvas.getContext('2d', { alpha: false });
       var rt = page.render({
@@ -681,19 +688,21 @@
         if (old) old.remove();
         el.insertBefore(canvas, el.firstChild);
 
-        // 文字层：完全交给 pdf.js 的 renderTextLayer（选中/复制/高亮都是它的能力），
-        // 我们只做一件事：把它用兜底字体画的字换成 PDF 内嵌的真实字体。
+        // 文字层：直接用 pdf.js 6.x 的 TextLayer 类（选中/复制/高亮/字体
+        // 回填/字符宽度补偿全在它内部完成，外部不要再干预）。
+        // 唯一要做的：把 --total-scale-factor 告诉它（6.x 比 3.x 的
+        // --scale-factor 多算了 outputScale，所以由容器传下去）。
         return page.getTextContent().then(function (tc) {
           if (!tc.items || !tc.items.length) return;
           var tl = document.createElement('div');
           tl.className = 'textLayer';
-          tl.style.setProperty('--scale-factor', scale);
           el.insertBefore(tl, canvas.nextSibling);
-          var task = window.pdfjsLib.renderTextLayer({
-            textContentSource: tc, container: tl, viewport: vp, textDivs: []
+          var tlTask = new window.pdfjsLib.TextLayer({
+            textContentSource: tc,
+            container: tl,
+            viewport: vp
           });
-          var done = (task && task.promise) ? task.promise : Promise.resolve();
-          return done.then(function () { applyRealFonts(tl, tc); });
+          return tlTask.render();
         });
       }).then(function () {
         delete PDF.rendering[pno];
@@ -708,38 +717,6 @@
       if (window.console) console.warn('render page ' + pno + ' failed', e && e.message);
       pump();
     });
-  }
-
-  // pdf.js 默认把文字层画成 sans-serif（近似字体），再靠 scaleX 凑出原始宽度。
-  // 小字号看不出，但标题这种 28~37px 的大字，字形差一目了然——选中框和
-  // 真实字对不上就是这么来的（实测平均偏差 22.9px）。
-  // 它其实已经把 PDF 内嵌字体以 g_d0_fN 注册进 document.fonts（status=loaded），
-  // 只要按 item 顺序回填 font-family，并把凑数的 scaleX 归 1，就能贴住真字
-  // （实测平均偏差降到 11.1px，且标题左右边缘基本重合）。
-  function applyRealFonts(tl, tc) {
-    var items = (tc.items || []).filter(function (it) { return it && it.str && it.str.length; });
-    var spans = tl.querySelectorAll('span');
-    if (!items.length || !spans.length) return;
-
-    // 正常情况 div 与 item 一一对应；数量不等时（pdf.js 会跳过高度≈0 的片段）
-    // 退回按文本内容匹配，避免整体错位。
-    var byText = null;
-    if (spans.length !== items.length) {
-      byText = {};
-      items.forEach(function (it) {
-        var k = String(it.str).trim();
-        if (k && !byText[k]) byText[k] = it.fontName;
-      });
-    }
-    var n = Math.min(spans.length, items.length);
-    for (var i = 0; i < spans.length; i++) {
-      var name = byText ? byText[String(spans[i].textContent || '').trim()] : items[i] && items[i].fontName;
-      if (!name) continue;
-      spans[i].style.fontFamily = '"' + name + '"';
-      if (spans[i].style.transform) {
-        spans[i].style.transform = spans[i].style.transform.replace(/scaleX\([^)]*\)/g, 'scaleX(1)');
-      }
-    }
   }
 
   // 卸载：把 canvas 尺寸清零，让浏览器回收位图内存

@@ -357,7 +357,8 @@ body.mode-original .paper::before { display: none; }
 }
 .orig-page img { width: 100%; height: auto; display: block; }
 /* pdf.js canvas：按容器宽度铺满，比例由 aspect-ratio 锁定 */
-.orig-page .pg-canvas { display: block; width: 100%; height: auto; }
+/* 宽高由 JS 按该页真实 viewport 写入 inline style，这里只保证显示为块级 */
+.orig-page .pg-canvas { display: block; }
 
 /* 占位骨架：只在未渲染时出现，保证滚动条长度稳定、不跳动 */
 .orig-page .pg-skel {
@@ -373,23 +374,86 @@ body.mode-original .paper::before { display: none; }
 .orig-page .pg-skel span { opacity: .55; }
 
 /* pdf.js 文字层：透明文字叠在 canvas 上，可选中/复制/搜索 */
+/* ------------------------------------------------------------------
+   pdf.js 6.x 官方文字层样式（照抄 web/pdf_viewer.css 的 .textLayer 段）
+   不要去"优化"它：TextLayer 类会往每个 span 上写 --font-height / --scale-x
+   / --rotate，这里少了任何一条，字号和字符宽度就不对，选中框和真字就错位。
+   ------------------------------------------------------------------ */
 .orig-page .textLayer {
-  position: absolute; inset: 0; overflow: hidden;
-  line-height: 1; text-align: initial; text-size-adjust: none;
-  -webkit-text-size-adjust: none; forced-color-adjust: none;
-  transform-origin: 0 0; caret-color: CanvasText; z-index: 2;
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
   opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  -moz-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 2;
+
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
 }
-.orig-page .textLayer span,
-.orig-page .textLayer br {
-  color: transparent; position: absolute; white-space: pre;
-  cursor: text; transform-origin: 0% 0%;
+
+.orig-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 这两条是 6.x 的核心：字号来自 --font-height，宽度补偿来自 --scale-x，
+   都由 TextLayer 内部按 PDF 内嵌字体实测得出。 */
+.orig-page .textLayer > :not(.markedContent),
+.orig-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+             scale(var(--min-font-size-inv));
+}
+.orig-page .textLayer .markedContent { display: contents; }
+.orig-page .textLayer span[role="img"] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
 }
 /* canvas 本身不参与命中测试，选中走文字层 */
 .orig-page .pg-canvas { pointer-events: none; }
-.orig-page .textLayer ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-.orig-page .textLayer span::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.orig-page .textLayer ::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: transparent;
+}
+.orig-page .textLayer span::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: transparent;
+}
+.orig-page .textLayer br::selection { background: transparent; }
 .orig-page .textLayer mark { color: transparent; background: rgba(255, 214, 92, .55); }
+/* 让选中范围能连到页面底部（官方 .endOfContent 的作用） */
+.orig-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+.orig-page .textLayer .endOfContent.active { top: 0; }
 
 /* 装载中 */
 .orig-loading {
