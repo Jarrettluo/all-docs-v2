@@ -1573,3 +1573,10 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
 }
 .at-warn { font-size: 11.5px; color: #b3261e; line-height: 1.6; }
 .at-act { display: flex; gap: 7px; margin-top: 9px; }
+
+/* 接入 AI：提示词下方的有效期 + 重置 */
+.agent-foot {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--ink-4); margin: 9px 0 0;
+}
+.agent-foot .linkbtn { font-size: 11.5px; }

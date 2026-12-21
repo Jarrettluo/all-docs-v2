@@ -130,6 +130,10 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 -- 老库升级：补上昵称列（可空，不影响已有数据）
 ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname TEXT DEFAULT '';
+-- 智能体令牌的「版本号」：令牌由 HMAC(密钥, 用户id+版本) 派生，
+-- 吊销时把版本号 +1，旧令牌就再也派生不出来了。
+-- 这样令牌明文不必存库（只存哈希），但随时能重新算出来塞进提示词。
+ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_key_ver INT DEFAULT 0;
 
 -- 迁移：给已有表补上归属者（NULL/空 = 公共，所有能查看的人可见）
 ALTER TABLE docs ADD COLUMN IF NOT EXISTS owner_id TEXT DEFAULT '';

@@ -265,7 +265,6 @@
     function open() {
       sheet.hidden = false;
       loadPrompt();
-      loadTokens();
       loadCalls();
     }
     function close() { sheet.hidden = true; }
@@ -285,19 +284,18 @@
         pre.textContent = r.prompt || '';
         pre.setAttribute('data-loaded', '1');
         state.agentPrompt = r.prompt || '';
-        var base = r.base || '';
-        var list = $('#agentApi');
-        var eps = [
-          ['POST', '/api/agent/search', '检索，结果已相关度重排'],
-          ['GET', '/api/agent/doc/{id}', '读全文（按页）'],
-          ['GET', '/api/agent/doc/{id}/download', '下载原件'],
-          ['POST', '/api/agent/upload', '上传入库'],
-        ];
-        list.innerHTML = eps.map(function (x) {
-          return '<li><span class="m">' + x[0] + '</span>' +
-            '<span class="p">' + esc(x[1].replace('/api/agent', base + '/api/agent')) + '</span>' +
-            '<span class="d">' + esc(x[2]) + '</span></li>';
-        }).join('');
+        // 提示词里已经带好令牌，这里只补一句有效期说明
+        var exp = $('#agentExpire');
+        if (exp) {
+          if (r.token_ready && r.expires_at) {
+            exp.textContent = '令牌有效期至 ' + String(r.expires_at).slice(0, 10) +
+              '，到期会自动续期。';
+          } else if (r.token_ready === false) {
+            exp.textContent = '当前账号不可用，无法生成令牌。';
+          } else {
+            exp.textContent = '';
+          }
+        }
       }).catch(function (e) {
         pre.textContent = '加载失败：' + e.message;
       });
@@ -355,101 +353,41 @@
       }
     });
 
-    // ---- 我的令牌：一人一 token，带有效期，可在系统管理里统一查看 ----
-    function loadTokens() {
-      var box = $('#agentTokens');
-      if (!box) return;
-      api('/agent/tokens').then(function (r) {
-        var items = r.items || [];
-        if (!items.length) {
-          box.innerHTML = '<p class="agent-empty">还没有令牌。生成一个后填进智能体即可调用。</p>';
-          return;
-        }
-        box.innerHTML = items.map(function (t) {
-          var st, cls;
-          if (!t.enabled) { st = '已停用'; cls = 'off'; }
-          else if (t.expired) { st = '已过期'; cls = 'dead'; }
-          else {
-            var days = t.permanent ? null
-              : Math.ceil((new Date(t.expires_at) - Date.now()) / 86400000);
-            st = days === null ? '永久' : (days <= 7 ? '剩 ' + days + ' 天' : '有效');
-            cls = days !== null && days <= 7 ? 'warn' : 'on';
+    // 重置令牌：提示词里的令牌随之作废，重新拉一次提示词就带新的
+    var rotBtn = $('#btnRotateToken');
+    if (rotBtn) {
+      rotBtn.addEventListener('click', function () {
+        if (!confirm('重置后旧提示词里的令牌会立即失效。\n' +
+                     '已经粘贴给智能体的那段需要换成新的。\n\n确定重置？')) return;
+        rotBtn.disabled = true;
+        post('/agent/tokens/rotate', {}).then(function () {
+          // 清掉缓存标记，强制重新拉带新令牌的提示词
+          $('#agentPrompt').setAttribute('data-loaded', '0');
+          state.agentPrompt = '';
+          return new Promise(function (res) {
+            $('#agentPrompt').textContent = '正在生成新令牌…';
+            res();
+          });
+        }).then(function () {
+          return api('/agent/prompt');
+        }).then(function (r) {
+          var pre = $('#agentPrompt');
+          pre.textContent = r.prompt || '';
+          pre.setAttribute('data-loaded', '1');
+          state.agentPrompt = r.prompt || '';
+          var exp = $('#agentExpire');
+          if (exp && r.expires_at) {
+            exp.textContent = '令牌有效期至 ' + String(r.expires_at).slice(0, 10) +
+              '，到期会自动续期。';
           }
-          return '<div class="agent-token ' + cls + '">' +
-            '<div class="at-top">' +
-              '<span class="at-name">' + esc(t.name || '未命名') + '</span>' +
-              '<span class="at-state">' + esc(st) + '</span>' +
-            '</div>' +
-            '<div class="at-meta">' +
-              (t.permanent ? '永久有效' : '过期 ' + esc((t.expires_at || '').slice(0, 10))) +
-              ' · 调用 ' + (t.use_count || 0) + ' 次' +
-              (t.last_used ? ' · 最近 ' + esc(t.last_used.slice(5, 16)) : '') +
-            '</div>' +
-            '<div class="at-act">' +
-              '<button class="btn tiny" data-ttoggle="' + esc(t.id) + '" data-on="' +
-                (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button>' +
-              '<button class="btn tiny danger" data-trevoke="' + esc(t.id) + '">吊销</button>' +
-            '</div></div>';
-        }).join('');
-
-        $$('#agentTokens [data-ttoggle]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            var on = b.getAttribute('data-on') === '1';
-            post('/agent/tokens/' + b.getAttribute('data-ttoggle') + '/toggle',
-              { enabled: !on }).then(function () {
-              toast(on ? '已停用' : '已启用');
-              loadTokens();
-            }).catch(function (e) { toast(e.message); });
-          });
+          toast('已重置，请重新复制提示词');
+          rotBtn.disabled = false;
+        }).catch(function (e) {
+          toast('重置失败：' + e.message);
+          rotBtn.disabled = false;
         });
-        $$('#agentTokens [data-trevoke]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            if (!confirm('吊销这个令牌？使用它的智能体会立即失效。')) return;
-            del('/agent/tokens/' + b.getAttribute('data-trevoke')).then(function () {
-              toast('已吊销');
-              loadTokens();
-            }).catch(function (e) { toast(e.message); });
-          });
-        });
-      }).catch(function (e) {
-        box.innerHTML = '<p class="agent-empty">加载失败：' + esc(e.message) + '</p>';
       });
     }
-
-    // 生成令牌：默认 90 天，明文只显示这一次
-    $('#btnNewTokenQuick').addEventListener('click', function () {
-      var name = prompt('给这个令牌起个名字（便于区分用途）',
-        (me && (me.nickname || me.username) || '') + ' 的 agent');
-      if (name === null) return;
-      post('/agent/tokens', { name: name || '', days: 90 }).then(function (r) {
-        var exp = r.permanent ? '永久有效' : '有效期至 ' + (r.expires_at || '').slice(0, 10);
-        var box = $('#agentTokens');
-        box.innerHTML = '<div class="agent-token new">' +
-          '<div class="at-top"><span class="at-name">' + esc(r.name || '新令牌') + '</span>' +
-          '<span class="at-state">' + esc(exp) + '</span></div>' +
-          '<div class="at-token">' + esc(r.token) + '</div>' +
-          '<div class="at-warn">只显示这一次，请立刻复制保存。</div>' +
-          '<div class="at-act">' +
-            '<button class="btn tiny" id="tkCopy">复制</button>' +
-            '<button class="btn tiny" id="tkDone">完成</button>' +
-          '</div></div>';
-        $('#tkCopy').addEventListener('click', function () {
-          var v = r.token;
-          var done = function () { toast('已复制'); };
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(v).then(done).catch(fb);
-          } else fb();
-          function fb() {
-            var ta = document.createElement('textarea');
-            ta.value = v; ta.style.position = 'fixed'; ta.style.opacity = '0';
-            document.body.appendChild(ta); ta.select();
-            try { document.execCommand('copy'); done(); } catch (e) { toast('请手动复制'); }
-            document.body.removeChild(ta);
-          }
-        });
-        $('#tkDone').addEventListener('click', loadTokens);
-      }).catch(function (e) { toast(e.message); });
-    });
 
     $('#btnClearCalls').addEventListener('click', function () {
       del('/agent/calls').then(function () {

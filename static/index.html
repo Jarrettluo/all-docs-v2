@@ -273,13 +273,8 @@
       </button>
     </div>
     <div class="agent-body">
-      <div class="agent-block">
-        <div class="agent-block-head">
-          <span>我的令牌</span>
-          <button class="btn sm primary" id="btnNewTokenQuick">生成令牌</button>
-        </div>
-        <div class="agent-tokens" id="agentTokens"><p class="loadline">加载中…</p></div>
-      </div>
+      <p class="agent-lead">把下面这段提示词整段复制给你的智能体（Claude、ChatGPT、Cursor、自建 Agent 都行）。
+        里面已经带好了你的访问令牌，粘贴过去就能用。</p>
 
       <div class="agent-block">
         <div class="agent-block-head">
@@ -290,18 +285,15 @@
           </button>
         </div>
         <pre class="agent-prompt" id="agentPrompt">加载中…</pre>
+        <p class="agent-foot" id="agentFoot">
+          <span id="agentExpire"></span>
+          <button class="linkbtn" id="btnRotateToken" type="button">重置令牌</button>
+        </p>
       </div>
 
       <div class="agent-block">
         <div class="agent-block-head">
-          <span>接口</span>
-        </div>
-        <ul class="agent-api" id="agentApi"></ul>
-      </div>
-
-      <div class="agent-block">
-        <div class="agent-block-head">
-          <span>调用记录</span>
+          <span>我的调用记录</span>
           <button class="btn sm" id="btnClearCalls">清空</button>
         </div>
         <div class="agent-calls" id="agentCalls"><p class="loadline">加载中…</p></div>

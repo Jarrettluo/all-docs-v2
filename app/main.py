@@ -1791,15 +1791,61 @@ async def agent_tokens_toggle(tid: str, request: Request):
     return out({"ok": True})
 
 
+# ---------------- 默认令牌：重置 ----------------
+# 前端不再要求「手动生成令牌」，提示词里自带。
+# 所以这里只保留一个「重置」入口：怀疑泄露时点一下，旧令牌立即失效。
+
+@app.post("/api/agent/tokens/rotate")
+async def agent_tokens_rotate(request: Request):
+    """重置我的默认令牌。旧令牌立即失效，下次取提示词就是新的。"""
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    if not tokens.rotate_default(me_row["id"]):
+        raise HTTPException(404, "用户不存在")
+    audit.log(audit.TOKEN_REVOKE, user_row=me_row, target_type="token",
+              target_name="默认令牌", ip=_client_ip(request),
+              detail="重置（旧令牌立即失效）")
+    d = tokens.default_token(me_row["id"])
+    return out({"rotated": True, "expires_at": d.get("expires_at") if d else None})
+
+
 @app.get("/api/agent/prompt")
 def agent_prompt(request: Request):
-    """提示词。
+    """提示词 —— **自动带上该用户自己的令牌**。
 
-    注意：不再把真令牌写进提示词。这段文本很容易被截图/转发，
-    凭据一旦混进去就等于泄露。令牌在「接入 AI」面板单独展示与复制。
+    设计变化（佳瑞 2026-12-22）：
+    不再要求用户先手动点「生成令牌」，点开面板就有、复制即用。
+    令牌是派生出来的（HMAC(密钥, 用户id+版本)），所以每次都能重新算出来，
+    库里不存明文。撤销走 /api/agent/tokens/rotate。
+
+    风险与对策：提示词会带着真令牌，截图/转发就等于泄露。所以：
+      · 提示词**开头第一行**写明「这段文字里有你的访问令牌，别外传」
+      · 「系统管理 → 令牌」里可以一键重置，旧令牌立即失效
     """
     base = public_base(request)
-    return out({"prompt": agent.instruction(base, include_key=False), "base": base})
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+
+    d = tokens.default_token(me_row["id"])
+    if not d or not d.get("token"):
+        # 账号被停用之类：不发明文，提示词里留占位符
+        return out({"prompt": agent.instruction(base, token="<账号不可用，请联系管理员>"),
+                    "base": base, "token_ready": False})
+
+    prompt = agent.instruction(base, token=d["token"])
+    # 顶部加一行显眼的警示（放最前面，因为提示词经常被整段复制/截图）
+    warn = ("【重要】这段文字里包含你的专属访问令牌，等同于密码。"
+            "只粘贴给你自己的智能体，不要发到群里或截图外传。"
+            "如果怀疑泄露，去「系统管理 → 令牌」点重置，旧令牌会立即失效。\n\n")
+    return out({
+        "prompt": warn + prompt,
+        "base": base,
+        "token_ready": True,
+        "expires_at": d.get("expires_at"),
+        "days": d.get("days"),
+    })
 
 
 # ---------------- 分享 ----------------

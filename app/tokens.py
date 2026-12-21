@@ -23,9 +23,10 @@ token 是 256 位随机串，暴力破解不可行，不需要慢哈希。
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 
 from . import db
@@ -46,6 +47,104 @@ def _hash(token: str) -> str:
 
 def _new_token() -> str:
     return PREFIX + secrets.token_urlsafe(32)
+
+
+# ---------------- 默认令牌（派生，随提示词一起复制） ----------------
+#
+# 为什么不直接存明文：库里存明文等于把所有用户的凭据集中放在一张表里，
+# 一旦库被读到就全线失守。改成「派生」——
+#     token = "ad_" + base64url(HMAC-SHA256(SESSION_SECRET, "{user_id}:{ver}"))
+# 好处：
+#   · 明文不入库（表里仍只存 sha256），但服务端随时能重新算出来写进提示词
+#   · 吊销 = 把 users.agent_key_ver +1，旧令牌再也派生不出来，立即失效
+#   · 每个用户天然只有自己的令牌，不会串号
+# 代价：SESSION_SECRET 一换，所有派生令牌一起失效（需要重新复制提示词）。
+# 这个代价可以接受 —— 换密钥本来就应该让旧凭据作废。
+
+DEFAULT_TOKEN_NAME = "默认令牌（随提示词复制）"
+
+
+def _derive(user_id: str, ver: int) -> str:
+    from . import auth
+    msg = f"{user_id}:{int(ver or 0)}".encode()
+    mac = hmac.new(auth.secret().encode(), msg, hashlib.sha256).digest()
+    body = base64.urlsafe_b64encode(mac).decode().rstrip("=")[:43]
+    return PREFIX + body
+
+
+def default_token(user_id: str, *, days: int = DEFAULT_DAYS) -> dict:
+    """拿到（必要时创建/续期）该用户的默认令牌，返回明文。
+
+    这个令牌不需要用户手动点「生成」——点开「接入 AI」或复制提示词时自动就绪，
+    跟着提示词一起被复制走，智能体拿到就能用。
+
+    续期策略：有效期过了就顺延一个新的 90 天（令牌串本身不变），
+    这样用户不会遇到「昨天还好好的、今天突然 401」。
+    想彻底作废旧令牌 → 调 rotate_default()。
+    """
+    row = db.q1("SELECT id, agent_key_ver, enabled FROM users WHERE id=?", (user_id,))
+    if not row:
+        return {}
+    if not row.get("enabled", 1):
+        # 账号停用了就别再发令牌
+        return {}
+
+    ver = int(row.get("agent_key_ver") or 0)
+    token = _derive(user_id, ver)
+    th = _hash(token)
+    expires = datetime.now(timezone.utc) + timedelta(days=int(days or DEFAULT_DAYS))
+
+    ex = db.q1("SELECT * FROM agent_tokens WHERE token_hash=?", (th,))
+    if ex:
+        need_renew = False
+        exp = ex.get("expires_at")
+        if exp is not None:
+            e = exp
+            if isinstance(e, str):
+                try:
+                    e = datetime.fromisoformat(e.replace("Z", "+00:00"))
+                except ValueError:
+                    e = None
+            if e is not None:
+                if e.tzinfo is None:
+                    e = e.replace(tzinfo=timezone.utc)
+                need_renew = datetime.now(timezone.utc) > e
+        # 默认令牌始终可用（它的「吊销」入口是 rotate_default），
+        # 所以这里顺手把 enabled 拉回 1，避免提示词里塞一个用不了的令牌
+        db.ex("UPDATE agent_tokens SET expires_at=?, enabled=1, name=? WHERE id=?",
+              (expires if need_renew or exp is None else exp, DEFAULT_TOKEN_NAME, ex["id"]))
+        expires_out = expires if (need_renew or exp is None) else exp
+    else:
+        tid = db.new_id()
+        db.ex(
+            "INSERT INTO agent_tokens(id,user_id,name,token_hash,expires_at,enabled,created_at)"
+            " VALUES(?,?,?,?,?,1,now())",
+            (tid, user_id, DEFAULT_TOKEN_NAME, th, expires))
+        expires_out = expires
+
+    return {
+        "token": token,
+        "expires_at": expires_out.isoformat() if expires_out else None,
+        "days": int(days or DEFAULT_DAYS),
+        "permanent": expires_out is None,
+        "default": True,
+    }
+
+
+def rotate_default(user_id: str) -> bool:
+    """重置默认令牌：版本号 +1，旧令牌立即失效，下次取提示词会得到新的。"""
+    row = db.q1("SELECT agent_key_ver FROM users WHERE id=?", (user_id,))
+    if not row:
+        return False
+    old_ver = int(row.get("agent_key_ver") or 0)
+    # 先删掉旧派生令牌的记录，避免表里留一条永远匹配不上的死记录
+    try:
+        db.ex("DELETE FROM agent_tokens WHERE token_hash=?",
+              (_hash(_derive(user_id, old_ver)),))
+    except Exception:
+        pass
+    db.ex("UPDATE users SET agent_key_ver=? WHERE id=?", (old_ver + 1, user_id))
+    return True
 
 
 def _fmt(v) -> str:

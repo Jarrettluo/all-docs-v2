@@ -203,7 +203,7 @@ def instruction(base_url: str, include_key: bool = True, token: str = "") -> str
     return f"""你是接入了「全文档」（All Docs）的智能体。全文档是一个私有文档库，存放课件、专利、标准、技术方案与每日日报。
 
 站点地址：{base}
-⚠️ 必须使用 https 与默认端口 443，不要用 http，也不要换端口。
+【注意】必须使用 https 与默认端口 443，不要用 http，也不要换端口。
 
 ## 一、先验证链路（不需要令牌）
 GET {base}/api/agent/ping
