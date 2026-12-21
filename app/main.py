@@ -531,12 +531,29 @@ def doc_file(doc_id: str):
         raise HTTPException(404, "文档不存在")
     try:
         url = store.presign_get(service.object_key(row["stored"]), expires=3600,
-                               filename=row["title"],
+                               filename=_download_name(row),
                                content_type=row.get("mime") or "application/octet-stream",
                                inline=True)
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
     return RedirectResponse(url, status_code=302)
+
+
+def _download_name(row: dict) -> str:
+    """下载文件名：标题 + 原始扩展名。
+
+    早期直接拿 title 当文件名，导出的文件没有 .pdf/.docx 后缀，
+    下载下来双击打不开（系统不知道用什么程序打开）。
+    """
+    title = (row.get("title") or "document").strip()
+    ext = (row.get("ext") or "").lower().lstrip(".")
+    if not ext:
+        stored = row.get("stored") or ""
+        ext = stored.rsplit(".", 1)[-1].lower() if "." in stored else ""
+    # 标题里已经带同后缀就别重复
+    if ext and not title.lower().endswith("." + ext):
+        return f"{title}.{ext}"
+    return title
 
 
 @app.get("/api/doc/{doc_id}/download")
@@ -547,7 +564,7 @@ def doc_download(doc_id: str):
         raise HTTPException(404, "文档不存在")
     try:
         url = store.presign_get(service.object_key(row["stored"]), expires=3600,
-                               filename=row["title"], inline=False)
+                               filename=_download_name(row), inline=False)
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
     return RedirectResponse(url, status_code=302)

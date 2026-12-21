@@ -38,6 +38,8 @@
   --yue-c-light: var(--ink-4);
   --yue-c-accent: var(--accent);
   --yue-c-divider: var(--line-2);
+  /* PDF 选中色：淡琥珀黄，rgba 保证不遮住底下的字形 */
+  --pdf-sel: rgba(255, 205, 66, .42);
   --yue-c-tr: var(--line);
   --syntax-text: var(--ink);
   --syntax-pre-bg: var(--bg);
@@ -54,6 +56,7 @@ body.theme-dark {
   --line: #2b281f; --line-2: #3a362a; --accent: #d96a54; --accent-wash: #2a1d18;
   --ui-bg: rgba(22, 21, 16, .9);
   --yue-c-divider: #3a362a; --yue-c-tr: #2b281f;
+  --pdf-sel: rgba(255, 196, 60, .30);
   --syntax-pre-bg: #221f18; --syntax-cap-bg: #2b281f;
 }
 
@@ -162,8 +165,10 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 .rd-side::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
 
 /* 侧栏遮罩：手机端打开侧栏后点空白处即可关闭 */
+/* 遮罩必须在侧栏之下：原来是 44 > 侧栏 30，一打开目录就把侧栏盖住，
+   目录里的链接全点不到（看着像「目录按钮没用」）。 */
 .rd-scrim {
-  position: fixed; inset: 0; z-index: 44;
+  position: fixed; inset: 0; z-index: 28;
   background: rgba(18, 15, 8, .42);
   backdrop-filter: blur(2px);
   animation: scrim-in .2s ease;
@@ -434,12 +439,14 @@ body.mode-original .paper::before { display: none; }
 }
 /* canvas 本身不参与命中测试，选中走文字层 */
 .orig-page .pg-canvas { pointer-events: none; }
+/* 选中色：仿福昕阅读器的高亮黄（暖、柔、不遮字）。
+   红色 accent 在整页扫描件上太扎眼，黄色更接近纸质书划线的手感。 */
 .orig-page .textLayer ::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--pdf-sel);
   color: transparent;
 }
 .orig-page .textLayer span::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--pdf-sel);
   color: transparent;
 }
 .orig-page .textLayer br::selection { background: transparent; }
@@ -454,6 +461,12 @@ body.mode-original .paper::before { display: none; }
   user-select: none;
 }
 .orig-page .textLayer .endOfContent.active { top: 0; }
+
+/* 顶栏按钮禁用（原文版面下字号无效） */
+.rd-icon:disabled,
+.rd-icon.is-disabled {
+  opacity: .32; cursor: not-allowed; pointer-events: none;
+}
 
 /* 装载中 */
 .orig-loading {

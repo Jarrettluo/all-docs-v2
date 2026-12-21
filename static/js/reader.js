@@ -421,6 +421,7 @@
       $('#origLoading') && $('#origLoading').remove();
       bindOriginalIO(wrap);
       syncZoomBar();
+      syncTypeBtn();
       if (jumpPage > 0) setTimeout(function () { scrollToPage(jumpPage); }, 80);
     }).catch(function (e) {
       var box = $('#origLoading');
@@ -1203,6 +1204,17 @@
     return !!ORIG_EXTS[(d.ext || '').toLowerCase()];
   }
 
+  // 原文模式下字号/版式无意义（那是图片，改不了字），把按钮置灰
+  function syncTypeBtn() {
+    var b = $('#btnType');
+    if (!b) return;
+    var off = (mode === 'original');
+    b.disabled = off;
+    b.classList.toggle('is-disabled', off);
+    b.title = off ? '原文版面不支持调整字号（切到重排阅读可用）' : '字号与版式';
+    if (off) { var pop = $('#typePop'); if (pop) pop.hidden = true; }
+  }
+
   // 同步模式条的可见性与选中态
   function syncModebar() {
     var bar = $('#rdModebar');
@@ -1236,6 +1248,7 @@
       if (h > 0) window.scrollTo(0, h * (curPage / Math.max(doc.page_count || 1, 1)));
     }
     syncModebar();
+    syncTypeBtn();          // 切模式必须同步字号按钮可用性
     if (remember) toast(mode === 'original' ? '原文版面' : '重排阅读');
   }
 
@@ -1286,6 +1299,7 @@
         renderReflow(d, jumpQ);
       }
       syncModebar();
+      syncTypeBtn();
 
       // 恢复阅读进度 / 跳转到命中页
       var p = d.progress || {};
