@@ -3,6 +3,7 @@
   var form = document.getElementById('regForm');
   var closed = document.getElementById('closedCard');
   var username = document.getElementById('username');
+  var nickname = document.getElementById('nickname');
   var pw = document.getElementById('pw');
   var pw2 = document.getElementById('pw2');
   var btn = document.getElementById('btnReg');
@@ -25,9 +26,10 @@
         return;
       }
       if (d.needs_bootstrap) {
-        sub.textContent = '首次部署 · 这个账号将成为管理员';
-        hint.textContent = '第一个账号自动获得管理员权限，可管理用户与角色。';
-        document.title = '创建管理员 · 全文档';
+        // 首次部署：账户性质提示保留在标题里就够了，
+        // 页面上不再堆说明文字（佳瑞要求去掉这类引导语）
+        sub.textContent = '创建第一个账号';
+        document.title = '注册 · 全文档';
       }
       form.hidden = false;
     })
@@ -39,6 +41,10 @@
     if (!u || !pw.value) return;
     if (pw.value !== pw2.value) { fail('两次输入的密码不一致'); return; }
     if (pw.value.length < 6) { fail('密码至少 6 位'); return; }
+    // 账号只接受手机号或邮箱，前端先挡一道，省一次往返
+    var isPhone = /^1[3-9]\d{9}$/.test(u);
+    var isEmail = /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(u);
+    if (!isPhone && !isEmail) { fail('账号请填手机号或邮箱'); return; }
 
     btn.disabled = true; btn.textContent = '注册中…';
     err.textContent = '';
@@ -47,7 +53,11 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ username: u, password: pw.value })
+      body: JSON.stringify({
+        username: u,
+        password: pw.value,
+        nickname: (nickname && nickname.value || '').trim()
+      })
     }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
       .then(function (x) {
         if (x.s === 200 && x.j.code === 0) {

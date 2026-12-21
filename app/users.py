@@ -75,12 +75,27 @@ ROLE_LABEL: dict[str, str] = {
 
 DEFAULT_ROLE = "user"
 
-USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{2,32}$")
+# 账号允许两种形态：手机号（11 位数字）或邮箱。
+# 之所以不再允许「随便起个英文名」：邮箱/手机号是天然的弱唯一标识，
+# 后面要接「找回密码」「绑定通知」都用得上，一开始就收对能省一次迁移。
+PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+USERNAME_RE = re.compile(r"^(?:1[3-9]\d{9}|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})$")
 MIN_PASSWORD = 6
 
 
 class UserError(ValueError):
     """用户操作的业务错误（消息直接回给前端）。"""
+
+
+class ValidationError(UserError):
+    """输入格式不对（账号格式、密码太短）。
+
+    和 UserError 分开是因为：格式错误是用户**当场就能改对**的，
+    不该算作一次「攻击尝试」去消耗限速额度 ——
+    否则有人连打 6 次短密码，就被锁 5 分钟，非常挫。
+    上限、重名这类才计入限速。
+    """
 
 
 # ---------------- 查询 ----------------
@@ -118,9 +133,13 @@ def effective_perms(row: dict | None) -> list[str]:
 def public_view(row: dict) -> dict:
     """给前端的用户信息（绝不包含口令哈希）。"""
     perms = effective_perms(row)
+    nick = (row.get("nickname") or "").strip()
     return {
         "id": row.get("id"),
         "username": row.get("username"),
+        # 昵称是可选的显示名；没填就回落到用户名，前端不用到处判空
+        "nickname": nick,
+        "display": nick or row.get("username"),
         "role": row.get("role") or DEFAULT_ROLE,
         "role_label": ROLE_LABEL.get(row.get("role") or DEFAULT_ROLE, "普通用户"),
         "perms": perms,
@@ -170,22 +189,23 @@ def has_perm(row: dict | None, perm: str) -> bool:
 # ---------------- 写入 ----------------
 
 def create(username: str, password: str, *, role: str = DEFAULT_ROLE,
-           perms: list[str] | None = None, note: str = "") -> dict:
+           perms: list[str] | None = None, note: str = "",
+           nickname: str = "") -> dict:
     username = (username or "").strip()
     if not USERNAME_RE.match(username):
-        raise UserError("用户名只能用 2-32 位字母、数字、下划线、点或横线")
+        raise ValidationError("账号请填手机号或邮箱")
     if len(password or "") < MIN_PASSWORD:
-        raise UserError(f"密码至少 {MIN_PASSWORD} 位")
+        raise ValidationError(f"密码至少 {MIN_PASSWORD} 位")
     if role not in ROLE_PRESETS:
         raise UserError("角色不存在")
     if by_username(username):
-        raise UserError("用户名已被占用")
+        raise UserError("该账号已被注册")
 
     uid = db.new_id()
     db.ex(
-        "INSERT INTO users(id,username,password_hash,role,perms,enabled,note,created_at) "
-        "VALUES(?,?,?,?,?,1,?,?)",
-        (uid, username, auth.hash_password(password), role,
+        "INSERT INTO users(id,username,nickname,password_hash,role,perms,enabled,note,created_at) "
+        "VALUES(?,?,?,?,?,?,1,?,?)",
+        (uid, username, (nickname or "").strip()[:40], auth.hash_password(password), role,
          json.dumps(_norm_perms(perms), ensure_ascii=False) if perms else "",
          (note or "")[:200], db.now()),
     )
@@ -233,6 +253,10 @@ def update(user_id: str, payload: dict) -> dict:
         sets.append("enabled=?")
         args.append(enabled)
 
+    if "nickname" in payload:
+        sets.append("nickname=?")
+        args.append(str(payload.get("nickname") or "").strip()[:40])
+
     if "note" in payload:
         sets.append("note=?")
         args.append(str(payload.get("note") or "")[:200])
@@ -240,7 +264,7 @@ def update(user_id: str, payload: dict) -> dict:
     if payload.get("password"):
         pw = str(payload["password"])
         if len(pw) < MIN_PASSWORD:
-            raise UserError(f"密码至少 {MIN_PASSWORD} 位")
+            raise ValidationError(f"密码至少 {MIN_PASSWORD} 位")
         sets.append("password_hash=?")
         args.append(auth.hash_password(pw))
 

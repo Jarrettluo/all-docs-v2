@@ -333,7 +333,8 @@ async def do_login(request: Request):
     remain = auth.remaining_lock(ip)
     if remain > 0:
         return JSONResponse(
-            {"code": 429, "msg": f"尝试次数过多，请 {remain} 秒后再试", "data": None},
+            {"code": 429,
+             "msg": f"输错次数过多，请{auth.human_wait(remain)}后再试", "data": None},
             status_code=429)
 
     try:
@@ -353,10 +354,11 @@ async def do_login(request: Request):
 
     if not ok:
         auth.note_failure(ip)
-        left = max(0, auth._FAIL_LIMIT - len(auth._FAILS.get(ip, [])))
-        return JSONResponse(
-            {"code": 401, "msg": f"用户名或密码不正确（还可试 {left} 次）", "data": None},
-            status_code=401)
+        left = max(0, auth._FAIL_LIMIT - auth.fail_count(ip))
+        msg = "用户名或密码不正确"
+        if left <= 3:          # 快到上限才提醒，平时不刷这个数字
+            msg += f"（还可试 {left} 次）"
+        return JSONResponse({"code": 401, "msg": msg, "data": None}, status_code=401)
 
     auth.clear_failures(ip)
     users.touch_login(row["id"])
@@ -442,10 +444,13 @@ def register_state():
 @app.post("/api/register")
 async def do_register(request: Request):
     ip = _client_ip(request)
-    remain = auth.remaining_lock(ip)
+    # 注册用独立额度：和登录共用一个计数会让「刚输错几次密码」的人
+    # 连注册都不让做，体验很差
+    remain = auth.reg_locked(ip)
     if remain > 0:
         return JSONResponse(
-            {"code": 429, "msg": f"操作太频繁，请 {remain} 秒后再试", "data": None},
+            {"code": 429,
+             "msg": f"注册太频繁，请{auth.human_wait(remain)}后再试", "data": None},
             status_code=429)
 
     try:
@@ -466,13 +471,19 @@ async def do_register(request: Request):
             str(body.get("username") or ""),
             str(body.get("password") or ""),
             role=role,
+            nickname=str(body.get("nickname") or ""),
             note="首个账号，自动设为管理员" if first_user else "",
         )
+    except users.ValidationError as e:
+        # 格式不对（账号不是手机号/邮箱、密码太短）：用户当场能改，
+        # 不计入限速，否则连改几次密码就被锁，体验很差
+        return JSONResponse({"code": 400, "msg": str(e), "data": None}, status_code=400)
     except users.UserError as e:
-        auth.note_failure(ip)
+        # 重名这类是真冲突，计入限速（防脚本枚举账号）
+        auth.note_reg_failure(ip)
         return JSONResponse({"code": 400, "msg": str(e), "data": None}, status_code=400)
 
-    auth.clear_failures(ip)
+    auth.clear_reg_failures(ip)
     users.touch_login(row["id"])
     token = auth.make_session(row["id"])
     resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True, "user": row}})
@@ -510,6 +521,7 @@ async def users_create(request: Request):
             str(body.get("password") or ""),
             role=str(body.get("role") or users.DEFAULT_ROLE),
             perms=body.get("perms"),
+            nickname=str(body.get("nickname") or ""),
             note=str(body.get("note") or ""),
         )
     except users.UserError as e:

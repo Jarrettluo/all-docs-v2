@@ -1533,7 +1533,8 @@
     if (box) {
       if (me) {
         box.hidden = false;
-        $('#sideUserName').textContent = me.username || '';
+        // 有昵称就显示昵称，没有则显示账号
+        $('#sideUserName').textContent = me.display || me.nickname || me.username || '';
         $('#sideUserRole').textContent = me.role_label || '';
       } else {
         box.hidden = true;
@@ -1653,9 +1654,11 @@
         if (!u.enabled) badges += '<span class="user-badge off">已停用</span>';
         if (u.own_perms && u.own_perms.length) badges += '<span class="user-badge">自定义权限</span>';
 
+        var hasNick = u.nickname && u.nickname !== u.username;
         return '<div class="user-card' + (u.enabled ? '' : ' off') + '" data-uid="' + esc(u.id) + '">' +
           '<div class="user-card-head">' +
-            '<span class="user-name">' + esc(u.username) + '</span>' +
+            '<span class="user-name">' + esc(hasNick ? u.nickname : u.username) + '</span>' +
+            (hasNick ? '<span class="user-acct">' + esc(u.username) + '</span>' : '') +
             (isSelf ? '<span class="user-self">我</span>' : '') +
             badges +
           '</div>' +
@@ -1710,8 +1713,10 @@
       box.innerHTML =
         '<div class="user-name">新建用户</div>' +
         '<div class="user-edit">' +
-          '<div class="ue-row"><label>用户名</label>' +
-            '<input class="ue-input" id="nuName" placeholder="2-32 位字母数字 _ . -" autocomplete="off"></div>' +
+          '<div class="ue-row"><label>账号</label>' +
+            '<input class="ue-input" id="nuName" placeholder="手机号或邮箱" autocomplete="off"></div>' +
+          '<div class="ue-row"><label>昵称</label>' +
+            '<input class="ue-input" id="nuNick" placeholder="选填，留空则显示账号" maxlength="40" autocomplete="off"></div>' +
           '<div class="ue-row"><label>密码</label>' +
             '<input class="ue-input" id="nuPw" type="password" placeholder="至少 ' +
             m.min_password + ' 位" autocomplete="new-password"></div>' +
@@ -1729,6 +1734,7 @@
       $('#nuSave').addEventListener('click', function () {
         var body = {
           username: $('#nuName').value.trim(),
+          nickname: $('#nuNick').value.trim(),
           password: $('#nuPw').value,
           role: $('#nuRole').value,
         };
@@ -1759,6 +1765,9 @@
       var div = document.createElement('div');
       div.className = 'user-edit';
       div.innerHTML =
+        '<div class="ue-row"><label>昵称</label>' +
+          '<input class="ue-input" id="euNick" placeholder="选填，留空则显示账号" maxlength="40" ' +
+          'value="' + esc(u.nickname || '') + '" autocomplete="off"></div>' +
         '<div class="ue-row"><label>角色</label>' +
           '<select class="ue-select" id="euRole">' + roleOpts + '</select></div>' +
         '<div class="ue-row" style="align-items:flex-start"><label>权限</label>' +
@@ -1782,7 +1791,7 @@
       $('#euSave').addEventListener('click', function () {
         var checked = $$('.ue-perm input', div).filter(function (c) { return c.checked; })
           .map(function (c) { return c.value; });
-        var body = { role: $('#euRole').value };
+        var body = { role: $('#euRole').value, nickname: $('#euNick').value.trim() };
         // 与角色预设一致就存空（跟随角色），否则存明确清单
         var preset = (m.roles.filter(function (r) { return r.key === body.role; })[0] || {}).perms || [];
         var same = preset.length === checked.length && preset.every(function (p) {

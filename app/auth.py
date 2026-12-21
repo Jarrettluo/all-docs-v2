@@ -21,9 +21,20 @@ COOKIE_NAME = "ad_session"
 SESSION_DAYS = 30
 
 # 登录失败限速（进程内，够用；多进程部署再换 Redis）
+#
+# 为什么要有：防止有人拿字典跑密码。但阈值不能太苛刻 ——
+# 公司/学校常在同一个公网 IP 后面（NAT），一个人输错几次
+# 就会把整栋楼锁在外面。所以取「5 分钟内 10 次」这个比较宽松的值，
+# 正常手误碰不到，暴力破解又会被拖得很慢。
+#
+# 注册单独计数：注册被刷同样烦人，但不该和登录共用一个额度。
 _FAILS: dict[str, list[float]] = {}
-_FAIL_WINDOW = 600      # 10 分钟
-_FAIL_LIMIT = 8         # 同一 IP 10 分钟内最多 8 次失败
+_FAIL_WINDOW = 300      # 5 分钟滑动窗口
+_FAIL_LIMIT = 10        # 同一 IP 5 分钟内最多 10 次失败
+
+_REG_FAILS: dict[str, list[float]] = {}
+_REG_WINDOW = 300
+_REG_LIMIT = 6          # 注册比登录更容易被脚本刷，额度小一点
 
 
 # ---------------- 密钥与口令 ----------------
@@ -132,4 +143,38 @@ def remaining_lock(ip: str) -> int:
     hits = [t for t in _FAILS.get(ip, []) if now - t < _FAIL_WINDOW]
     if len(hits) < _FAIL_LIMIT:
         return 0
-    return max(0, int(_FAIL_WINDOW - (now - hits[0])))
+    # 解锁时间 = 最早那次失败滑出窗口的时刻
+    return max(1, int(_FAIL_WINDOW - (now - hits[0])))
+
+
+def fail_count(ip: str) -> int:
+    """当前窗口内已有多少次失败（用于提示「还可试 N 次」）。"""
+    now = time.time()
+    return len([t for t in _FAILS.get(ip, []) if now - t < _FAIL_WINDOW])
+
+
+# ---------------- 注册限速 ----------------
+
+def reg_locked(ip: str) -> int:
+    now = time.time()
+    hits = [t for t in _REG_FAILS.get(ip, []) if now - t < _REG_WINDOW]
+    _REG_FAILS[ip] = hits
+    if len(hits) < _REG_LIMIT:
+        return 0
+    return max(1, int(_REG_WINDOW - (now - hits[0])))
+
+
+def note_reg_failure(ip: str) -> None:
+    _REG_FAILS.setdefault(ip, []).append(time.time())
+
+
+def clear_reg_failures(ip: str) -> None:
+    _REG_FAILS.pop(ip, None)
+
+
+def human_wait(sec: int) -> str:
+    """把等待秒数说成人话：473 秒没人看得懂，说「约 8 分钟」才清楚。"""
+    if sec <= 60:
+        return f"{sec} 秒"
+    m = (sec + 59) // 60
+    return f"约 {m} 分钟"

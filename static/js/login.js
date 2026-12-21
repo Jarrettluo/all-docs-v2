@@ -20,9 +20,7 @@
       var open = j && j.data && j.data.open;
       var bootstrap = j && j.data && j.data.needs_bootstrap;
       if (open || bootstrap) regSwitch.hidden = false;
-      if (bootstrap && regLink) regLink.textContent = '创建第一个账号（管理员）';
-      // 首次部署：注册就是入口，直接把焦点给注册链接
-      if (bootstrap) document.querySelector('.login-sub').textContent = '首次部署 · 创建管理员账号后即可使用';
+      if (bootstrap && regLink) regLink.textContent = '创建第一个账号';
     })
     .catch(function () {});
 

@@ -1420,6 +1420,8 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
 }
 .user-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+/* 有昵称时，把真正的登录账号作为次要信息显示在后面（管理员需要看到） */
+.user-acct { font-size: 11.5px; color: var(--ink-4); font-family: var(--mono); }
 .user-self {
   font-size: 10px; color: var(--cinnabar); border: 1px solid currentColor;
   border-radius: 3px; padding: 0 4px; line-height: 1.5;

@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,
+  nickname TEXT DEFAULT '',
   password_hash TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'user',
   perms TEXT DEFAULT '',
@@ -127,6 +128,8 @@ CREATE TABLE IF NOT EXISTS users (
   last_login TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+-- 老库升级：补上昵称列（可空，不影响已有数据）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname TEXT DEFAULT '';
 
 -- 迁移：给已有表补上归属者（NULL/空 = 公共，所有能查看的人可见）
 ALTER TABLE docs ADD COLUMN IF NOT EXISTS owner_id TEXT DEFAULT '';

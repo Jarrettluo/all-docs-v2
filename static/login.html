@@ -26,9 +26,12 @@
   .login-sub { font-size: 12.5px; color: var(--ink-3); margin: 0 0 26px; }
   .login-field { display: block; margin-bottom: 14px; }
   .login-field span { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
+  /* 字号必须 >= 16px：iOS Safari 在输入框字号小于 16px 时，
+     聚焦会自动把整页放大（用户得手动缩回去）。这条不是审美问题。
+     不要用 maximum-scale=1 去堵，那会把用户的主动缩放也禁掉。 */
   .login-field input {
     width: 100%; box-sizing: border-box;
-    padding: 11px 13px; font-size: 15px;
+    padding: 11px 13px; font-size: 16px;
     border: 1px solid var(--line-2); border-radius: var(--r-sm);
     background: var(--paper); color: var(--ink);
     -webkit-appearance: none; appearance: none;
@@ -55,6 +58,12 @@
   .login-switch a { color: var(--cinnabar); text-decoration: none; }
   .login-switch a:hover { text-decoration: underline; }
   .login-foot { font-size: 11px; color: var(--ink-4); margin: 16px 0 0; text-align: center; }
+  .foot-link {
+    display: inline-flex; align-items: center; gap: 5px;
+    color: var(--ink-3); text-decoration: none;
+    padding: 3px 8px; border-radius: 6px;
+  }
+  .foot-link:hover { color: var(--ink); background: var(--paper-2); }
 </style>
 </head>
 <body>
@@ -64,9 +73,9 @@
     <p class="login-sub">课件与文档库</p>
 
     <label class="login-field">
-      <span>用户名</span>
+      <span>账号</span>
       <input type="text" id="username" name="username" autocomplete="username"
-             placeholder="请输入用户名" required autofocus
+             placeholder="手机号或邮箱" required autofocus
              autocapitalize="off" autocorrect="off" spellcheck="false">
     </label>
 
@@ -81,7 +90,22 @@
     <p class="login-switch" id="regSwitch" hidden>
       还没有账号？<a href="__PREFIX__/register" id="regLink">注册</a>
     </p>
-    <p class="login-foot">首次部署时，注册的第一个账号即为管理员</p>
+    <p class="login-foot">
+      <a class="foot-link" href="https://github.com/Jarrettluo/all-docs-v2"
+         target="_blank" rel="noopener noreferrer">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38
+                   0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13
+                   -.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66
+                   .07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15
+                   -.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0
+                   1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82
+                   1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01
+                   1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub · all-docs-v2</span>
+      </a>
+    </p>
   </form>
 </div>
 <script src="__PREFIX__/static/js/login.js"></script>
