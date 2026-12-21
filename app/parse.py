@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+import zipfile
 import re
 import subprocess
 import tempfile
@@ -895,6 +896,49 @@ def make_thumb(path: str, ext: str, out_path: str, width: int = 420) -> bool:
 SOFFICE = os.environ.get("SOFFICE_BIN", "soffice")
 
 
+OFFICE_ZIP_EXTS = {"pptx", "docx", "xlsx", "pptm", "docm", "xlsm"}
+
+
+def repair_office_zip(src_path: str, work_dir: str) -> str:
+    """修复 OOXML 包里用反斜杠当路径分隔符的条目。
+
+    有些 Windows 打包工具（以及部分导出脚本）会把 zip 条目名写成
+    "ppt\\slideMasters/" 这种反斜杠形式。OOXML 规范要求正斜杠，
+    LibreOffice 遇到这种条目会直接报 "source file could not be loaded"，
+    整份文档打不开（实测某 pptx 58 个条目里有 12 个是坏的）。
+
+    做法：读原包、把条目名归一化成正斜杠、重写一份新包。
+    条目内容和顺序保持不变，只在确实存在反斜杠时才动手。
+    """
+    ext = os.path.splitext(src_path)[1].lower().lstrip(".")
+    if ext not in OFFICE_ZIP_EXTS:
+        return src_path
+    try:
+        with zipfile.ZipFile(src_path) as zin:
+            entries = zin.infolist()
+            if not any("\\" in it.filename for it in entries):
+                return src_path          # 正常文件，原样返回
+            os.makedirs(work_dir, exist_ok=True)
+            dst = os.path.join(work_dir, os.path.basename(src_path))
+            seen = set()
+            with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+                for it in entries:
+                    name = it.filename.replace("\\", "/")
+                    if name in seen:
+                        continue             # 归一化后重名的丢掉
+                    seen.add(name)
+                    zi = zipfile.ZipInfo(name, date_time=it.date_time)
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    zi.external_attr = it.external_attr
+                    zout.writestr(zi, zin.read(it.filename))
+            print("[repair_office_zip] %s -> 归一化 %d 个条目"
+                  % (os.path.basename(src_path), len(seen)), flush=True)
+            return dst
+    except Exception as e:
+        print("[repair_office_zip] 跳过（%s）" % e, flush=True)
+        return src_path
+
+
 def office_to_pdf(src_path: str, out_dir: str, timeout: int = 240) -> str | None:
     """把 Office 文档转成 PDF，返回 PDF 路径；失败返回 None。
 
@@ -909,12 +953,14 @@ def office_to_pdf(src_path: str, out_dir: str, timeout: int = 240) -> str | None
 
     profile = os.path.join(out_dir, ".lo-profile")
     os.makedirs(profile, exist_ok=True)
+    # 部分 OOXML 包条目名用了反斜杠，LibreOffice 会拒绝加载；先修一份
+    use_src = repair_office_zip(src_path, os.path.join(out_dir, "_repaired"))
     cmd = [
         SOFFICE, "--headless", "--norestore", "--invisible", "--nolockcheck",
         "-env:UserInstallation=file://" + profile,
         "--convert-to", "pdf",
         "--outdir", out_dir,
-        src_path,
+        use_src,
     ]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=timeout)
