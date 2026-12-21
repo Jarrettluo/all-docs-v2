@@ -997,16 +997,25 @@ body.has-xlsx .rd-main { padding: 0 !important; margin-left: var(--side-w); }
 body.has-xlsx.side-collapsed .rd-main { margin-left: 0; }
 
 .sheet-mode { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+/* 表格区域用 fixed + top/left/right/bottom 铺满剩余空间，不再用 100vh 算高度。
+   原因：移动端 vh 取的是「地址栏展开时」的最小视口，地址栏一缩可视高就变了，
+   sheet 页签会被挤出视口底部（实测 375x667：页签底边 669 > 视口 667，差 2px）。
+   fixed 四面撑开由浏览器按当前可视区实时计算，不存在这个漂移。 */
 .sheet-host {
-  flex: 1;
-  min-height: calc(100vh - var(--top-h));
+  position: fixed;
+  top: var(--top-h);
+  left: var(--side-w);
+  right: 0;
+  bottom: 0;
   /* x-spreadsheet 自带滚动条，外层不要再套一层 */
   overflow: hidden;
   background: #fff;
 }
+body.has-xlsx.side-collapsed .sheet-host { left: 0; }
 .sheet-loading {
   display: grid; place-items: center;
-  height: 60vh; color: var(--ink-4); font-size: 13px;
+  height: 100%; color: var(--ink-4); font-size: 13px;
 }
 
 /* x-spreadsheet 的主题微调：让它贴合本站的字体与浅色底 */
@@ -1015,10 +1024,43 @@ body.has-xlsx.side-collapsed .rd-main { margin-left: 0; }
   font-size: 12px;
   color: #1a1a1a;
 }
-/* 左下角页签栏：加高一点，贴近 Excel / WPS 手感 */
-.sheet-host .x-spreadsheet-bottombar { height: 34px; }
+/* 左下角页签栏。高度**必须是 41px**：
+   x-spreadsheet 内部硬编码 sheet 高度 = viewHeight - 41（showBottomBar 为真时，
+   见 xspreadsheet.js 的 viewHeight()），页签栏写别的值就会对不上 ——
+   写 34px 会多出 7px 空白，写 42px 则溢出 1px 被裁。
+   box-sizing 用 border-box：库给 bottombar 加了 border-top:1px，
+   content-box 下 41px 会变成 42px。 */
+.sheet-host .x-spreadsheet-bottombar {
+  height: 41px;
+  padding: 0;
+  box-sizing: border-box;
+}
+/* 页签改为单行横向滚动：库默认是 float:left，窄屏下放不下会换行，
+   而 bottombar 是定高的，换到第二行的页签会被直接裁掉（实测 320x568：
+   5 个页签总宽 295px 超过容器 260px，「备注」掉到第二行 y=571 > 视口 568，
+   看不见也点不到）。改成 flex 不换行 + 横向滚动，页签永远在同一行、都能滑到。 */
+.sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  width: 100%;
+  height: 100%;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu::-webkit-scrollbar { height: 0; }
+/* 页签高度必须是 100% 而不是固定 px：bottombar 有 border-top:1px，
+   border-box 下内容区比容器少 1px，页签写死高度会溢出被裁。
+   用 flex 垂直居中，34px / 42px 两档都不用改这里。 */
 .sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu > li {
-  line-height: 34px; height: 34px; padding: 0 18px;
+  float: none;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  line-height: normal;
+  padding: 0 18px;
   font-size: 12.5px;
 }
 .sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu > li.active {
@@ -1031,18 +1073,36 @@ body.has-xlsx.side-collapsed .rd-main { margin-left: 0; }
 /* 表格模式下隐藏与表格无关的阅读器控件 */
 body.has-xlsx .rd-modebar,
 body.has-xlsx .zoom-bar { display: none !important; }
-body.has-xlsx .rd-foot .rd-nav { display: none; }
+
+/* 表格模式必须把整条底栏隐藏，不能只藏翻页按钮：
+   .rd-foot 是 fixed 悬浮胶囊（bottom:18px / z-index:45 / 带毛玻璃 backdrop-filter），
+   而 sheet 页签正好贴在视口底部 —— 屏幕一矮，胶囊就压在页签上，
+   中间那几个页签点不动（实测 iPhone SE 375x667：5 个页签有 2 个被挡）。
+   表格本来也没有「页码 / 进度」概念（靠库内滚动），整条隐藏最干净。 */
+body.has-xlsx .rd-foot { display: none !important; }
 
 /* 手机端：参考 WPS —— 表格铺满，页签条略微加高便于点按 */
 @media (max-width: 820px) {
   body.has-xlsx .rd-main { padding: 0 !important; margin-left: 0 !important; }
   body.has-xlsx .paper { min-height: calc(100vh - var(--top-h)); }
-  .sheet-host { min-height: calc(100vh - var(--top-h)); }
-  .sheet-host .x-spreadsheet-bottombar { height: 42px; }
+  /* 手机上没有左侧栏，表格从左边铺到底；高度由 fixed 的 top/bottom 决定 */
+  .sheet-host {
+    left: 0;
+    /* 让出底部安全区，避免页签压到 iPhone 的 home indicator 上点不中 */
+    bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .sheet-host .x-spreadsheet-bottombar { height: 41px; box-sizing: border-box; }
   .sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu > li {
-    line-height: 42px; height: 42px; padding: 0 16px; font-size: 13px;
+    padding: 0 16px; font-size: 13px;
   }
   .sheet-host .x-spreadsheet-toolbar { display: none; }
+}
+
+/* 窄屏（320-360px）：页签缩小内边距，尽量让 5 个页签一屏放下 */
+@media (max-width: 380px) {
+  .sheet-host .x-spreadsheet-bottombar .x-spreadsheet-menu > li {
+    padding: 0 11px; font-size: 12.5px;
+  }
 }
 
 /* 只读模式下的页签栏清理：
