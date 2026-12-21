@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 import io
 import json
 import os
@@ -631,28 +632,473 @@ def parse_pptx(path: str) -> dict:
 
 # ---------------- Excel / CSV ----------------
 
+# Excel 的"好看"其实就靠这七样东西：列宽、合并、底色、字色/粗体、
+# 数字格式、边框、冻结窗格。openpyxl 全都能读到，只是以前没用上。
+# 这里按 OOXML 的规则把它们翻译成 HTML/CSS。
+
+# theme 索引 → clrScheme 里的名字（OOXML 的映射有点反直觉，别按顺序猜）
+_THEME_ORDER = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2",
+                "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
+
+# 老式 indexed 调色板里最常用的前 16 个
+_INDEXED = {
+    0: "000000", 1: "FFFFFF", 2: "FF0000", 3: "00FF00", 4: "0000FF",
+    5: "FFFF00", 6: "FF00FF", 7: "00FFFF", 8: "000000", 9: "FFFFFF",
+    10: "FF0000", 11: "00FF00", 12: "0000FF", 13: "FFFF00", 14: "FF00FF",
+    15: "00FFFF", 16: "800000", 17: "008000", 18: "000080", 19: "808000",
+    20: "800080", 21: "008080", 22: "C0C0C0", 23: "808080",
+}
+
+
+def _theme_colors(wb) -> dict:
+    """从 workbook 的 theme1.xml 里取出配色表。"""
+    out = {}
+    try:
+        xml = wb.loaded_theme or b""
+        if not xml:
+            return out
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(xml)
+        ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+        scheme = root.find(".//a:clrScheme", ns)
+        if scheme is None:
+            return out
+        for child in scheme:
+            tag = child.tag.split("}")[-1]
+            node = child[0] if len(child) else None
+            if node is None:
+                continue
+            # <a:srgbClr val="4472C4"> 用 val；
+            # <a:sysClr val="windowText" lastClr="000000"> 必须用 lastClr，
+            # 否则会把 "windowText" 当成色值，产出 color:#WINDOWTEXT 这种废 CSS。
+            node_tag = node.tag.split("}")[-1]
+            val = node.get("lastClr") if node_tag == "sysClr" else node.get("val")
+            if not val:
+                val = node.get("val") or node.get("lastClr") or ""
+            val = (val or "").strip().lstrip("#")
+            if re.fullmatch(r"[0-9A-Fa-f]{6}", val):
+                out[tag] = val.upper()
+    except Exception:
+        pass
+    return out
+
+
+def _apply_tint(hex6: str, tint: float) -> str:
+    """Excel 的 tint：正数往白靠，负数往黑靠。"""
+    if not tint:
+        return hex6
+    try:
+        r, g, b = (int(hex6[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return hex6
+    def f(c):
+        if tint > 0:
+            return int(c + (255 - c) * tint)
+        return int(c * (1 + tint))
+    return "%02X%02X%02X" % (max(0, min(255, f(r))),
+                             max(0, min(255, f(g))),
+                             max(0, min(255, f(b))))
+
+
+_HEX6 = re.compile(r"^[0-9A-Fa-f]{6}$")
+
+
+def _color_hex(color, themes: dict) -> str:
+    """把 openpyxl 的 Color 对象转成 6 位十六进制（拿不到就返回空串）。
+
+    出口统一做一次合法性校验：万一拿到 "windowText" 这类名字，
+    宁可丢掉这个颜色，也不能往 CSS 里塞非法值。
+    """
+    got = _color_hex_raw(color, themes)
+    return got if _HEX6.match(got or "") else ""
+
+
+def _color_hex_raw(color, themes: dict) -> str:
+    if color is None:
+        return ""
+    try:
+        ctype = getattr(color, "type", None)
+        if ctype == "rgb":
+            rgb = (color.rgb or "")
+            if isinstance(rgb, str) and len(rgb) >= 6:
+                h = rgb[-6:].upper()
+                if h not in ("000000",) or True:
+                    return _apply_tint(h, getattr(color, "tint", 0) or 0)
+        elif ctype == "theme":
+            idx = getattr(color, "theme", None)
+            if isinstance(idx, int) and 0 <= idx < len(_THEME_ORDER):
+                h = themes.get(_THEME_ORDER[idx], "")
+                if h:
+                    return _apply_tint(h, getattr(color, "tint", 0) or 0)
+        elif ctype == "indexed":
+            idx = getattr(color, "indexed", None)
+            if isinstance(idx, int) and idx in _INDEXED:
+                return _INDEXED[idx]
+    except Exception:
+        pass
+    return ""
+
+
+def _num_text(value, fmt: str) -> str:
+    """按 Excel 的数字格式把值显示成文本（够用即可，不追求全格式覆盖）。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    fmt = (fmt or "General").strip()
+
+    # 日期 / 时间
+    if isinstance(value, datetime):
+        try:
+            if re.search(r"[hH]:[mM]", fmt) and not re.search(r"[yYdD]", fmt):
+                return value.strftime("%H:%M")
+            if re.search(r"[yY]", fmt):
+                return value.strftime("%Y-%m-%d")
+            return value.strftime("%Y-%m-%d")
+        except Exception:
+            return str(value)
+
+    if not isinstance(value, (int, float)):
+        return str(value)
+
+    try:
+        # 百分比
+        if "%" in fmt:
+            dec = 0
+            m = re.search(r"0\.(0+)%", fmt)
+            if m:
+                dec = len(m.group(1))
+            return ("%." + str(dec) + "f%%") % (value * 100)
+        # 千分位
+        if "#,##" in fmt:
+            dec = 0
+            m = re.search(r"\.(0+)", fmt)
+            if m:
+                dec = len(m.group(1))
+            return ("{:,.%df}" % dec).format(value)
+        # 普通小数位
+        m = re.search(r"\.(0+)", fmt)
+        if m and "General" not in fmt:
+            return ("%." + str(len(m.group(1))) + "f") % value
+        # 货币符号
+        if any(x in fmt for x in ("¥", "$", "€", "£")):
+            sym = next(x for x in ("¥", "$", "€", "£") if x in fmt)
+            return f"{sym}{value:,.2f}" if abs(value) >= 1000 else f"{sym}{value:.2f}"
+    except Exception:
+        pass
+
+    # General：整数不带小数点，浮点最多留 10 位有效数字再去掉尾零
+    if isinstance(value, float):
+        if value == int(value) and abs(value) < 1e15:
+            return str(int(value))
+        return ("%.10g" % value)
+    return str(value)
+
+
+def _count_missing_formula_caches(path: str) -> int:
+    """数一数「有公式但没有缓存值」的单元格有多少。
+
+    程序生成的 xlsx（openpyxl、脚本导出、部分 BI 工具）不写缓存值，
+    直接用 data_only=True 读会整列空白。
+    """
+    try:
+        import openpyxl
+        wbv = openpyxl.load_workbook(path, data_only=True)
+        wbf = openpyxl.load_workbook(path, data_only=False)
+        missing = 0
+        for name in wbf.sheetnames:
+            wsf, wsv = wbf[name], wbv[name]
+            for row in wsf.iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value.startswith("="):
+                        try:
+                            if wsv.cell(row=c.row, column=c.column).value is None:
+                                missing += 1
+                        except Exception:
+                            pass
+            if missing > 200:      # 够多了，不必数完
+                break
+        wbv.close()
+        wbf.close()
+        return missing
+    except Exception:
+        return 0
+
+
+def _recalc_with_soffice(path: str) -> str | None:
+    """用 LibreOffice 重算一遍，把公式结果写成缓存值，返回新文件路径。
+
+    soffice 转 xlsx 时会计算公式并写入 <v> 缓存，之后 openpyxl 用
+    data_only=True 就能读到数字，而不是空白或 "=D3*E3" 这种原文。
+    """
+    try:
+        work = tempfile.mkdtemp(prefix="xlsxcalc-")
+        profile = os.path.join(work, ".lo")
+        os.makedirs(profile, exist_ok=True)
+        cmd = [
+            SOFFICE, "--headless", "--norestore", "--invisible", "--nolockcheck",
+            "-env:UserInstallation=file://" + profile,
+            "--convert-to", "xlsx",
+            "--outdir", work, path,
+        ]
+        r = subprocess.run(cmd, capture_output=True, timeout=180)
+        if r.returncode != 0:
+            print("[recalc] rc=%s stderr=%s" % (r.returncode, (r.stderr or b"")[:200]),
+                  flush=True)
+            return None
+        base = os.path.splitext(os.path.basename(path))[0]
+        got = os.path.join(work, base + ".xlsx")
+        if os.path.exists(got) and os.path.getsize(got) > 0:
+            return got
+        return None
+    except Exception as e:
+        print("[recalc] failed: %s" % e, flush=True)
+        return None
+
+
 def parse_xlsx(path: str) -> dict:
+    """Excel → 忠实 HTML 表格。
+
+    和旧实现的差别：
+    - 不再用 read_only（只读模式拿不到合并单元格/列宽/样式）
+    - 列宽写进 <colgroup>，合并单元格用 rowspan/colspan
+    - 底色、字色、粗体、边框、对齐、数字格式都还原
+    - 首行识别成 <thead>；冻结窗格交给前端做 sticky
+    - 行数上限从 400 提到 5000（按需，不再硬砍）
+    """
     import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    from openpyxl.utils import get_column_letter
+
+    ROW_CAP = 5000
+    COL_CAP = 60
+
+    # 公式没有缓存值 → 先请 LibreOffice 算一遍再解析。
+    # 否则整列会是空白（或退而求其次显示 "=D3*E3"），对读者毫无意义。
+    src = path
+    missing = _count_missing_formula_caches(path)
+    if missing > 0:
+        recalc = _recalc_with_soffice(path)
+        if recalc:
+            src = recalc
+            print("[parse_xlsx] %d 个公式缺缓存值，已用 LibreOffice 重算"
+                  % missing, flush=True)
+
+    wb = openpyxl.load_workbook(src, data_only=True)
+    themes = _theme_colors(wb)
+
+    # LibreOffice 重存后会丢掉 freeze_panes（实测三张表的冻结全变 None），
+    # 所以冻结信息一律从**原始文件**读，按 sheet 名对齐。
+    freeze_map = {}
+    try:
+        wb_orig = openpyxl.load_workbook(path, data_only=False)
+        for name in wb_orig.sheetnames:
+            fp = wb_orig[name].freeze_panes
+            if fp:
+                freeze_map[name] = fp
+        wb_orig.close()
+    except Exception:
+        freeze_map = {}
+    # 重算后通常都能拿到缓存值；万一还有个别的没算出来，
+    # 再开一份不带 data_only 的，用公式原文兜底，至少不是空白。
+    wb_f = None
+    try:
+        wb_f = openpyxl.load_workbook(src, data_only=False)
+    except Exception:
+        wb_f = None
+
     pages: list[tuple[int, str]] = []
     blocks: list[dict] = []
-    for i, ws in enumerate(wb.worksheets, 1):
-        rows: list[list[str]] = []
-        for r_i, row in enumerate(ws.iter_rows(values_only=True)):
-            if r_i >= 800:
-                break
-            vals = [("" if v is None else str(v)) for v in (row or [])[:30]]
-            if any(v.strip() for v in vals):
-                rows.append(vals)
-        text = "\n".join(" | ".join(r) for r in rows)
-        pages.append((i, text))
-        blocks.append({"type": "h2", "text": f"工作表：{ws.title}"})
-        html = ["<table><tbody>"]
-        for r in rows[:400]:
-            html.append("<tr>" + "".join(f"<td>{_esc(x)}</td>" for x in r) + "</tr>")
-        html.append("</tbody></table>")
-        blocks.append({"type": "table", "html": "".join(html), "text": text})
+
+    for idx, ws in enumerate(wb.worksheets, 1):
+        max_r = min(ws.max_row or 0, ROW_CAP)
+        max_c = min(ws.max_column or 0, COL_CAP)
+        if max_r <= 0 or max_c <= 0:
+            pages.append((idx, ""))
+            blocks.append({"type": "xlsx", "sheet": ws.title, "html": "",
+                           "rows": 0, "cols": 0, "text": ""})
+            continue
+
+        # 合并单元格：左上角格子直接输出 span，被覆盖的格子跳过
+        covered = {}
+        spans = {}
+        for rng in ws.merged_cells.ranges:
+            r1, c1, r2, c2 = rng.min_row, rng.min_col, rng.max_row, rng.max_col
+            if r1 > max_r or c1 > max_c:
+                continue
+            r2 = min(r2, max_r)
+            c2 = min(c2, max_c)
+            spans[(r1, c1)] = (r2 - r1 + 1, c2 - c1 + 1)
+            for rr in range(r1, r2 + 1):
+                for cc in range(c1, c2 + 1):
+                    if (rr, cc) != (r1, c1):
+                        covered[(rr, cc)] = True
+
+        # 列宽：Excel 的 width 单位≈字符宽，换算成 px 大致 *7+5
+        colgroup = []
+        for c in range(1, max_c + 1):
+            dim = ws.column_dimensions.get(get_column_letter(c))
+            w = getattr(dim, "width", None) if dim else None
+            if w:
+                colgroup.append(f'<col style="width:{int(w * 7 + 5)}px">')
+            else:
+                colgroup.append("<col>")
+
+        # 首行是不是"表头"：粗体或带底色，就用 thead
+        def _is_header_row(r: int) -> bool:
+            bold = 0
+            filled = 0
+            n = 0
+            for c in range(1, max_c + 1):
+                cell = ws.cell(row=r, column=c)
+                n += 1
+                try:
+                    if cell.font and cell.font.bold:
+                        bold += 1
+                    if cell.fill and cell.fill.fill_type == "solid":
+                        filled += 1
+                except Exception:
+                    pass
+            return n > 0 and (bold * 2 >= n or filled * 2 >= n)
+
+        # 标题行常常是「整行合并 + 加粗 + 底色」（A1:F1），
+        # 它长得像表头但不是列名，真正的表头在下一行。
+        header_row = 0
+        for cand in range(1, min(max_r, 6) + 1):
+            span = spans.get((cand, 1))
+            whole_row_merged = bool(span) and span[1] >= max_c
+            if whole_row_merged:
+                continue
+            if _is_header_row(cand):
+                header_row = cand
+            break
+
+        thead_rows = []      # 表头块（含它上方的整行合并标题），按原顺序
+        body_html = []
+        plain_rows = []
+
+        for r in range(1, max_r + 1):
+            cells = []
+            row_text = []
+            for c in range(1, max_c + 1):
+                if covered.get((r, c)):
+                    continue
+                cell = ws.cell(row=r, column=c)
+                val = cell.value
+
+                # 公式但没缓存值 → 显示公式本身，别留空白
+                fmt = getattr(cell, "number_format", "") or ""
+                if val is None:
+                    txt = ""
+                    # 没缓存值 → 看是不是公式，是就把公式本身显示出来
+                    # 注意：Workbook 没有 .cell()，要先按 sheet 名取到 worksheet
+                    try:
+                        fws = wb_f[ws.title] if wb_f is not None else None
+                        fval = fws.cell(row=r, column=c).value if fws is not None else None
+                        if isinstance(fval, str) and fval.startswith("="):
+                            txt = fval
+                    except Exception:
+                        txt = ""
+
+                else:
+                    txt = _num_text(val, fmt)
+                row_text.append(txt)
+
+                style = []
+                try:
+                    fill = cell.fill
+                    if fill and fill.fill_type == "solid":
+                        bg = _color_hex(fill.fgColor, themes)
+                        if bg:
+                            style.append(f"background:#{bg}")
+                    font = cell.font
+                    if font:
+                        fc = _color_hex(font.color, themes)
+                        if fc and fc.upper() not in ("000000",):
+                            style.append(f"color:#{fc}")
+                        if font.bold:
+                            style.append("font-weight:700")
+                        if font.italic:
+                            style.append("font-style:italic")
+                    al = cell.alignment
+                    if al:
+                        if al.horizontal in ("center", "right", "left"):
+                            style.append(f"text-align:{al.horizontal}")
+                        if al.vertical == "center":
+                            style.append("vertical-align:middle")
+                        if al.wrap_text:
+                            style.append("white-space:pre-wrap")
+                    bd = cell.border
+                    if bd:
+                        for side, css in (("left", "left"), ("right", "right"),
+                                          ("top", "top"), ("bottom", "bottom")):
+                            s_ = getattr(bd, side, None)
+                            if s_ is not None and getattr(s_, "style", None):
+                                bc = _color_hex(getattr(s_, "color", None), themes) or "D0D0D0"
+                                style.append(f"border-{css}:1px solid #{bc}")
+                except Exception:
+                    pass
+
+                span = spans.get((r, c))
+                attrs = ""
+                if span:
+                    rs, cs = span
+                    if rs > 1:
+                        attrs += f' rowspan="{rs}"'
+                    if cs > 1:
+                        attrs += f' colspan="{cs}"'
+                st = f' style="{";".join(style)}"' if style else ""
+                cells.append(f"<td{attrs}{st}>{_esc(txt)}</td>")
+
+            tr = "<tr>" + "".join(cells) + "</tr>"
+            plain_rows.append(" | ".join(row_text).rstrip(" |"))
+            if header_row and r <= header_row:
+                # 表头及其上方的标题行都属于表头块，必须保持原顺序，
+                # 否则「整行合并的大标题」会被排到表头下面去。
+                thead_rows.append(tr.replace("<td", "<th").replace("</td>", "</th>"))
+            else:
+                body_html.append(tr)
+
+        thead_html = ("<thead>" + "".join(thead_rows) + "</thead>") if thead_rows else ""
+        if thead_html and body_html:
+            table = f'<table><colgroup>{"".join(colgroup)}</colgroup>{thead_html}<tbody>{"".join(body_html)}</tbody></table>'
+        elif thead_html:
+            table = f'<table><colgroup>{"".join(colgroup)}</colgroup>{thead_html}</table>'
+        else:
+            table = f'<table><colgroup>{"".join(colgroup)}</colgroup><tbody>{"".join(body_html)}</tbody></table>'
+
+        text = "\n".join(r for r in plain_rows if r.strip())
+        pages.append((idx, text))
+
+        freeze = None
+        try:
+            fp = freeze_map.get(ws.title) or ws.freeze_panes
+            if fp:
+                from openpyxl.utils.cell import coordinate_from_string
+                col_letter, row_no = coordinate_from_string(fp)
+                from openpyxl.utils import column_index_from_string
+                freeze = {"row": row_no - 1, "col": column_index_from_string(col_letter) - 1}
+        except Exception:
+            pass
+
+        blocks.append({
+            "type": "xlsx",
+            "sheet": ws.title,
+            "html": table,
+            "rows": max_r,
+            "cols": max_c,
+            "cols_width": [getattr(ws.column_dimensions.get(get_column_letter(c)), "width", None)
+                           for c in range(1, max_c + 1)],
+            "freeze": freeze,
+            "truncated": (ws.max_row or 0) > ROW_CAP,
+            "text": text,
+        })
+
     wb.close()
+    if wb_f is not None:
+        try:
+            wb_f.close()
+        except Exception:
+            pass
     return {"pages": pages, "blocks": blocks,
             "meta": {"sheets": len(pages)}, "ocr": 0}
 

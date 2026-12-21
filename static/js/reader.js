@@ -81,6 +81,7 @@
   // ---------- 渲染重排版 ----------
   function renderReflow(d, highlightQ) {
     var blocks = d.blocks && d.blocks.length ? d.blocks : [];
+    var xlsxSheets = [];
     var body = document.createElement('div');
     body.className = 'doc-body yue';
     body.lang = 'zh';
@@ -163,6 +164,21 @@
         el.textContent = txt;
         el.setAttribute('data-lvl', lvl);
         body.appendChild(el);
+      } else if (t === 'xlsx') {
+        // Excel 表格：全宽 + sheet 页签，不走 yue 的正文版心
+        var xw = document.createElement('div');
+        xw.className = 'xlsx-sheet';
+        xw.setAttribute('data-sheet', b.sheet || '');
+        xw.innerHTML = b.html || '';
+        var xwInner = document.createElement('div');
+        xwInner.className = 'xlsx-scroll' + (b.freeze && b.freeze.row > 0 ? ' freeze-row' : '');
+        while (xw.firstChild) xwInner.appendChild(xw.firstChild);
+        xw.appendChild(xwInner);
+        body.appendChild(xw);
+        xlsxSheets.push({ name: b.sheet || ('Sheet' + xlsxSheets.length + 1),
+                          el: xw, rows: b.rows || 0, cols: b.cols || 0,
+                          truncated: !!b.truncated });
+        lastHead = '';
       } else if (t === 'table') {
         var holder = document.createElement('div');
         holder.innerHTML = b.html || '';
@@ -252,6 +268,44 @@
     buildToc(body);
     buildHeroMeta(d);
     appendDocNav(d);
+    if (xlsxSheets.length) {
+      document.body.classList.add('has-xlsx');
+      mountSheetTabs(xlsxSheets);
+    } else {
+      document.body.classList.remove('has-xlsx');
+    }
+  }
+
+  // Excel 的 sheet 页签：像 Excel 底部那样，一次只看一个表
+  function mountSheetTabs(sheets) {
+    var bar = document.createElement('div');
+    bar.className = 'xlsx-tabs';
+    bar.setAttribute('role', 'tablist');
+    sheets.forEach(function (sh, i) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xlsx-tab' + (i === 0 ? ' on' : '');
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+      var meta = sh.rows ? (' (' + sh.rows + '×' + sh.cols + ')') : '';
+      btn.textContent = sh.name + meta;
+      btn.title = sh.name + (sh.truncated ? '（行数超过上限，已截断）' : '');
+      btn.addEventListener('click', function () {
+        sheets.forEach(function (o, j) {
+          o.el.hidden = j !== i;
+        });
+        Array.prototype.forEach.call(bar.children, function (b2, j) {
+          b2.classList.toggle('on', j === i);
+          b2.setAttribute('aria-selected', j === i ? 'true' : 'false');
+        });
+      });
+      bar.appendChild(btn);
+    });
+    sheets.forEach(function (sh, i) { sh.el.hidden = i !== 0; });
+
+    var hero = document.querySelector('.doc-hero');
+    if (hero && hero.parentNode) hero.parentNode.insertBefore(bar, hero.nextSibling);
+    else $('#rdPaper').insertBefore(bar, $('#rdPaper').firstChild);
   }
 
   function buildToc(body) {
