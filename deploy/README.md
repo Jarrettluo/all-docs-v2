@@ -35,6 +35,59 @@ sudo nginx -t && sudo nginx -s reload
 2. **反代必须带 `X-Forwarded-Prefix /docs`**，否则应用生成的链接会丢前缀；
    Swagger 页用相对地址 `./openapi.json` 也是为了适配前缀
 
+## Office 文档（doc/docx/ppt/pptx/xls/xlsx）的阅读链路
+
+Office 文件不走自研渲染，而是先用 LibreOffice 转成 PDF，再交给 pdf.js
+逐页渲染 —— 这样它们和 PDF 共用同一套能力：缩放、选字、按需取页、全屏演示。
+
+### 必需组件
+
+```bash
+# 只装 core+impress 是不够的：docx 会报 "source file could not be loaded"
+sudo apt-get install -y libreoffice-writer libreoffice-impress libreoffice-draw
+```
+
+Writer 缺了会导致**所有** doc/docx 转换失败（Impress 同理对应 ppt/pptx）。
+
+### 中文字体映射（关键，否则中文全变成西文字体的 fallback）
+
+Office 文档通常声明「宋体 / 微软雅黑 / 思源黑体」这类 Windows 字体，
+本机没有时 fontconfig 会兜到 DejaVu，中文靠逐字 fallback 拼出来，
+字形、字宽、行高全都不对。
+
+仓库里带了映射表 `deploy/fonts/69-office-cn-fonts.conf`：
+
+```bash
+sudo cp deploy/fonts/69-office-cn-fonts.conf /etc/fonts/conf.d/
+sudo fc-cache -f
+# 验证（应指向 Noto，而不是 DejaVu）
+fc-match "宋体"; fc-match "微软雅黑"; fc-match "思源黑体"
+```
+
+映射关系：
+
+| 文档里的字体 | 实际使用 |
+|---|---|
+| 宋体 / SimSun / 新宋体 / 仿宋 / 思源宋体 | Noto Serif CJK SC |
+| 微软雅黑 / 黑体 / SimHei / 思源黑体 / 等线 | Noto Sans CJK SC |
+| 楷体 / KaiTi | AR PL KaitiM GB |
+| Consolas | Noto Sans Mono CJK SC |
+
+### 两个已知坑
+
+1. **OOXML 包里用反斜杠当路径分隔符**（`ppt\slideMasters/`）时
+   LibreOffice 会拒绝加载整份文档。`app/parse.py: repair_office_zip()`
+   会在转换前自动归一化条目名，无需手工处理。
+2. **`page_count` 可能过期**：解析时按文本块估的页数，与转换后的实际
+   页数常常不一致（某 docx 记 1 页、实际 4 页）。前端已改为以
+   `PDF.total`（pdf.js 读到的真实页数）为准。
+
+### 转换产物缓存
+
+- PDF 落在 `cache/preview/{doc_id}.pdf`
+- 预览接口 `GET /api/doc/{id}/raw` 同源直出 + Range，供 pdf.js 分段取数
+- 原文件或字体变化后，删掉 `cache/preview/{doc_id}*` 即会重新转换
+
 ## 环境变量
 
 `.env`（chmod 600）不入库，需要的键：
