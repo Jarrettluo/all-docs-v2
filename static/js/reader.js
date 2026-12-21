@@ -403,10 +403,14 @@
         // 页数与库记录不一致时以 PDF 为准（继续用真实页数）
         total = realTotal;
       }
-      // 用第一页定基准尺寸，其余页先按同尺寸占位，渲染时再校正
-      return pdf.getPage(1).then(function (p1) {
-        var vp = p1.getViewport({ scale: 1 });
-        PDF.blank = { w: vp.width, h: vp.height };
+      // 取全部页的真实尺寸。
+      // 扫描件的每页裁切尺寸往往不一致（实测某书宽 250~683pt、高 388~1004pt，
+      // 差 2.7 倍），若统一按第 1 页尺寸占位，canvas 被拉伸而文字层仍按真实
+      // 尺寸排版 → 选中高亮和字偏离，越往后越明显。
+      // 301 页实测仅 130ms，完全值得。
+      return measureAll(pdf).then(function (dims) {
+        PDF.dims = dims;
+        PDF.blank = { w: dims[0][0], h: dims[0][1] };
         return true;
       });
     }).then(function () {
@@ -456,21 +460,48 @@
     return PDFJS_LOADING;
   }
 
-  function baseScale() {
+  // 批量取每页 viewport 尺寸（pt），index 0 = 第 1 页
+  function measureAll(pdf) {
+    var n = pdf.numPages;
+    var out = new Array(n);
+    var i = 1;
+    function step() {
+      if (i > n) return Promise.resolve(out);
+      return pdf.getPage(i).then(function (pg) {
+        var vp = pg.getViewport({ scale: 1 });
+        out[i - 1] = [+vp.width.toFixed(2), +vp.height.toFixed(2)];
+        i++;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  // 按「容器可用宽度 / 该页原始宽度」算该页缩放，保证每页都能整幅显示
+  function pageScale(pno) {
     var paper = $('#rdPaper');
     var avail = Math.max(240, (paper ? paper.clientWidth : 800) - 2);
-    return avail / Math.max(PDF.blank.w, 1);
+    var d = (PDF.dims && PDF.dims[pno - 1]) || PDF.blank;
+    return (avail / Math.max(d[0], 1)) * PDF.zoom;
   }
-  function effScale() { return baseScale() * PDF.zoom; }
 
-  function pageSize() {
-    var sc = baseScale() * PDF.zoom;
-    var sz = { w: Math.round(PDF.blank.w * sc), h: Math.round(PDF.blank.h * sc) };
-    if (PDF.blank) {
-      PDF.pageH = sz.h;
-      if (!PDF.pageGap) PDF.pageGap = 14;
+  // 每页自己的尺寸（不是全书统一），占位与渲染都用它
+  function pageSize(pno) {
+    var d = (PDF.dims && PDF.dims[pno - 1]) || PDF.blank;
+    var sc = pageScale(pno);
+    return { w: Math.round(d[0] * sc), h: Math.round(d[1] * sc) };
+  }
+
+  // 累计偏移表：用于 O(log n) 定位当前页（各页高度不同，不能再用等比除法）
+  function rebuildOffsets() {
+    var gap = PDF.pageGap || 14;
+    var arr = [0];
+    var acc = 0;
+    for (var i = 1; i <= PDF.total; i++) {
+      acc += pageSize(i).h + gap;
+      arr.push(acc);
     }
-    return sz;
+    PDF.offsets = arr;
   }
 
   function readGap(wrap) {
@@ -481,11 +512,11 @@
   }
 
   function buildPlaceholders(wrap, total) {
-    var sz = pageSize();
-    PDF.pageH = sz.h;
     PDF.pageGap = readGap(wrap);
+    rebuildOffsets();
     var frag = document.createDocumentFragment();
     for (var i = 1; i <= total; i++) {
+      var sz = pageSize(i);
       var div = document.createElement('div');
       div.className = 'orig-page';
       div.id = 'op-' + i;
@@ -579,13 +610,18 @@
       var n = wrap.children.length;
       var mid = window.scrollY + window.innerHeight / 2;
 
-      var h = PDF.pageH || 0;
-      var gap = PDF.pageGap || 0;
+      var offs = PDF.offsets;
       var best = 0;
-      if (h > 0) {
-        // 正常路径：等距，直接除
-        var idx = Math.floor(mid / (h + gap));
-        best = Math.min(n, Math.max(1, idx + 1));
+      if (offs && offs.length > n) {
+        // 各页高度不同 → 在累计偏移表上二分（O(log n)，仍是常数级开销）
+        var lo0 = 0, hi0 = n - 1;
+        while (lo0 <= hi0) {
+          var m0 = (lo0 + hi0) >> 1;
+          if (offs[m0 + 1] <= mid) lo0 = m0 + 1;
+          else if (offs[m0] > mid) hi0 = m0 - 1;
+          else { best = m0 + 1; break; }
+        }
+        if (!best) best = Math.min(n, Math.max(1, lo0 + 1));
       } else {
         // 回退路径（极少）：只在高度未知时逐页量
         var lo = 0, hi = n - 1;
@@ -613,23 +649,23 @@
     PDF.rendering[pno] = 1;
 
     PDF.doc.getPage(pno).then(function (page) {
-      var scale = effScale();
+      var scale = pageScale(pno);          // 按本页原始尺寸算，不再用第 1 页
       var vp = page.getViewport({ scale: scale });
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       var canvas = document.createElement('canvas');
       canvas.width = Math.floor(vp.width * dpr);
       canvas.height = Math.floor(vp.height * dpr);
-      canvas.style.width = '100%';
-      canvas.style.height = 'auto';
+      // 关键：必须用精确 CSS 像素宽高，不能 width:100%。
+      // 用 100% 会被容器拉伸，而 pdf.js 的文字层是按 viewport 原尺寸
+      // 绝对定位的 → 两者比例不一致，选中高亮就和字错位。
+      canvas.style.width = vp.width + 'px';
+      canvas.style.height = vp.height + 'px';
       canvas.className = 'pg-canvas';
 
-      // 真实宽高比可能与第 1 页不同（少数页尺寸不一致），按实际比例校正
-      var sz = pageSize();
-      if (Math.abs(vp.width - sz.w) > 2 || Math.abs(vp.height - sz.h) > 2) {
-        el.style.width = Math.round(vp.width) + 'px';
-        el.style.height = Math.round(vp.height) + 'px';
-      }
+      // 容器尺寸也按实际 viewport 校正（占位是按 dims 估的，可能有取整误差）
+      el.style.width = Math.round(vp.width) + 'px';
+      el.style.height = Math.round(vp.height) + 'px';
 
       var ctx = canvas.getContext('2d', { alpha: false });
       var rt = page.render({
@@ -712,8 +748,9 @@
     Object.keys(PDF.rendered).forEach(function (k) { unrenderPage(Number(k)); });
     var wrap = $('#origWrap');
     if (!wrap) return;
-    var sz = pageSize();
+    rebuildOffsets();   // 尺寸变了，偏移表要重算
     $$('.orig-page', wrap).forEach(function (el) {
+      var sz = pageSize(Number(el.getAttribute('data-page')));
       el.style.aspectRatio = '';
       el.style.width = sz.w + 'px';
       el.style.height = sz.h + 'px';
@@ -1003,8 +1040,9 @@
       Object.keys(PDF.rendered).forEach(function (k) { unrenderPage(Number(k)); });
       var wrap = $('#origWrap');
       if (!wrap) return;
-      var sz = pageSize();
+      rebuildOffsets();
       $$('.orig-page', wrap).forEach(function (el) {
+        var sz = pageSize(Number(el.getAttribute('data-page')));
         el.style.aspectRatio = '';
         el.style.width = sz.w + 'px';
         el.style.height = sz.h + 'px';
