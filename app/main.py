@@ -1,6 +1,8 @@
 """FastAPI 应用：文档库 API + 阅读页 + 静态前端。"""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -52,6 +54,13 @@ PUBLIC_EXACT = {
 }
 PUBLIC_PREFIX = ("/static/", "/s/", "/api/s/")
 
+# HTML 原件要放进 iframe：认证改用 URL 里的短期签名（见 _check_html_token）
+HTML_RAW_SUFFIX = "/raw-html"
+
+
+def _is_html_raw(path: str) -> bool:
+    return path.startswith("/api/doc/") and path.endswith(HTML_RAW_SUFFIX)
+
 
 def _is_public(path: str) -> bool:
     if path in PUBLIC_EXACT:
@@ -97,7 +106,7 @@ def _authed(request: Request) -> bool:
 @app.middleware("http")
 async def auth_and_headers(request: Request, call_next):
     path = request.url.path
-    if not _is_public(path) and not _authed(request):
+    if not _is_public(path) and not _is_html_raw(path) and not _authed(request):
         # API 返回 401，页面跳登录
         if path.startswith("/api/"):
             return JSONResponse({"code": 401, "msg": "未登录", "data": None}, status_code=401)
@@ -119,7 +128,19 @@ async def auth_and_headers(request: Request, call_next):
     resp.headers.setdefault(
         "Permissions-Policy", "geolocation=(), microphone=(), camera=()")
     # CSP：脚本只允许同源（无内联 script），样式放开 inline（SVG/style 属性较多）
-    if not path.startswith("/static/"):
+    if _is_html_raw(path):
+        # 这是用户上传的 HTML 原件，需要跑它自己的内联样式与脚本。
+        # 真正的隔离靠 iframe 的 sandbox（不发 allow-same-origin），
+        # 所以这里放开 inline 是安全的：它连父页面和 cookie 都碰不到。
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'none'; "
+            "style-src 'unsafe-inline'; "
+            "script-src 'unsafe-inline' 'unsafe-eval'; "
+            "img-src data: blob:; "
+            "font-src data:; "
+            "object-src 'none'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'self'")
+    elif not path.startswith("/static/"):
         resp.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; worker-src 'self' blob:; "
@@ -152,6 +173,35 @@ def req_prefix(request) -> str:
 
 def out(data, code: int = 0, msg: str = ""):
     return JSONResponse({"code": code, "msg": msg, "data": data})
+
+
+# ---------------- 原件直出用的短期凭证 ----------------
+# iframe 没法带自定义请求头（不能塞 Authorization），
+# 又不能把它加进登录白名单（等于任何人拿到 URL 就能看）。
+# 所以给 iframe 单独签发一个短时效的 HMAC 凭证，绑死 doc_id。
+HTML_TOKEN_TTL = 1800          # 30 分钟，够读完一篇
+
+
+def _html_token(doc_id: str, ttl: int = HTML_TOKEN_TTL) -> str:
+    exp = int(time.time()) + ttl
+    payload = f"{doc_id}|{exp}"
+    sig = hmac.new(auth.secret().encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{exp}.{sig}"
+
+
+def _check_html_token(doc_id: str, tok: str) -> bool:
+    if not tok or "." not in tok:
+        return False
+    try:
+        exp_s, sig = tok.split(".", 1)
+        exp = int(exp_s)
+    except (ValueError, TypeError):
+        return False
+    if exp < time.time():
+        return False
+    payload = f"{doc_id}|{exp}"
+    want = hmac.new(auth.secret().encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.compare_digest(sig, want)
 
 
 # ---------------- 页面 ----------------
@@ -346,6 +396,9 @@ def doc_detail(doc_id: str):
     sibs = db.q("SELECT id, title, kind, created_at FROM docs WHERE family=? AND id<>? "
                 "ORDER BY created_at, title", (d.get("family", ""), doc_id)) if d.get("family") else []
     d["siblings"] = [dict(s) for s in sibs]
+    # HTML 原件交给 iframe 渲染，给它签一个短期凭证
+    if (row.get("ext") or "").lower() in ("html", "htm"):
+        d["htmlToken"] = _html_token(doc_id)
     return out(d)
 
 
@@ -563,6 +616,41 @@ def _download_name(row: dict) -> str:
     if ext and not title.lower().endswith("." + ext):
         return f"{title}.{ext}"
     return title
+
+
+@app.api_route("/api/doc/{doc_id}/raw-html", methods=["GET", "HEAD"])
+def doc_raw_html(doc_id: str, request: Request, t: str = ""):
+    """HTML 原件的直出（给阅读器的 iframe 用）。
+
+    认证走 URL 里的短期签名 t（iframe 带不了自定义头）：
+    签名绑死 doc_id 且 30 分钟过期，拿到 URL 也只能看这一篇、且只能看一会儿。
+    """
+    if not _check_html_token(doc_id, t):
+        raise HTTPException(401, "预览凭证无效或已过期")
+
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    if (row.get("ext") or "").lower() not in ("html", "htm"):
+        raise HTTPException(400, "该文档不是 HTML")
+
+    try:
+        path = service.local_path(row)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    if not path or not os.path.exists(path):
+        raise HTTPException(404, "文件不存在")
+
+    with open(path, "rb") as f:
+        data = f.read()
+
+    headers = {
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=headers, media_type="text/html; charset=utf-8")
+    return Response(content=data, media_type="text/html; charset=utf-8", headers=headers)
 
 
 @app.get("/api/doc/{doc_id}/download")

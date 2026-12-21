@@ -573,6 +573,9 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
 .rd-nav:hover { background: var(--accent-wash); color: var(--accent); }
 .rd-nav:disabled { opacity: .3; }
 .rd-pos { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 112px; }
+/* HTML 整页渲染：没有页码可报，进度条也不必显示 */
+.rd-pos.no-pager .mini { display: none; }
+.rd-pos.no-pager { min-width: auto; }
 .rd-pos span { font-family: var(--mono); font-size: 11px; color: var(--ink-3); letter-spacing: .04em; }
 .mini { width: 100%; height: 2px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .mini i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s linear; }
@@ -944,3 +947,31 @@ body.presenting .rd-scrim {
   opacity: 0; transition: opacity .18s;
 }
 .present-layer.moving .present-pno { opacity: 1; }
+
+/* ==========================================================================
+   HTML 原件渲染（沙箱 iframe）
+   ========================================================================== */
+.html-wrap {
+  width: 100%;
+  /* 让 iframe 自己滚动，外层不再套一层滚动条 */
+  border-radius: 3px;
+  overflow: hidden;
+  background: #fff;
+}
+.html-frame {
+  display: block;
+  width: 100%;
+  /* 兜底高度：iframe 内部有自己的滚动条，内容再长也能滚 */
+  height: calc(100vh - var(--top-h) - 40px);
+  min-height: 520px;
+  border: 0;
+  background: #fff;
+}
+
+/* HTML 模式：底部浮层会压住原页面自己的 tabbar / footer，直接收掉，
+   并把 iframe 拉满可用高度 */
+body.html-mode .rd-foot { display: none !important; }
+body.html-mode .rd-main { padding-bottom: 24px; }
+body.html-mode .html-frame { height: calc(100vh - var(--top-h) - 56px); }
+/* 原文模式下纸张不要给 iframe 加 padding，否则原页面四周会多出一圈 */
+body.mode-original .html-wrap { padding: 0; }

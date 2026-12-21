@@ -366,6 +366,48 @@
     return !!OFFICE_EXTS[String(ext || '').toLowerCase()];
   }
 
+  function isHtmlExt(ext) {
+    var e = String(ext || '').toLowerCase();
+    return e === 'html' || e === 'htm';
+  }
+
+  // ---------- 原文模式（HTML）----------
+  // 用户上传的是完整的网页：内联样式、渐变、响应式布局、内联脚本。
+  // 转 PDF 会把响应式布局压平成固定宽度，脚本交互也全丢，所以直接跑原页面。
+  //
+  // 安全边界靠 iframe 的 sandbox：
+  //   allow-scripts      → 页面自己的 JS 能跑（模态框之类还能用）
+  //   不给 allow-same-origin → 拿到不透明源，读不到本站 cookie / localStorage，
+  //                            也碰不到父页面 DOM
+  // 再加后端 /raw-html 上的短期签名（绑死 doc_id、30 分钟过期）。
+  function renderOriginalHtml(d) {
+    var paper = $('#rdPaper');
+    if (!d.htmlToken) {
+      paper.innerHTML = '<div class="loading"><p>缺少预览凭证，请刷新页面重试</p></div>';
+      return;
+    }
+    var src = PREFIX + '/api/doc/' + d.id + '/raw-html?t=' + encodeURIComponent(d.htmlToken);
+    paper.innerHTML =
+      '<div class="html-wrap" id="htmlWrap">' +
+        '<iframe id="htmlFrame" class="html-frame" ' +
+          'sandbox="allow-scripts allow-forms allow-popups allow-modals" ' +
+          'referrerpolicy="no-referrer" ' +
+          'src="' + src + '" title="' + esc(d.title) + '"></iframe>' +
+      '</div>';
+
+    var frame = $('#htmlFrame');
+    frame.addEventListener('load', function () {
+      // 让 iframe 高度贴合内容（同源拿不到，只能给足高度让它内部滚动）
+      try {
+        var doc2 = frame.contentDocument;
+        if (doc2 && doc2.documentElement) {
+          var h = doc2.documentElement.scrollHeight;
+          if (h > 200) frame.style.minHeight = Math.min(h + 40, 20000) + 'px';
+        }
+      } catch (e) { /* 跨源时正常抛出，忽略 */ }
+    });
+  }
+
   // ---------- 原文模式（PDF）----------
   function renderOriginal(d, jumpQ, jumpPage) {
     var paper = $('#rdPaper');
@@ -373,6 +415,11 @@
     if (!total) {
       paper.innerHTML = '<div class="loading"><p>此文档没有分页原文</p></div>';
       return;
+    }
+
+    // HTML 有自己的渲染方式（沙箱 iframe），不走分页那套
+    if (isHtmlExt(d.ext)) {
+      return renderOriginalHtml(d);
     }
 
     // 走 pdf.js 的条件：PDF 原件，或 Office（pptx/docx/xlsx）——
@@ -797,7 +844,9 @@
   function syncZoomBar() {
     var bar = $('#zoomBar');
     if (!bar) return;
-    if (mode === 'original') {
+    if (mode === 'original' && isHtmlExt(doc && doc.ext)) {
+      bar.hidden = true;          // HTML 由页面自身决定布局，缩放无意义
+    } else if (mode === 'original') {
       // 原文模式：要有 PDF 才能缩放
       bar.hidden = !PDF.doc;
     } else {
@@ -952,7 +1001,29 @@
   }
 
   // ---------- 位置与进度 ----------
+  // HTML 整页渲染时，翻页按钮没有意义，直接藏起来
+  function syncPager() {
+    var hide = (mode === 'original') && isHtmlExt(doc && doc.ext);
+    ['prevPage', 'nextPage'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = hide;
+    });
+    var pos = document.querySelector('.rd-pos');
+    if (pos) pos.classList.toggle('no-pager', hide);
+    // HTML 是整页、自己带滚动：阅读器的浮层底栏会压住原页面底部
+    // （实测把原型稿的 tabbar 盖住了），直接整条藏掉。
+    document.body.classList.toggle('html-mode', hide);
+  }
+
   function updatePos() {
+    if (mode === 'original' && isHtmlExt(doc && doc.ext)) {
+      // HTML 是完整网页，页面自身滚动，没有"第 N 页"这回事
+      $('#posText').textContent = '整页';
+      $('#miniBar').style.width = '100%';
+      $('#rdBar').style.width = '100%';
+      scheduleSave();
+      return;
+    }
     if (mode === 'original') {
       // Office 的页数以转换后的 PDF 为准（库里记的是解析时的旧值，
       // 例如某个 docx 记为 1 页、实际转出 4 页）
@@ -1468,6 +1539,7 @@
       });
     }
 
+    syncPager();
     $('#prevPage').addEventListener('click', function () {
       if (mode === 'original') { scrollToPage(Math.max(1, curPage - 1)); }
       else window.scrollBy({ top: -window.innerHeight * .85, behavior: 'smooth' });
@@ -1503,6 +1575,7 @@
   function hasOriginal(d) {
     if (!d) return false;
     if (d.ext === 'pdf' || d.kind === 'image') return true;
+    if (isHtmlExt(d.ext)) return true;
     return !!ORIG_EXTS[(d.ext || '').toLowerCase()];
   }
 
@@ -1552,6 +1625,7 @@
     syncModebar();
     syncTypeBtn();          // 切模式必须同步字号按钮可用性
     syncZoomBar();          // 两种模式的缩放数字不同，要跟着换
+    syncPager();
     if (remember) toast(mode === 'original' ? '原文版面' : '重排阅读');
   }
 
@@ -1605,6 +1679,7 @@
       syncModebar();
       syncTypeBtn();
       syncZoomBar();
+      syncPager();
 
       // 恢复阅读进度 / 跳转到命中页
       var p = d.progress || {};
