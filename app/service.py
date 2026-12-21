@@ -374,10 +374,12 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
     meta = {"filename": base}
     db.ex(
         "INSERT INTO docs(id,title,kind,family,batch,tags,year,publisher,mime,ext,size,sha256,"
-        "stored,status,meta,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "stored,status,meta,owner_id,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (doc_id, title, kind, family, extra.get("batch", ""), json.dumps(tags, ensure_ascii=False),
          extra.get("year", ""), extra.get("publisher", ""), mime, ext, size,
-         digest, stored, "pending", json.dumps(meta, ensure_ascii=False), db.now(), db.now()))
+         digest, stored, "pending", json.dumps(meta, ensure_ascii=False),
+         extra.get("owner_id", "") or "", db.now(), db.now()))
     submit_parse(doc_id)
     return {"id": doc_id, "duplicate": False, "title": title, "size": size}
 

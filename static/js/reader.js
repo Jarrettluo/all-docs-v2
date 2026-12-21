@@ -1712,11 +1712,36 @@
   }
 
   // ---------- 启动 ----------
+  // 当前用户的权限。分享页（data-share）没有登录态，按「只读」处理。
+  var MY_PERMS = null;
+  function loadPerms() {
+    if (document.body.getAttribute('data-share')) return Promise.resolve(null);
+    return fetch(PREFIX + '/api/auth/state', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var u = (j && j.data && j.data.user) || null;
+        MY_PERMS = u ? (u.perms || []) : null;
+        return MY_PERMS;
+      })
+      .catch(function () { return null; });
+  }
+  function canI(p) {
+    if (MY_PERMS === null) return true;   // 未知时不要误藏，服务端仍会挡
+    return MY_PERMS.indexOf(p) >= 0;
+  }
+
   function boot() {
     loadPref();
     applyPref();
     bind();
     restoreSide();
+    loadPerms().then(function () {
+      var dl = $('#btnDl');
+      if (dl && !canI('download')) {
+        dl.setAttribute('hidden', '');
+        dl.setAttribute('aria-hidden', 'true');
+      }
+    });
 
     // 手机端：进入即沉浸（无干扰）
     if (isMobile) setChrome(true);

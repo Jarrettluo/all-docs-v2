@@ -48,7 +48,7 @@ def _new_token() -> str:
 
 
 def create(doc_id: str, *, days: int = 0, password: str = "",
-           max_downloads: int = 0, note: str = "") -> dict:
+           max_downloads: int = 0, note: str = "", created_by: str = "") -> dict:
     """创建分享。
 
     days=0 表示永久有效；max_downloads=0 表示不限次数。
@@ -62,8 +62,8 @@ def create(doc_id: str, *, days: int = 0, password: str = "",
         expires = datetime.now(timezone.utc) + timedelta(days=days)
     db.ex(
         "INSERT INTO shares(id,token,doc_id,password_hash,expires_at,max_downloads,"
-        "downloads,note,created_at) VALUES(?,?,?,?,?,?,0,?,now())",
-        (sid, token, doc_id, _hash_password(password), expires, max_downloads, note),
+        "downloads,note,created_by,created_at) VALUES(?,?,?,?,?,?,0,?,?,now())",
+        (sid, token, doc_id, _hash_password(password), expires, max_downloads, note, created_by),
     )
     return {"id": sid, "token": token, "expires_at": expires.isoformat() if expires else None,
             "has_password": bool(password), "max_downloads": max_downloads}

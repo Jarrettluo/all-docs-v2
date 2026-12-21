@@ -48,24 +48,40 @@
     font-size: 12.5px; color: #c62828; margin: 12px 0 0;
     min-height: 17px; line-height: 1.5;
   }
-  .login-foot { font-size: 11px; color: var(--ink-4); margin: 20px 0 0; text-align: center; }
+  .login-switch {
+    font-size: 12.5px; color: var(--ink-3); margin: 18px 0 0;
+    text-align: center;
+  }
+  .login-switch a { color: var(--cinnabar); text-decoration: none; }
+  .login-switch a:hover { text-decoration: underline; }
+  .login-foot { font-size: 11px; color: var(--ink-4); margin: 16px 0 0; text-align: center; }
 </style>
 </head>
 <body>
 <div class="login-wrap">
   <form class="login-card" id="loginForm" autocomplete="off">
     <h1 class="login-brand">全文档</h1>
-    <p class="login-sub">课件与文档库 · 私有站点</p>
+    <p class="login-sub">课件与文档库</p>
 
     <label class="login-field">
-      <span>访问口令</span>
-      <input type="password" id="pw" name="password" autocomplete="current-password"
-             placeholder="请输入访问口令" required autofocus>
+      <span>用户名</span>
+      <input type="text" id="username" name="username" autocomplete="username"
+             placeholder="请输入用户名" required autofocus
+             autocapitalize="off" autocorrect="off" spellcheck="false">
     </label>
 
-    <button class="login-btn" type="submit" id="btnLogin">进入</button>
+    <label class="login-field">
+      <span>密码</span>
+      <input type="password" id="pw" name="password" autocomplete="current-password"
+             placeholder="请输入密码" required>
+    </label>
+
+    <button class="login-btn" type="submit" id="btnLogin">登录</button>
     <p class="login-err" id="loginErr" role="alert" aria-live="polite"></p>
-    <p class="login-foot">本站为私有文档库，仅授权访问</p>
+    <p class="login-switch" id="regSwitch" hidden>
+      还没有账号？<a href="__PREFIX__/register" id="regLink">注册</a>
+    </p>
+    <p class="login-foot">首次部署时，注册的第一个账号即为管理员</p>
   </form>
 </div>
 <script src="__PREFIX__/static/js/login.js"></script>

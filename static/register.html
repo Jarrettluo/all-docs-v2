@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-prefix="__PREFIX__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf8f3">
+<meta name="robots" content="noindex, nofollow">
+<title>注册 · 全文档</title>
+<link rel="stylesheet" href="__PREFIX__/static/app.css">
+<style>
+  .login-wrap {
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .login-card {
+    width: 100%; max-width: 360px;
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--r-md); box-shadow: var(--shadow-md);
+    padding: 34px 28px 26px;
+  }
+  .login-brand {
+    font-family: var(--serif); font-size: 25px; font-weight: 700;
+    letter-spacing: .02em; color: var(--ink); margin: 0 0 6px;
+  }
+  .login-sub { font-size: 12.5px; color: var(--ink-3); margin: 0 0 26px; }
+  .login-field { display: block; margin-bottom: 14px; }
+  .login-field span { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
+  .login-field input {
+    width: 100%; box-sizing: border-box;
+    padding: 11px 13px; font-size: 15px;
+    border: 1px solid var(--line-2); border-radius: var(--r-sm);
+    background: var(--paper); color: var(--ink);
+    -webkit-appearance: none; appearance: none;
+  }
+  .login-field input:focus {
+    outline: none; border-color: var(--cinnabar);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cinnabar) 12%, transparent);
+  }
+  .login-btn {
+    width: 100%; padding: 12px; margin-top: 8px;
+    font-size: 15px; font-weight: 600;
+    background: var(--cinnabar); color: #fff;
+    border: 0; border-radius: var(--r-sm); cursor: pointer;
+  }
+  .login-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .login-err {
+    font-size: 12.5px; color: #c62828; margin: 12px 0 0;
+    min-height: 17px; line-height: 1.5;
+  }
+  .login-hint { font-size: 11.5px; color: var(--ink-4); margin: -6px 0 12px; line-height: 1.6; }
+  .login-switch {
+    font-size: 12.5px; color: var(--ink-3); margin: 18px 0 0;
+    text-align: center;
+  }
+  .login-switch a { color: var(--cinnabar); text-decoration: none; }
+  .login-switch a:hover { text-decoration: underline; }
+  .closed-card { text-align: center; }
+  .closed-card p { font-size: 13px; color: var(--ink-3); line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="login-wrap">
+  <form class="login-card" id="regForm" autocomplete="off" hidden>
+    <h1 class="login-brand">注册</h1>
+    <p class="login-sub" id="regSub">创建一个普通用户账号</p>
+
+    <label class="login-field">
+      <span>用户名</span>
+      <input type="text" id="username" name="username" autocomplete="username"
+             placeholder="2-32 位字母、数字、_ . -" required autofocus
+             autocapitalize="off" autocorrect="off" spellcheck="false">
+    </label>
+
+    <label class="login-field">
+      <span>密码</span>
+      <input type="password" id="pw" name="password" autocomplete="new-password"
+             placeholder="至少 6 位" required>
+    </label>
+
+    <label class="login-field">
+      <span>确认密码</span>
+      <input type="password" id="pw2" name="password2" autocomplete="new-password"
+             placeholder="再输入一次" required>
+    </label>
+
+    <button class="login-btn" type="submit" id="btnReg">注册并登录</button>
+    <p class="login-err" id="regErr" role="alert" aria-live="polite"></p>
+    <p class="login-hint" id="regHint">
+      新账号默认可以：查看、下载、上传、分享文档。
+    </p>
+    <p class="login-switch">
+      已有账号？<a href="__PREFIX__/login">去登录</a>
+    </p>
+  </form>
+
+  <div class="login-card closed-card" id="closedCard" hidden>
+    <h1 class="login-brand">未开放注册</h1>
+    <p>本站暂未开放自助注册。<br>如需账号请联系管理员开通。</p>
+    <p class="login-switch"><a href="__PREFIX__/login">返回登录</a></p>
+  </div>
+</div>
+<script src="__PREFIX__/static/js/register.js"></script>
+</body>
+</html>

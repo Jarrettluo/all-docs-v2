@@ -713,6 +713,7 @@
 
     window.addEventListener('dragenter', function (e) {
       if (!hasFiles(e)) return;
+      if (!can('upload')) return;   // 无上传权限：不弹遮罩、不劫持拖拽
       // 上传抽屉已打开时走抽屉内部拖拽，不弹全屏遮罩
       if (uploadSheetOpen && !$('#uploadSheet').hidden) return;
       e.preventDefault();
@@ -734,6 +735,7 @@
 
     window.addEventListener('drop', function (e) {
       if (!hasFiles(e)) return;
+      if (!can('upload')) { toast('你没有上传权限'); return; }
       e.preventDefault();
       depth = 0;
       zone.hidden = true;
@@ -1509,6 +1511,294 @@
     });
   }
 
+  // ---------- 当前用户 / 权限 ----------
+  // 后端在 /api/auth/state 里给出用户与有效权限；前端据此隐藏无权使用的入口。
+  // 注意：这层只是「不显示」，真正的拦截在服务端，别把前端当权限边界。
+  var me = null;
+
+  function can(perm) {
+    return !!(me && me.perms && me.perms.indexOf(perm) >= 0);
+  }
+
+  function loadMe() {
+    return api('/auth/state').then(function (r) {
+      me = r.user || null;
+      applyMe();
+      return me;
+    }).catch(function () { return null; });
+  }
+
+  function applyMe() {
+    var box = $('#sideUser');
+    if (box) {
+      if (me) {
+        box.hidden = false;
+        $('#sideUserName').textContent = me.username || '';
+        $('#sideUserRole').textContent = me.role_label || '';
+      } else {
+        box.hidden = true;
+      }
+    }
+    // 入口按能力显隐
+    var up = $('#btnUpload');
+    if (up) setHidden(up, !can('upload'));
+    var ag = $('#btnAgent');
+    if (ag) setHidden(ag, !can('view'));
+    var adm = $('#btnAdmin');
+    if (adm) setHidden(adm, !can('manage'));
+    // 拖拽上传也要跟着关掉
+    if (!can('upload')) document.body.classList.add('no-upload');
+    else document.body.classList.remove('no-upload');
+  }
+
+  // ---------- 账号设置 ----------
+  function initAccount() {
+    var sheet = $('#acctSheet');
+    if (!sheet) return;
+    function open() {
+      var facts = $('#acctFacts');
+      if (me) {
+        var labels = (window.__PERM_LABEL || {});
+        facts.innerHTML =
+          '<dt>用户名</dt><dd>' + esc(me.username) + '</dd>' +
+          '<dt>角色</dt><dd>' + esc(me.role_label || '') + '</dd>' +
+          '<dt>权限</dt><dd>' + esc((me.perms || []).map(function (p) {
+            return labels[p] || p;
+          }).join('、')) + '</dd>' +
+          '<dt>上次登录</dt><dd>' + esc(me.last_login || '—') + '</dd>';
+      }
+      $('#acctErr').textContent = '';
+      $('#acctOld').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
+      sheet.hidden = false;
+    }
+    function close() { sheet.hidden = true; }
+
+    var btn = $('#btnAccount');
+    if (btn) btn.addEventListener('click', open);
+    $$('[data-close]', sheet).forEach(function (el) { el.addEventListener('click', close); });
+    sheet.addEventListener('click', function (e) {
+      if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
+    });
+
+    $('#btnPwSave').addEventListener('click', function () {
+      var oldPw = $('#acctOld').value;
+      var a = $('#acctNew').value, b = $('#acctNew2').value;
+      var errBox = $('#acctErr');
+      if (!oldPw) { errBox.textContent = '请输入原密码'; return; }
+      if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
+      if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
+      errBox.textContent = '';
+      post('/me/password', { old: oldPw, new: a }).then(function () {
+        toast('密码已更新');
+        close();
+      }).catch(function (e) {
+        errBox.textContent = e.message || '修改失败';
+      });
+    });
+  }
+
+  // ---------- 用户管理（管理员） ----------
+  var userMeta = null;
+
+  function initAdmin() {
+    var sheet = $('#adminSheet');
+    if (!sheet) return;
+
+    function open() {
+      sheet.hidden = false;
+      loadUsers();
+    }
+    function close() { sheet.hidden = true; }
+
+    var btn = $('#btnAdmin');
+    if (btn) btn.addEventListener('click', open);
+    $$('[data-close]', sheet).forEach(function (el) { el.addEventListener('click', close); });
+    sheet.addEventListener('click', function (e) {
+      if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
+    });
+
+    $('#btnNewUser').addEventListener('click', function () {
+      showCreateForm();
+    });
+
+    function loadUsers() {
+      var p = userMeta ? Promise.resolve(userMeta) : api('/users/meta').then(function (m) {
+        userMeta = m;
+        window.__PERM_LABEL = m.perm_labels || {};
+        return m;
+      });
+      p.then(function (m) {
+        return api('/users').then(function (r) { return { m: m, r: r }; });
+      }).then(function (x) {
+        renderUsers(x.r.items, x.r.self_id, x.m);
+      }).catch(function (e) {
+        $('#userList').innerHTML = '<p class="loadline">加载失败：' + esc(e.message) + '</p>';
+      });
+    }
+
+    function renderUsers(items, selfId, m) {
+      var permLabel = m.perm_labels || {};
+      var roleLabel = {};
+      (m.roles || []).forEach(function (r) { roleLabel[r.key] = r.label; });
+
+      var html = items.map(function (u) {
+        var isSelf = u.id === selfId;
+        var chips = m.all_perms.map(function (p) {
+          var on = (u.perms || []).indexOf(p) >= 0;
+          return '<span class="perm-chip' + (on ? ' on' : '') + '">' +
+            esc(permLabel[p] || p) + '</span>';
+        }).join('');
+        var badges = '<span class="user-badge' + (u.role === 'admin' ? ' admin' : '') + '">' +
+          esc(roleLabel[u.role] || u.role_label || u.role) + '</span>';
+        if (!u.enabled) badges += '<span class="user-badge off">已停用</span>';
+        if (u.own_perms && u.own_perms.length) badges += '<span class="user-badge">自定义权限</span>';
+
+        return '<div class="user-card' + (u.enabled ? '' : ' off') + '" data-uid="' + esc(u.id) + '">' +
+          '<div class="user-card-head">' +
+            '<span class="user-name">' + esc(u.username) + '</span>' +
+            (isSelf ? '<span class="user-self">我</span>' : '') +
+            badges +
+          '</div>' +
+          '<div class="user-meta">创建 ' + esc((u.created_at || '').slice(0, 10)) +
+            ' · 上次登录 ' + esc(u.last_login || '—') + '</div>' +
+          '<div class="user-perms">' + chips + '</div>' +
+          '<div class="user-actions">' +
+            '<button class="btn tiny" data-act="edit">编辑</button>' +
+            '<button class="btn tiny" data-act="toggle">' + (u.enabled ? '停用' : '启用') + '</button>' +
+            (isSelf ? '' : '<button class="btn tiny danger" data-act="del">删除</button>') +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      $('#userList').innerHTML = html || '<p class="loadline">还没有用户</p>';
+      $('#adminNote').textContent =
+        '删除用户不会删除他上传的文档，只会解除归属（变成公共文档）。' +
+        '最后一个管理员不能被降级、停用或删除。';
+
+      $$('#userList .user-card').forEach(function (card) {
+        var uid = card.getAttribute('data-uid');
+        var u = items.filter(function (x) { return x.id === uid; })[0];
+        card.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-act]');
+          if (!b) return;
+          var act = b.getAttribute('data-act');
+          if (act === 'edit') showEditForm(card, u, m);
+          else if (act === 'toggle') {
+            post('/users/' + uid + '/update', { enabled: !u.enabled })
+              .then(function () { toast(u.enabled ? '已停用' : '已启用'); loadUsers(); })
+              .catch(function (e2) { toast(e2.message); });
+          } else if (act === 'del') {
+            if (!confirm('删除用户「' + u.username + '」？\n他上传的文档会保留，但不再有归属人。')) return;
+            del('/users/' + uid)
+              .then(function () { toast('已删除'); loadUsers(); })
+              .catch(function (e2) { toast(e2.message); });
+          }
+        });
+      });
+    }
+
+    // 新建用户
+    function showCreateForm() {
+      var m = userMeta;
+      if (!m) return;
+      var roleOpts = m.roles.map(function (r) {
+        return '<option value="' + esc(r.key) + '"' +
+          (r.key === m.default_role ? ' selected' : '') + '>' + esc(r.label) + '</option>';
+      }).join('');
+      var box = document.createElement('div');
+      box.className = 'user-card';
+      box.innerHTML =
+        '<div class="user-name">新建用户</div>' +
+        '<div class="user-edit">' +
+          '<div class="ue-row"><label>用户名</label>' +
+            '<input class="ue-input" id="nuName" placeholder="2-32 位字母数字 _ . -" autocomplete="off"></div>' +
+          '<div class="ue-row"><label>密码</label>' +
+            '<input class="ue-input" id="nuPw" type="password" placeholder="至少 ' +
+            m.min_password + ' 位" autocomplete="new-password"></div>' +
+          '<div class="ue-row"><label>角色</label>' +
+            '<select class="ue-select" id="nuRole">' + roleOpts + '</select></div>' +
+          '<p class="ue-hint">角色决定默认权限，建好后还能单独勾选。</p>' +
+          '<div class="ue-row">' +
+            '<button class="btn tiny" id="nuCancel">取消</button>' +
+            '<button class="btn tiny danger" id="nuSave">创建</button>' +
+          '</div>' +
+        '</div>';
+      $('#userList').insertBefore(box, $('#userList').firstChild);
+      $('#nuName').focus();
+      $('#nuCancel').addEventListener('click', function () { box.remove(); });
+      $('#nuSave').addEventListener('click', function () {
+        var body = {
+          username: $('#nuName').value.trim(),
+          password: $('#nuPw').value,
+          role: $('#nuRole').value,
+        };
+        post('/users', body).then(function () {
+          toast('已创建 ' + body.username);
+          loadUsers();
+        }).catch(function (e) { toast(e.message); });
+      });
+    }
+
+    // 编辑用户（角色 + 自定义权限 + 重置密码）
+    function showEditForm(card, u, m) {
+      var exist = $('.user-edit', card);
+      if (exist) { exist.parentNode.removeChild(exist); return; }
+
+      var roleOpts = m.roles.map(function (r) {
+        return '<option value="' + esc(r.key) + '"' +
+          (r.key === u.role ? ' selected' : '') + '>' + esc(r.label) + '</option>';
+      }).join('');
+      var permBoxes = m.all_perms.map(function (p) {
+        var on = (u.perms || []).indexOf(p) >= 0;
+        return '<label class="ue-perm' + (on ? ' on' : '') + '" title="' +
+          esc(m.perm_desc[p] || '') + '">' +
+          '<input type="checkbox" value="' + esc(p) + '"' + (on ? ' checked' : '') + '>' +
+          esc(m.perm_labels[p] || p) + '</label>';
+      }).join('');
+
+      var div = document.createElement('div');
+      div.className = 'user-edit';
+      div.innerHTML =
+        '<div class="ue-row"><label>角色</label>' +
+          '<select class="ue-select" id="euRole">' + roleOpts + '</select></div>' +
+        '<div class="ue-row" style="align-items:flex-start"><label>权限</label>' +
+          '<div class="ue-perms">' + permBoxes + '</div></div>' +
+        '<p class="ue-hint">全部勾选 = 跟随角色默认；想收回某项就取消勾选。' +
+          '「用户管理」只该给管理员。</p>' +
+        '<div class="ue-row"><label>重置密码</label>' +
+          '<input class="ue-input" id="euPw" type="password" placeholder="留空则不修改" autocomplete="new-password"></div>' +
+        '<div class="ue-row">' +
+          '<button class="btn tiny" id="euCancel">取消</button>' +
+          '<button class="btn tiny danger" id="euSave">保存</button>' +
+        '</div>';
+      card.appendChild(div);
+
+      $$('.ue-perm input', div).forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          cb.parentNode.classList.toggle('on', cb.checked);
+        });
+      });
+      $('#euCancel').addEventListener('click', function () { div.remove(); });
+      $('#euSave').addEventListener('click', function () {
+        var checked = $$('.ue-perm input', div).filter(function (c) { return c.checked; })
+          .map(function (c) { return c.value; });
+        var body = { role: $('#euRole').value };
+        // 与角色预设一致就存空（跟随角色），否则存明确清单
+        var preset = (m.roles.filter(function (r) { return r.key === body.role; })[0] || {}).perms || [];
+        var same = preset.length === checked.length && preset.every(function (p) {
+          return checked.indexOf(p) >= 0;
+        });
+        body.perms = same ? null : checked;
+        var np = $('#euPw').value;
+        if (np) body.password = np;
+        post('/users/' + u.id + '/update', body).then(function () {
+          toast('已保存');
+          loadUsers();
+        }).catch(function (e) { toast(e.message); });
+      });
+    }
+  }
+
   // ---------- 事件 ----------
   function bind() {
     var timer = null;
@@ -1872,6 +2162,9 @@
     initTheme();
     initUpload();
     initAgent();
+    initAccount();
+    initAdmin();
+    loadMe();
     bind();
 
     // 底栏避让 iOS 悬浮工具栏

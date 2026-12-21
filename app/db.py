@@ -93,12 +93,15 @@ CREATE TABLE IF NOT EXISTS collection_docs (
   PRIMARY KEY (collection_id, doc_id)
 );
 
+-- 阅读进度：多用户下按 (user_id, doc_id) 唯一，各人互不覆盖
 CREATE TABLE IF NOT EXISTS progress (
-  doc_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT '',
+  doc_id TEXT NOT NULL,
   page INT DEFAULT 1,
   pct REAL DEFAULT 0,
   scroll REAL DEFAULT 0,
-  updated_at TEXT DEFAULT ''
+  updated_at TEXT DEFAULT '',
+  PRIMARY KEY (user_id, doc_id)
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -110,6 +113,39 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at TEXT DEFAULT ''
 );
 
+-- 用户：单库多用户。角色只决定默认权限，perms 非空时以它为准（JSON 数组）。
+-- perms 留空 = 跟随角色预设；想给某人单独加/减权，就写一份明确的清单。
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'user',
+  perms TEXT DEFAULT '',
+  enabled INT DEFAULT 1,
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT '',
+  last_login TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+
+-- 迁移：给已有表补上归属者（NULL/空 = 公共，所有能查看的人可见）
+ALTER TABLE docs ADD COLUMN IF NOT EXISTS owner_id TEXT DEFAULT '';
+ALTER TABLE collections ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
+ALTER TABLE progress ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
+
+-- progress 原本以 doc_id 为唯一键（单用户时代），多用户下会互相覆盖。
+-- 改成 (user_id, doc_id) 唯一。旧数据 user_id 为空串，保留不丢。
+DO $$
+DECLARE pk_name text;
+BEGIN
+  SELECT conname INTO pk_name FROM pg_constraint
+   WHERE conrelid = 'progress'::regclass AND contype = 'p';
+  IF pk_name IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE progress DROP CONSTRAINT %I', pk_name);
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_progress_user_doc ON progress(user_id, doc_id);
+
 -- 分享：临时/永久、可选密码、下载次数限制
 CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY,
@@ -120,9 +156,11 @@ CREATE TABLE IF NOT EXISTS shares (
   max_downloads INT DEFAULT 0,
   downloads INT DEFAULT 0,
   note TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now(),
   last_access TIMESTAMPTZ
 );
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
 
 -- 智能体调用记录：谁在什么时候查了什么、读/传了哪份文档

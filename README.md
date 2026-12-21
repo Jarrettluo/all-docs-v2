@@ -114,31 +114,194 @@ v2 用**单进程 + 单数据库**把这套东西重写了一遍，代码量降�
 认证走 `Authorization: Bearer <key>`，key 首次调用时自动生成到 `data/agent_key.txt`。
 每次调用都写进 `agent_calls` 表，页面上的「调用记录」能看到谁在什么时候查了什么。
 
+### 👥 用户与权限
+
+**三种角色**，每种角色有一组默认权限，也可以给单个用户微调：
+
+| 角色 | 查看 | 下载 | 上传 | 分享 | 删除 | 用户管理 |
+|---|:--:|:--:|:--:|:--:|:--:|:--:|
+| **管理员** `admin` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **普通用户** `user` | ✅ | ✅ | ✅ | ✅ | — | — |
+| **只读用户** `viewer` | ✅ | ✅ | — | — | — | — |
+
+六个权限项是**能力**，不是页面开关：
+
+| 权限 | 含义 |
+|---|---|
+| `view` | 浏览书架、全文检索、进入阅读器 |
+| `download` | 下载原文件 |
+| `upload` | 上传入库、改元数据、重新解析 |
+| `share` | 创建对外分享链接 |
+| `delete` | 删除文档（不可恢复，谨慎授予） |
+| `manage` | 管理用户与角色 |
+
+**权限的覆盖规则**（这是整套设计的核心，一句话）：
+
+> 角色只决定**默认值**；给某个用户单独勾选过权限后，就以那份清单为准。
+
+举例：把 `carol` 设成 `viewer`（只读），再单独勾上「上传」，
+她就变成「能看能下能传、但不能分享不能删」——角色仍是 `viewer`，
+只是权限被显式覆盖。想撤销覆盖，把勾选恢复成和角色预设一致即可。
+
+**开放注册**
+
+- 默认开放（`ALLOW_REGISTER=1`），新注册的一律是**普通用户**
+- **第一个注册的账号自动成为管理员** —— 新装实例不至于没人能管
+- 想关掉自助注册：`ALLOW_REGISTER=0`，之后只能由管理员建号
+- 注册有校验：用户名 2–32 位字母数字 `_ . -`，密码至少 6 位，重名直接拒
+
+**账号安全**
+
+- 口令 PBKDF2-SHA256 / 210k 轮，只存哈希，明文不落盘
+- 会话是 HMAC 签名的无状态 Cookie（`httponly` + `samesite=lax`）
+- **每次请求都读库校验用户状态** —— 停用账号或改权限立即生效，不用等重新登录
+- 登录失败限速：同 IP 10 分钟 8 次
+- 任何用户都能自己改密码（需验证原密码）
+
+**安全边界（防误操作）**
+
+- 最后一个管理员**不能被降级、停用或删除** —— 否则没人能再进管理页
+- 不能删除或停用自己
+- **删除用户不删他上传的文档**，只解除归属（变成公共文档）。文档是资产，删人连带删资料不可逆
+
+**权限拦截在哪一层**
+
+集中在 `app/main.py` 的 `_required_perm()`，按「路径 + HTTP 方法」映射到所需能力，
+在中间件里统一判定。这样做的好处是**不会漏**——新增路由只要路径落在既有规则里就自动受控，
+不需要记得在每个 handler 里手写一遍校验。
+
+前端会按权限隐藏入口（无上传权限就不显示上传按钮、拖拽也不响应），
+但那只是「不显示」，**真正的拦截在服务端**。
+
 ### 🔗 分享与权限
 
-- 私有库默认单用户，一个口令换一个 HMAC 签名会话 Cookie（PBKDF2 存哈希，明文不落盘）
 - 对外分享用临时链接 `/s/{token}`：可设**密码**、**有效期**、**下载次数上限**
 - 匿名访客打开分享链接可以**在阅读器里浏览**（不只是下载），只读放行 token 绑定的那一份文档
+- 分享链接是公开的，不走登录态 —— 收到链接的人不需要账号
 - 大文件走对象存储预签名直链，不占服务器带宽
 
 ---
 
 ## 快速开始
 
+三种部署方式，按你的场景选一种。**推荐 Docker Compose**：依赖全部打包好，
+不用折腾 LibreOffice、Tesseract 和中文字体。
+
+| 方式 | 适合 | 耗时 |
+|---|---|---|
+| **Docker Compose**（推荐） | 单机部署、想省事 | ~5 分钟（首次要拉镜像） |
+| 裸机 + systemd | 已有自己的 PostgreSQL/MinIO，或要接现有的库 | ~15 分钟 |
+| 只跑应用（连外部服务） | 云上已有托管数据库与对象存储 | ~10 分钟 |
+
+---
+
+## 🐳 用 Docker Compose 部署（推荐）
+
+一条命令拉起三件套：PostgreSQL + MinIO + 应用，首次启动自动建库建表建桶。
+
+### 1. 准备配置
+
+```bash
+git clone https://github.com/Jarrettluo/all-docs-v2.git
+cd all-docs-v2
+
+cp .env.example .env
+vi .env      # 改掉这 4 个必填项
+```
+
+`.env` 里**必须**改的：
+
+```bash
+SESSION_SECRET=<openssl rand -hex 32>   # 会话签名密钥
+POSTGRES_PASSWORD=<强密码>
+MINIO_ROOT_PASSWORD=<至少 8 位>
+STORAGE_PUBLIC_ENDPOINT=http://你的地址:9000
+```
+
+> **`STORAGE_PUBLIC_ENDPOINT` 是最容易写错的一项。**
+> 下载走的是对象存储预签名直链，浏览器直接访问 MinIO，所以这里要写
+> **浏览器能访问到的地址**（公网 IP 或域名），不能写容器内的 `minio:9000`。
+> 写错的症状是：能浏览文档，但点下载报 `SignatureDoesNotMatch`。
+
+### 2. 启动
+
+```bash
+docker compose up -d
+docker compose ps          # 等 app 变成 healthy
+docker compose logs -f app
+```
+
+首次启动大概 30–60 秒（应用要建表）。看到这行就好了：
+
+```
+[users] 尚无任何用户…请设置后重启，或通过注册接口创建首个账号
+```
+
+### 3. 创建管理员
+
+打开 <http://localhost:7020>，点「注册」。
+
+> **第一个注册的账号自动成为管理员**，之后注册的一律是普通用户。
+> 这是为了新装实例不至于没人能管理——不需要预先设置什么口令。
+
+### 4. 三个端口分别是干什么的
+
+| 端口 | 服务 | 说明 |
+|---|---|---|
+| `7020` | 应用 | 主入口，浏览器访问这个 |
+| `9000` | MinIO S3 API | **必须对外**，下载直链用 |
+| `9001` | MinIO 控制台 | 可选，管理存储用；不需要就在 compose 里删掉那行 |
+
+### 5. 数据在哪里
+
+| 卷 | 内容 | 删除影响 |
+|---|---|---|
+| `db-data` | PostgreSQL 数据（文档元数据、全文索引、用户） | **不能删** |
+| `minio-data` | 文档原文件、缩略图 | **不能删** |
+| `cache-data` | Office→PDF 转换产物、解析缓存 | 可删，会自动重建 |
+
+```bash
+# 备份（建议做成定时任务）
+docker compose exec db pg_dump -U alldocs -Fc alldocs > backup-$(date +%F).dump
+docker run --rm -v all-docs-v2_minio-data:/d -v $PWD:/b alpine \
+  tar czf /b/minio-$(date +%F).tar.gz -C /d .
+```
+
+### 6. 升级
+
+```bash
+git pull
+docker compose build app
+docker compose up -d app
+```
+
+表结构变更由应用启动时自动执行（`CREATE TABLE IF NOT EXISTS` + `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`），
+**不需要手工跑迁移**。
+
+---
+
+## 🖥 裸机部署（systemd）
+
+适合已经有 PostgreSQL 与 S3 兼容存储的情况。
+
 ### 依赖
 
 ```bash
-# 系统包
 sudo apt-get install -y postgresql-client libreoffice-writer libreoffice-impress \
-                        libreoffice-draw tesseract-ocr tesseract-ocr-chi-sim catdoc
+                        libreoffice-draw tesseract-ocr tesseract-ocr-chi-sim \
+                        tesseract-ocr-chi-tra catdoc fonts-noto-cjk
 
-# Python
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-> `libreoffice-writer` 缺了会导致**所有** doc/docx 转换失败，`impress` 同理对应 ppt/pptx。
-> 只装 `libreoffice-core` 是不够的，会报 `source file could not be loaded`。
+> **三个坑，都踩过：**
+> 1. `libreoffice-writer` 缺了会导致**所有** doc/docx 转换失败，`impress` 同理对应 ppt/pptx。
+>    只装 `libreoffice-core` 会报 `source file could not be loaded`。
+> 2. 没有 `fonts-noto-cjk`，Word 里声明的「宋体/微软雅黑」会兜底到 DejaVu，
+>    中文靠逐字拼凑，字形字宽行高全错。把 `deploy/fonts/69-office-cn-fonts.conf`
+>    拷到 `/etc/fonts/conf.d/` 再 `fc-cache -f`。
+> 3. 旧版 `.doc/.xls/.ppt` 需要 `catdoc` 兜底。
 
 ### 配置
 
@@ -146,30 +309,29 @@ pip install -r requirements.txt
 cat > .env <<'EOF'
 DATABASE_URL=postgresql://alldocs:your-password@127.0.0.1:5432/alldocs
 
-# 对象存储（MinIO / 华为云 OBS / 任意 S3 兼容）
-STORAGE_BACKEND=minio
+STORAGE_BACKEND=minio          # minio | obs（华为云）
 STORAGE_BUCKET=all-docs
 S3_ENDPOINT=http://127.0.0.1:9000
 S3_REGION=us-east-1
 S3_ACCESS_KEY=your-access-key
 S3_SECRET_KEY=your-secret-key
 S3_PATH_STYLE=true
-STORAGE_PUBLIC_ENDPOINT=http://127.0.0.1:9000
+STORAGE_PUBLIC_ENDPOINT=http://127.0.0.1:9000   # 浏览器可达的地址
 
-# 访问鉴权
 SESSION_SECRET=<openssl rand -hex 32>
-ADMIN_PASSWORD_HASH=<下面的命令生成>
+ALLOW_REGISTER=1               # 0 = 关闭自助注册，只能管理员建号
 
-# 本地缓存（可随时删，删了会自动重建）
 VAULT_CACHE=/var/lib/all-docs/cache
 EOF
 chmod 600 .env
-
-# 生成口令哈希
-python3 -c "import sys;sys.path.insert(0,'.');from app import auth;print(auth.hash_password('你的口令'))"
 ```
 
-数据库需要 `pg_trgm` 与 `pgcrypto` 扩展，表结构在应用启动时**自动创建**（`db.SCHEMA`），不用跑迁移脚本。
+数据库需要 `pg_trgm` 与 `pgcrypto` 扩展。表结构在应用启动时**自动创建**，不用跑迁移脚本：
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+```
 
 ### 启动
 
@@ -178,7 +340,14 @@ python3 -c "import sys;sys.path.insert(0,'.');from app import auth;print(auth.ha
 HOST=0.0.0.0 PORT=8080 ./run.sh
 ```
 
-打开 <http://127.0.0.1:7020/>，输入口令进入。
+打开 <http://127.0.0.1:7020/>，**注册第一个账号（自动是管理员）**。
+
+### systemd
+
+```bash
+sudo cp deploy/alldocs-v2.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now alldocs-v2
+```
 
 ### 批量导入
 
@@ -190,18 +359,9 @@ python3 import.py ~/课件/ --dry-run                    # 只看会导入什么
 
 ---
 
-## 部署
+## 🔧 反向代理（nginx）
 
-### systemd
-
-```bash
-sudo cp deploy/alldocs-v2.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now alldocs-v2
-```
-
-### nginx 子路径反代
-
-挂在 `/docs/` 下（`deploy/nginx/alldocs-443.conf` 是完整示例）：
+挂在子路径 `/docs/` 下（`deploy/nginx/alldocs-443.conf` 是完整示例）：
 
 ```nginx
 location = /docs { return 301 /docs/$is_args$args; }
@@ -209,17 +369,85 @@ location /docs/ {
     proxy_pass http://127.0.0.1:7020/;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Prefix /docs;   # ← 关键，缺了应用生成的链接会丢前缀
+    proxy_set_header X-Forwarded-Prefix /docs;   # ← 关键，缺了链接会丢前缀
     client_max_body_size 320m;
     proxy_read_timeout 300s;
 }
 ```
 
 前端与后端都读 `X-Forwarded-Prefix`，**同一份代码挂根路径或子路径都行**，不用改配置。
+
 对象存储的预签名直链需要「客户端能访问的地址 + 原始 Host 头」才不破签名，
 所以单独开一个端口反代（示例见 `deploy/nginx/alldocs-storage.conf`，只放行 GET/HEAD）。
 
-完整运维笔记见 [`deploy/README.md`](deploy/README.md)。
+---
+
+## 📦 容器打包说明
+
+给想自己改镜像、或想在 K8s/其他编排上跑的人。
+
+### 镜像里有什么
+
+```dockerfile
+FROM python:3.11-slim-bookworm
+```
+
+系统层装了四组东西，**每一组都对应一类文档能力**：
+
+| 组件 | 作用 | 不装的后果 |
+|---|---|---|
+| `libreoffice-writer` / `impress` / `draw` | Word/PPT 转 PDF | doc/docx/ppt/pptx 原版面预览全部失效 |
+| `tesseract-ocr` + `chi_sim`/`chi_tra` | 扫描件 OCR | 扫描版 PDF 只能看图片，搜不到字 |
+| `fonts-noto-cjk` + 字体映射配置 | 中文字体 | 中文显示为方框或错误字形 |
+| `catdoc` | 旧版 .doc/.xls 兜底 | 老文档解析失败 |
+
+### 为什么镜像 1.1–1.4 GB
+
+主要体积在 LibreOffice（约 700 MB）。这是**刻意的取舍**：宁可镜像大，
+也不要用户装完发现「Word 打不开」。
+
+**只想收 PDF 的场景**可以瘦身：删掉 Dockerfile 里 `libreoffice-*` 三个包，
+镜像能降到 ~400 MB，文字检索仍可用，只是失去 Office 原版面预览。
+
+### 构建
+
+```bash
+# 直接用 compose（会读 docker-compose.yml 的 build 配置）
+docker compose build app
+
+# 或者手工构建并推到你自己的 registry
+docker build -t registry.example.com/alldocs-v2:2.0 .
+docker push registry.example.com/alldocs-v2:2.0
+```
+
+### 运行时约定
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 监听 | `0.0.0.0:7020` | 由镜像 `ENV HOST/PORT` 给 |
+| 用户 | `alldocs` (uid 10001) | 非 root 运行 |
+| 可写卷 | `/data/cache` | 解析缓存，可随时清空 |
+| 健康检查 | `GET /healthz` | 已内置在镜像和 compose 里 |
+| init 进程 | `tini` | LibreOffice 会 fork 子进程，没有 init 容易留僵尸 |
+
+### K8s 部署要点
+
+```yaml
+# 关键片段
+livenessProbe:
+  httpGet: { path: /healthz, port: 7020 }
+  initialDelaySeconds: 40      # 启动要建表 + 等 DB
+readinessProbe:
+  httpGet: { path: /healthz, port: 7020 }
+resources:
+  requests: { memory: 512Mi, cpu: 250m }
+  limits:   { memory: 2Gi }    # LibreOffice 单次转换峰值约 500MB
+```
+
+- **不要给 replicas > 1**：入库是进程内串行队列，多副本会重复解析同一文件。
+  要横向扩，得先把解析队列外置（当前版本没做）。
+- `VAULT_CACHE` 建议挂 `emptyDir`，它是纯缓存，丢了只是下次重新转换。
+- 数据库与对象存储用外部服务，不要把 PostgreSQL 塞进同一个 Pod。
 
 ---
 
@@ -316,6 +544,24 @@ LibreOffice 会拒绝加载整份文档。`parse.py: repair_office_zip()` 在转
 | GET/POST/DELETE | `/api/collections…` | 合集管理 |
 | POST | `/api/doc/{id}/share` | 创建分享链接 |
 | GET | `/s/{token}` | 分享落地页（可选密码） |
+
+**账号与权限**（新增）：
+
+| 方法 | 路径 | 需要的权限 | 说明 |
+|---|---|---|---|
+| POST | `/api/register` | 公开 | 注册。首个账号自动成为管理员 |
+| GET | `/api/register_state` | 公开 | 是否开放注册 / 是否首装 |
+| POST | `/api/login` | 公开 | 登录（用户名 + 密码） |
+| POST | `/api/logout` | 公开 | 登出（删 Cookie） |
+| GET | `/api/auth/state` | 公开 | 当前登录态与用户权限 |
+| GET | `/api/me` | 登录 | 我的资料与有效权限 |
+| POST | `/api/me/password` | 登录 | 改自己的密码（需验证原密码） |
+| GET | `/api/users/meta` | `manage` | 权限项与角色预设元数据 |
+| GET | `/api/users` | `manage` | 用户列表 |
+| POST | `/api/users` | `manage` | 新建用户 |
+| POST | `/api/users/{id}/update` | `manage` | 改角色/权限/启停/重置密码 |
+| DELETE | `/api/users/{id}` | `manage` | 删除用户（保留其文档） |
+
 | GET | `/api/agent/*` | 智能体接口（Bearer key） |
 | GET | `/healthz` | 健康检查（无需鉴权） |
 
@@ -325,8 +571,14 @@ LibreOffice 会拒绝加载整份文档。`parse.py: repair_office_zip()` 在转
 
 ## 安全设计
 
-- **会话**：HMAC-SHA256 签名的无状态 Cookie，不落库；密钥换掉即全体登出
-- **口令**：PBKDF2-SHA256 / 210k 轮，只存哈希
+- **会话**：HMAC-SHA256 签名的无状态 Cookie（`httponly` + `samesite=lax`），不落库；
+  密钥换掉即全体登出
+- **会话即时失效**：每次请求都查库校验用户状态，停用账号或改权限**立即生效**，
+  不用等 Cookie 过期
+- **口令**：PBKDF2-SHA256 / 210k 轮，只存哈希，明文不落盘
+- **权限拦截**：集中在中间件 `_required_perm()`，按「路径 + 方法」映射能力，
+  新增路由自动受控，不依赖每个 handler 记得写校验
+- **最后一个管理员保护**：不能被降级、停用或删除，避免把管理入口锁死
 - **登录限速**：同 IP 10 分钟内 8 次失败即锁，进程内实现（单进程部署够用）
 - **CSP**：默认 `script-src 'self'`，无内联脚本；只有用户上传的 HTML 原件在 iframe 里放开 inline（沙箱隔离）
 - **上传的 HTML**：`sandbox` iframe 且**不给 `allow-same-origin`** → 不透明源，碰不到父页面与 cookie

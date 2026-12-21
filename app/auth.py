@@ -1,8 +1,9 @@
-"""登录鉴权：单用户私有库，一个口令换一个签名会话 Cookie。
+"""登录鉴权：多用户 + 签名会话 Cookie。
 
 设计取舍：
-- 全文档是单用户私有库（不是多租户产品），不做多用户/RBAC，避免过度设计。
 - 会话用 HMAC 签名的无状态 Cookie，不落库；密钥取 .env 的 SESSION_SECRET。
+  payload 里带 uid，服务端据此取出用户与权限（改权限后立即生效，不用重登）。
+- 口令用 PBKDF2-SHA256 / 210k 轮，只存哈希。
 - 分享链接 /s/{token} 与 /api/s/* 保持公开：它自带 token + 可选密码 + 有效期 + 次数限制。
 - 智能体接口 /api/agent/* 额外接受 Bearer key，方便 agent 长期无人值守调用。
 """
@@ -58,8 +59,13 @@ def password_configured() -> bool:
     return bool(os.environ.get("ADMIN_PASSWORD_HASH", "").strip())
 
 
+def legacy_password_hash() -> str:
+    """旧版单口令的哈希（用于首次启动时引导出第一个管理员）。"""
+    return os.environ.get("ADMIN_PASSWORD_HASH", "").strip()
+
+
 def check_password(pw: str) -> bool:
-    stored = os.environ.get("ADMIN_PASSWORD_HASH", "").strip()
+    stored = legacy_password_hash()
     if not stored:
         return False
     return verify_password(pw, stored)
@@ -72,27 +78,35 @@ def _sign(payload: str) -> str:
     return base64.urlsafe_b64encode(mac).decode().rstrip("=")
 
 
-def make_session() -> str:
-    """签发会话：payload = base64(json{exp})，附 HMAC。"""
+def make_session(user_id: str = "") -> str:
+    """签发会话：payload = base64(json{uid, exp, v})，附 HMAC。"""
     exp = int(time.time()) + SESSION_DAYS * 86400
     payload = base64.urlsafe_b64encode(
-        json.dumps({"exp": exp, "v": 1}, separators=(",", ":")).encode()
+        json.dumps({"uid": user_id or "", "exp": exp, "v": 2},
+                   separators=(",", ":")).encode()
     ).decode().rstrip("=")
     return payload + "." + _sign(payload)
 
 
-def verify_session(token: str) -> bool:
+def session_payload(token: str) -> dict | None:
+    """校验签名与有效期，返回 payload（含 uid）；无效返回 None。"""
     try:
         payload, sig = (token or "").split(".", 1)
         if not hmac.compare_digest(sig, _sign(payload)):
-            return False
+            return None
         raw = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
         data = json.loads(raw)
         if int(data.get("exp") or 0) < time.time():
-            return False
-        return data.get("v") == 1
+            return None
+        return data
     except Exception:
-        return False
+        return None
+
+
+def verify_session(token: str) -> bool:
+    """仅验签与有效期。注意：这不再意味着「有权限」，权限要看用户记录。"""
+    data = session_payload(token)
+    return bool(data) and data.get("v") in (1, 2)
 
 
 # ---------------- 登录限速 ----------------

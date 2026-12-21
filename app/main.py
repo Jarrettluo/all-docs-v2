@@ -16,7 +16,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, auth, db, parse as parser, search as searcher, service, share, store
+from . import (agent, auth, db, parse as parser, search as searcher, service,
+               share, store, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -48,6 +49,7 @@ app.add_middleware(SafeGZipMiddleware, minimum_size=1200)
 # 公开路径：登录页、静态资源、分享链接（自带 token/密码/有效期）
 PUBLIC_EXACT = {
     "/login", "/api/login", "/api/logout", "/api/auth/state",
+    "/register", "/api/register", "/api/register_state",
     "/favicon.ico", "/robots.txt", "/healthz",
     # 连通性探针：不需要登录/Key，用来区分"网络到不了"和"鉴权失败"
     "/api/agent/ping",
@@ -83,9 +85,36 @@ def _share_doc_id(request: Request) -> str:
     return row["doc_id"]
 
 
+def _current_user(request: Request) -> dict | None:
+    """从会话 Cookie 解出当前用户（每次读库，保证改权限/停用立即生效）。
+
+    旧版会话（v=1）没有 uid，升级后直接视为未登录，让用户重新登录一次。
+    """
+    data = auth.session_payload(request.cookies.get(auth.COOKIE_NAME, ""))
+    if not data:
+        return None
+    uid = (data.get("uid") or "").strip()
+    if not uid:
+        return None
+    row = users.by_id(uid)
+    if not row or not row.get("enabled", 1):
+        return None
+    return row
+
+
+def _require(request: Request, perm: str) -> dict:
+    """取当前用户并要求指定权限；不足直接 403。"""
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    if not users.has_perm(row, perm):
+        raise HTTPException(403, f"需要「{users.PERM_LABEL.get(perm, perm)}」权限")
+    return row
+
+
 def _authed(request: Request) -> bool:
     # 1) 会话 Cookie（人用浏览器）
-    if auth.verify_session(request.cookies.get(auth.COOKIE_NAME, "")):
+    if _current_user(request):
         return True
     # 2) 智能体 Bearer key（agent 无人值守调用）
     if request.url.path.startswith("/api/agent/"):
@@ -103,6 +132,45 @@ def _authed(request: Request) -> bool:
     return False
 
 
+# ---- 路径 → 所需能力 ----
+# 集中判定，避免在每个路由里重复写权限校验（漏一个就是漏洞）。
+# 匹配规则：从长到短取第一个命中的前缀，命中后按 method 决定能力。
+# 返回 None = 不需要额外能力（登录即可）。
+def _required_perm(method: str, path: str) -> str | None:
+    m = (method or "GET").upper()
+
+    # 用户管理：需要 manage（已在路由内用 _require 挡了，这里再兜一层）
+    if path.startswith("/api/users"):
+        return "manage"
+
+    # 分享管理：创建/删除需要 share；列表要看（viewer 也能看自己范围内）
+    if path.startswith("/api/shares") or path.startswith("/api/agent/calls"):
+        return "share" if m == "DELETE" else None
+    if path.startswith("/api/doc/") and "/share" in path:
+        return "share"
+
+    # 上传与改元数据 / 重新解析：需要 upload
+    if path == "/api/upload":
+        return "upload"
+    if path.startswith("/api/doc/"):
+        for suffix in ("/update", "/reparse"):
+            if path.endswith(suffix):
+                return "upload"
+        if path.endswith("/download"):
+            return "download"
+
+    # 批量操作按其动作判定（delete 请求额外要求 delete）
+    if path == "/api/bulk":
+        return None
+
+    # 删除文档 / 删除合集：需要 delete
+    if m == "DELETE":
+        if path.startswith("/api/doc/") or path.startswith("/api/collections"):
+            return "delete"
+
+    return None
+
+
 @app.middleware("http")
 async def auth_and_headers(request: Request, call_next):
     path = request.url.path
@@ -117,6 +185,19 @@ async def auth_and_headers(request: Request, call_next):
         else:
             target += "?next=" + urllib.parse.quote(req_prefix(request) + path)
         return RedirectResponse(target, status_code=302)
+
+    # ---- 能力校验 ----
+    # 会话用户按角色/自定义权限判定；智能体（Bearer key）与分享 token 不走这条路。
+    need = _required_perm(request.method, path)
+    if need and not _is_public(path) and not _is_html_raw(path):
+        row = _current_user(request)
+        if row is not None:
+            if not users.has_perm(row, need):
+                return JSONResponse(
+                    {"code": 403,
+                     "msg": f"需要「{users.PERM_LABEL.get(need, need)}」权限，请联系管理员",
+                     "data": None},
+                    status_code=403)
 
     resp = await call_next(request)
 
@@ -155,6 +236,9 @@ def _startup() -> None:
     """启动时确保表结构存在（新增表只需改 db.SCHEMA，无需再跑迁移脚本）。"""
     try:
         db.init()
+        # 库中还没有任何用户时，用 .env 的 ADMIN_PASSWORD_HASH 引导出第一个管理员，
+        # 这样从「单口令」升级上来的老部署不用手工建账号就能继续登录。
+        users.ensure_bootstrap_admin()
     except Exception as e:  # 不阻塞启动：DB 暂时不可用时页面仍可打开
         print(f"[startup] db.init failed: {e}", flush=True)
 
@@ -218,7 +302,8 @@ def _page(filename: str, request: Request) -> HTMLResponse:
     html = open(os.path.join(STATIC_DIR, filename), encoding="utf-8").read()
     html = html.replace("__PREFIX__", req_prefix(request))
     # 给 css/js 加版本号，改版后浏览器一定拿新文件
-    for asset in ("static/app.css", "static/reader.css", "static/js/app.js", "static/js/reader.js"):
+    for asset in ("static/app.css", "static/reader.css", "static/js/app.js",
+                  "static/js/reader.js", "static/js/login.js", "static/js/register.js"):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     # HTML 不缓存：避免旧页面配合新脚本导致空白
@@ -231,8 +316,10 @@ def _page(filename: str, request: Request) -> HTMLResponse:
 
 @app.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def login_page(request: Request):
-    # 已登录直接回首页，免得来回跳
-    if auth.verify_session(request.cookies.get(auth.COOKIE_NAME, "")):
+    # 已登录直接回首页，免得来回跳。
+    # 用 _current_user 而不是 verify_session：后者只验签名，
+    # 账号被停用后旧 Cookie 仍然“有效”，会看到登录页反复跳转。
+    if _current_user(request):
         return RedirectResponse(req_prefix(request) + "/", status_code=302)
     page = _page("login.html", request)
     # 登录页不缓存，退出后按返回键不能看到
@@ -249,27 +336,33 @@ async def do_login(request: Request):
             {"code": 429, "msg": f"尝试次数过多，请 {remain} 秒后再试", "data": None},
             status_code=429)
 
-    if not auth.password_configured():
-        return JSONResponse(
-            {"code": 500, "msg": "服务端未设置访问口令（ADMIN_PASSWORD_HASH）", "data": None},
-            status_code=500)
-
     try:
         body = await request.json()
     except Exception:
         body = {}
-    pw = str((body or {}).get("password") or "")
+    body = body or {}
+    username = str(body.get("username") or "").strip()
+    pw = str(body.get("password") or "")
 
-    if not auth.check_password(pw):
-        auth.note_failure(ip)
-        left = max(0, 8 - len(auth._FAILS.get(ip, [])))
+    row = users.by_username(username) if username else None
+    ok = bool(row) and auth.verify_password(pw, row.get("password_hash") or "")
+    if ok and not row.get("enabled", 1):
         return JSONResponse(
-            {"code": 401, "msg": f"口令不正确（还可试 {left} 次）", "data": None},
+            {"code": 403, "msg": "账号已被停用，请联系管理员", "data": None},
+            status_code=403)
+
+    if not ok:
+        auth.note_failure(ip)
+        left = max(0, auth._FAIL_LIMIT - len(auth._FAILS.get(ip, [])))
+        return JSONResponse(
+            {"code": 401, "msg": f"用户名或密码不正确（还可试 {left} 次）", "data": None},
             status_code=401)
 
     auth.clear_failures(ip)
-    token = auth.make_session()
-    resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True}})
+    users.touch_login(row["id"])
+    token = auth.make_session(row["id"])
+    resp = JSONResponse({"code": 0, "msg": "", "data": {
+        "ok": True, "user": users.public_view(row)}})
     resp.set_cookie(
         auth.COOKIE_NAME, token,
         max_age=auth.SESSION_DAYS * 86400,
@@ -288,8 +381,162 @@ def do_logout():
 
 @app.get("/api/auth/state")
 def auth_state(request: Request):
-    return out({"authed": _authed(request),
-                "password_set": auth.password_configured()})
+    row = _current_user(request)
+    return out({
+        "authed": bool(row),
+        "user": users.public_view(row) if row else None,
+        "register_open": _register_open(),
+        "needs_bootstrap": users.count() == 0,
+    })
+
+
+@app.get("/api/me")
+def me(request: Request):
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    return out(users.public_view(row))
+
+
+@app.post("/api/me/password")
+async def change_my_password(request: Request):
+    """任何登录用户都能改自己的密码（需验证旧密码）。"""
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    body = await request.json()
+    old = str(body.get("old") or "")
+    new = str(body.get("new") or "")
+    if not auth.verify_password(old, row.get("password_hash") or ""):
+        raise HTTPException(403, "原密码不正确")
+    try:
+        users.update(row["id"], {"password": new})
+    except users.UserError as e:
+        raise HTTPException(400, str(e))
+    return out({"ok": True})
+
+
+# ---------------- 注册 ----------------
+
+def _register_open() -> bool:
+    """是否开放注册。默认开放（佳瑞要求），可用 ALLOW_REGISTER=0 关掉。"""
+    v = (os.environ.get("ALLOW_REGISTER") or "1").strip().lower()
+    return v not in ("0", "false", "no", "off")
+
+
+@app.api_route("/register", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def register_page(request: Request):
+    if _current_user(request):
+        return RedirectResponse(req_prefix(request) + "/", status_code=302)
+    page = _page("register.html", request)
+    page.headers["Cache-Control"] = "no-store"
+    return page
+
+
+@app.get("/api/register_state")
+def register_state():
+    return out({"open": _register_open(), "min_password": users.MIN_PASSWORD,
+                "needs_bootstrap": users.count() == 0})
+
+
+@app.post("/api/register")
+async def do_register(request: Request):
+    ip = _client_ip(request)
+    remain = auth.remaining_lock(ip)
+    if remain > 0:
+        return JSONResponse(
+            {"code": 429, "msg": f"操作太频繁，请 {remain} 秒后再试", "data": None},
+            status_code=429)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+
+    first_user = users.count() == 0
+    if not first_user and not _register_open():
+        return JSONResponse({"code": 403, "msg": "本站未开放注册", "data": None},
+                            status_code=403)
+
+    try:
+        # 首个用户直接给管理员（否则新装实例没人能管理），其余一律普通用户
+        role = "admin" if first_user else "user"
+        row = users.create(
+            str(body.get("username") or ""),
+            str(body.get("password") or ""),
+            role=role,
+            note="首个账号，自动设为管理员" if first_user else "",
+        )
+    except users.UserError as e:
+        auth.note_failure(ip)
+        return JSONResponse({"code": 400, "msg": str(e), "data": None}, status_code=400)
+
+    auth.clear_failures(ip)
+    users.touch_login(row["id"])
+    token = auth.make_session(row["id"])
+    resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True, "user": row}})
+    resp.set_cookie(
+        auth.COOKIE_NAME, token,
+        max_age=auth.SESSION_DAYS * 86400,
+        httponly=True, samesite="lax", path="/",
+        secure=(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() == "https",
+    )
+    return resp
+
+
+# ---------------- 用户与角色管理（需 manage 权限） ----------------
+
+@app.get("/api/users/meta")
+def users_meta(request: Request):
+    _require(request, "manage")
+    return out(users.meta())
+
+
+@app.get("/api/users")
+def users_list(request: Request):
+    _require(request, "manage")
+    me_row = _current_user(request) or {}
+    return out({"items": users.list_users(), "self_id": me_row.get("id")})
+
+
+@app.post("/api/users")
+async def users_create(request: Request):
+    _require(request, "manage")
+    body = await request.json()
+    try:
+        row = users.create(
+            str(body.get("username") or ""),
+            str(body.get("password") or ""),
+            role=str(body.get("role") or users.DEFAULT_ROLE),
+            perms=body.get("perms"),
+            note=str(body.get("note") or ""),
+        )
+    except users.UserError as e:
+        raise HTTPException(400, str(e))
+    return out(row)
+
+
+@app.post("/api/users/{user_id}/update")
+async def users_update(user_id: str, request: Request):
+    self_row = _require(request, "manage")
+    body = await request.json()
+    body["_self_id"] = self_row["id"]
+    try:
+        row = users.update(user_id, body)
+    except users.UserError as e:
+        raise HTTPException(400, str(e))
+    return out(row)
+
+
+@app.delete("/api/users/{user_id}")
+def users_delete(user_id: str, request: Request):
+    self_row = _require(request, "manage")
+    try:
+        users.delete(user_id, self_id=self_row["id"])
+    except users.UserError as e:
+        raise HTTPException(400, str(e))
+    return out({"deleted": True})
 
 
 _FAVICON = os.path.join(STATIC_DIR, "favicon.ico")
@@ -380,7 +627,7 @@ def stats():
 
 
 @app.get("/api/doc/{doc_id}")
-def doc_detail(doc_id: str):
+def doc_detail(doc_id: str, request: Request):
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
@@ -389,7 +636,9 @@ def doc_detail(doc_id: str):
         d["blocks"] = json.loads(row.get("blocks") or "[]")
     except Exception:
         d["blocks"] = []
-    prog = db.q1("SELECT page, pct, scroll, updated_at FROM progress WHERE doc_id=?", (doc_id,))
+    _u = _current_user(request) or {}
+    prog = db.q1("SELECT page, pct, scroll, updated_at FROM progress WHERE doc_id=? AND user_id=?",
+                 (doc_id, _u.get("id") or ""))
     d["progress"] = dict(prog) if prog else {"page": 1, "pct": 0, "scroll": 0}
     d["collections"] = [c["id"] for c in db.q(
         "SELECT collection_id id FROM collection_docs WHERE doc_id=?", (doc_id,))]
@@ -445,15 +694,18 @@ def doc_reparse(doc_id: str):
 # ---------------- 上传 ----------------
 
 @app.post("/api/upload")
-async def upload(files: list[UploadFile] = File(default=[]),
+async def upload(request: Request,
+                 files: list[UploadFile] = File(default=[]),
                  family: str = Form(""), batch: str = Form(""),
                  tags: str = Form(""), kind: str = Form("")):
+    me_row = _require(request, "upload")
     results = []
     for f in files or []:
         try:
             name = f.filename or "未命名"
             res = service.save_upload(name, f.file,
-                                      {"family": family, "batch": batch, "tags": tags, "kind": kind})
+                                      {"family": family, "batch": batch, "tags": tags,
+                                       "kind": kind, "owner_id": me_row["id"]})
             results.append(res)
         except Exception as e:
             results.append({"error": f"{name}: {e}"})
@@ -707,21 +959,26 @@ def doc_render(doc_id: str, page: int, w: int = Query(1400, ge=400, le=2400)):
 
 
 @app.post("/api/doc/{doc_id}/progress")
-def save_progress(doc_id: str, payload: dict = Body(...)):
+def save_progress(doc_id: str, request: Request, payload: dict = Body(...)):
     page = int(payload.get("page") or 1)
     pct = float(payload.get("pct") or 0)
     scroll = float(payload.get("scroll") or 0)
-    db.ex("INSERT INTO progress(doc_id,page,pct,scroll,updated_at) VALUES(?,?,?,?,?) "
-          "ON CONFLICT(doc_id) DO UPDATE SET page=excluded.page, pct=excluded.pct, "
+    # 进度按用户隔离：同一个人读同一份文档只留一条，不同人互不覆盖
+    row = _current_user(request) or {}
+    uid = row.get("id") or ""
+    db.ex("INSERT INTO progress(user_id,doc_id,page,pct,scroll,updated_at) VALUES(?,?,?,?,?,?) "
+          "ON CONFLICT(user_id,doc_id) DO UPDATE SET page=excluded.page, pct=excluded.pct, "
           "scroll=excluded.scroll, updated_at=excluded.updated_at",
-          (doc_id, page, pct, scroll, db.now()))
+          (uid, doc_id, page, pct, scroll, db.now()))
     return out({"saved": True})
 
 
 @app.get("/api/progress")
-def progress_list():
+def progress_list(request: Request):
+    row = _current_user(request) or {}
     rows = db.q("SELECT p.*, d.title, d.kind, d.page_count, d.family, d.thumb FROM progress p "
-                "JOIN docs d ON d.id=p.doc_id ORDER BY p.updated_at DESC LIMIT 30")
+                "JOIN docs d ON d.id=p.doc_id WHERE p.user_id=? "
+                "ORDER BY p.updated_at DESC LIMIT 30", (row.get("id") or "",))
     items = []
     for r in rows:
         d = dict(r)
@@ -842,16 +1099,25 @@ def collection_delete(cid: str):
 
 
 @app.post("/api/bulk")
-def bulk(payload: dict = Body(...)):
+def bulk(request: Request, payload: dict = Body(...)):
     ids = payload.get("ids") or []
     action = payload.get("action")
     val = payload.get("value", "")
     if not ids or action not in ("family", "batch", "tags", "delete", "collection"):
         raise HTTPException(400, "参数错误")
+
+    # 权限必须在 handler 里按「动作」判定：
+    # 中间件只能看到路径 /api/bulk，看不到 body 里的 action，
+    # 所以它放行了整个端点。这里必须再查一次，否则只有 upload 权限的
+    # 用户也能通过 action=delete 删库 —— 这是真实的越权。
     if action == "delete":
+        _require(request, "delete")
         for i in ids:
             service.delete_doc(i)
         return out({"done": len(ids)})
+
+    # 其余动作都是「改元数据 / 加合集」，属于上传权限范畴
+    _require(request, "upload")
     if action == "collection":
         seq = db.q1("SELECT COALESCE(MAX(seq),0) s FROM collection_docs WHERE collection_id=?", (val,))
         n = 1
@@ -1115,7 +1381,8 @@ def agent_prompt(request: Request):
 # ---------------- 分享 ----------------
 
 @app.post("/api/doc/{doc_id}/share")
-def share_create(doc_id: str, payload: dict = Body(default={})):
+def share_create(doc_id: str, request: Request, payload: dict = Body(default={})):
+    me_row = _require(request, "share")
     try:
         r = share.create(
             doc_id,
@@ -1123,6 +1390,7 @@ def share_create(doc_id: str, payload: dict = Body(default={})):
             password=(payload.get("password") or "").strip(),
             max_downloads=int(payload.get("max_downloads") or 0),
             note=(payload.get("note") or "").strip()[:200],
+            created_by=me_row["id"],
         )
     except ValueError as e:
         raise HTTPException(404, str(e))
