@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               RedirectResponse, Response)
+                               RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
 from . import agent, auth, db, parse as parser, search as searcher, service, share, store
@@ -20,7 +20,26 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 app = FastAPI(title="All Docs · 课件与文档库", docs_url=None, openapi_url="/api/openapi.json")
-app.add_middleware(GZipMiddleware, minimum_size=1200)
+class SafeGZipMiddleware(GZipMiddleware):
+    """GZip，但绝不压二进制流与分段请求。
+
+    Starlette 的 GZipMiddleware 不判断 Content-Type，也不看 Range：
+    给 206 Partial Content 加 content-encoding: gzip 会让字节数与
+    Content-Range 对不上，PDF.js / 视频播放器这类按字节分段取数的
+    客户端会直接判定「服务端不支持 Range」→ 退回整包下载。
+    """
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            headers = dict(scope.get("headers") or [])
+            if b"range" in headers or path.endswith("/raw"):
+                await self.app(scope, receive, send)
+                return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(SafeGZipMiddleware, minimum_size=1200)
 
 
 # ---------------- 鉴权中间件 ----------------
@@ -103,7 +122,7 @@ async def auth_and_headers(request: Request, call_next):
     if not path.startswith("/static/"):
         resp.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; "
+            "default-src 'self'; script-src 'self'; worker-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "font-src 'self' data:; object-src 'none'; base-uri 'self'; "
             "frame-ancestors 'self'")
@@ -419,6 +438,89 @@ def doc_text(doc_id: str):
         raise HTTPException(404, "文档不存在")
     rows = db.q("SELECT page, text FROM pages WHERE doc_id=? ORDER BY page", (doc_id,))
     return out({"pages": [{"page": r["page"], "text": r["text"]} for r in rows]})
+
+
+@app.api_route("/api/doc/{doc_id}/raw", methods=["GET", "HEAD"])
+def doc_raw(doc_id: str, request: Request):
+    """PDF 原始字节，同源直出并支持 Range。
+
+    为什么不复用 /file 的 302 预签名直链：
+    - 跨端口（7010）虽然配了 CORS，但 pdf.js 的分段请求会多一次预检；
+    - 分享模式（?share=token）要能走同一条通路，预签名链没法带 token 校验；
+    - 同源直出后 worker 取数无跨域风险，断点续传也天然可用。
+    """
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    try:
+        path = service.local_path(row)
+    except store.StorageError as e:
+        raise HTTPException(e.status, str(e))
+    if not path or not os.path.exists(path):
+        raise HTTPException(404, "文件不存在")
+
+    size = os.path.getsize(path)
+    mime = row.get("mime") or "application/octet-stream"
+    etag = '"%s"' % (row.get("sha256") or "")[:32]
+    base = {
+        "Accept-Ranges": "bytes",
+        "ETag": etag,
+        "Cache-Control": "private, max-age=3600",
+    }
+
+    # 条件请求：未变更直接 304（回看已读文档零流量）
+    if (request.headers.get("if-none-match") or "") == etag:
+        return Response(status_code=304, headers=base)
+
+    rng = (request.headers.get("range") or "").strip()
+    start, end = 0, size - 1
+    partial = False
+    if rng.startswith("bytes="):
+        spec = rng[6:].split(",")[0].strip()
+        s_part, _, e_part = spec.partition("-")
+        try:
+            if s_part:
+                start = int(s_part)
+                end = int(e_part) if e_part else size - 1
+            else:
+                n = int(e_part or 0)
+                if n <= 0:
+                    raise ValueError
+                start = max(0, size - n)
+                end = size - 1
+        except ValueError:
+            return Response(status_code=416,
+                            headers={**base, "Content-Range": f"bytes */{size}"})
+        if start > end or start >= size:
+            return Response(status_code=416,
+                            headers={**base, "Content-Range": f"bytes */{size}"})
+        end = min(end, size - 1)
+        partial = True
+
+    length = end - start + 1
+    headers = dict(base)
+    headers["Content-Length"] = str(length)
+    if partial:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    if request.method == "HEAD":
+        return Response(status_code=206 if partial else 200,
+                        headers=headers, media_type=mime)
+
+    def stream(offset: int, count: int):
+        with open(path, "rb") as f:
+            f.seek(offset)
+            left = count
+            while left > 0:
+                chunk = f.read(min(262144, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(stream(start, length),
+                             status_code=206 if partial else 200,
+                             headers=headers, media_type=mime)
 
 
 @app.get("/api/doc/{doc_id}/file")

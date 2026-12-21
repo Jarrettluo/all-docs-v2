@@ -258,6 +258,15 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 }
 body.mode-original .paper { max-width: min(1180px, 100%); padding: 18px; }
 
+/* 放大超过版心宽度时必须能横向看全，而不是被 overflow-x:hidden 裁掉。
+   滚动放在 html 上（而不是 .paper），否则横向滚动条会落到几万像素高的
+   文档最底部，翻到第 200 页时根本够不着。 */
+html.orig-mode { overflow-x: auto; }
+html.orig-mode body { overflow-x: visible; max-width: none; }
+/* align-items:center + 溢出 会让左边缘滚不到（经典 flexbox 问题），
+   safe center 在放得下时居中、放不下时贴左。 */
+.orig-wrap { align-items: safe center; }
+
 .paper::before {
   content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
   background: linear-gradient(90deg, var(--accent), transparent 55%);
@@ -342,10 +351,73 @@ body.mode-original .paper::before { display: none; }
 /* 原文模式（PDF 逐页渲染） */
 .orig-wrap { display: flex; flex-direction: column; gap: 14px; align-items: center; }
 .orig-page {
-  position: relative; width: 100%; background: #fff; border: 1px solid var(--line);
+  position: relative; background: #fff; border: 1px solid var(--line);
   border-radius: 2px; box-shadow: 0 2px 12px rgba(30,25,15,.08); overflow: hidden;
+  flex: 0 0 auto; max-width: none;
 }
 .orig-page img { width: 100%; height: auto; display: block; }
+/* pdf.js canvas：按容器宽度铺满，比例由 aspect-ratio 锁定 */
+.orig-page .pg-canvas { display: block; width: 100%; height: auto; }
+
+/* 占位骨架：只在未渲染时出现，保证滚动条长度稳定、不跳动 */
+.orig-page .pg-skel {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background:
+    repeating-linear-gradient(180deg,
+      color-mix(in srgb, var(--ink) 3%, transparent) 0 1px,
+      transparent 1px 22px),
+    var(--paper-2, #f3efe6);
+  color: var(--ink-4); font-family: var(--mono); font-size: 30px;
+  opacity: .5; user-select: none;
+}
+.orig-page .pg-skel span { opacity: .55; }
+
+/* pdf.js 文字层：透明文字叠在 canvas 上，可选中/复制/搜索 */
+.orig-page .textLayer {
+  position: absolute; inset: 0; overflow: hidden;
+  line-height: 1; text-align: initial; text-size-adjust: none;
+  -webkit-text-size-adjust: none; forced-color-adjust: none;
+  transform-origin: 0 0; caret-color: CanvasText; z-index: 2;
+  opacity: 1;
+}
+.orig-page .textLayer span,
+.orig-page .textLayer br {
+  color: transparent; position: absolute; white-space: pre;
+  cursor: text; transform-origin: 0% 0%;
+}
+.orig-page .textLayer ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.orig-page .textLayer span::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.orig-page .textLayer mark { color: transparent; background: rgba(255, 214, 92, .55); }
+
+/* 装载中 */
+.orig-loading {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  padding: 90px 0; color: var(--ink-4); font-size: 13px;
+}
+
+/* 缩放条 */
+.zoom-bar {
+  position: fixed; right: 18px; bottom: 78px; z-index: 40;
+  display: flex; align-items: center; gap: 2px;
+  padding: 4px; border-radius: 999px;
+  background: var(--card, #fffdf9); border: 1px solid var(--line);
+  box-shadow: 0 4px 18px -6px rgba(40, 34, 22, .28);
+}
+.zoom-bar[hidden] { display: none !important; }
+.zoom-bar button {
+  width: 30px; height: 30px; border: 0; border-radius: 50%; cursor: pointer;
+  background: transparent; color: var(--ink-2); font-family: var(--sans);
+  font-size: 15px; line-height: 1; display: flex; align-items: center; justify-content: center;
+}
+.zoom-bar button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+.zoom-bar #zoomVal {
+  min-width: 42px; text-align: center; font-family: var(--mono);
+  font-size: 11px; color: var(--ink-3); cursor: pointer; user-select: none;
+}
+body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
+@media (max-width: 860px) {
+  .zoom-bar { right: 10px; bottom: 68px; }
+}
 .orig-page .pno {
   position: absolute; bottom: 8px; right: 10px; font-family: var(--mono);
   font-size: 10px; color: #8a8578; background: rgba(255,255,255,.86);

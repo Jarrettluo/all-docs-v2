@@ -355,13 +355,460 @@
   // ---------- 原文模式（PDF）----------
   function renderOriginal(d, jumpQ, jumpPage) {
     var paper = $('#rdPaper');
-    paper.innerHTML = '<div class="orig-wrap" id="origWrap"></div>';
-    var wrap = $('#origWrap');
     var total = d.page_count || 0;
     if (!total) {
       paper.innerHTML = '<div class="loading"><p>此文档没有分页原文</p></div>';
       return;
     }
+
+    // 非 PDF（Office 预览 / 图片）走原来的服务端渲染
+    if (d.ext !== 'pdf') {
+      return renderOriginalLegacy(d, jumpQ, jumpPage);
+    }
+
+    paper.innerHTML =
+      '<div class="orig-wrap" id="origWrap">' +
+      '<div class="orig-loading" id="origLoading"><div class="spinner"></div><p>正在装载 PDF…</p></div>' +
+      '</div>';
+    var wrap = $('#origWrap');
+
+    PDF.docId = d.id;
+    PDF.rendered = {};
+    PDF.rendering = {};
+    PDF.near = {};
+    PDF.scrolling = false;
+    PDF.pages = [];
+    PDF.zoom = PDF.zoom || 1;
+    PDF.total = total;
+    PDF.jumpQ = jumpQ || '';
+    PDF.jumpPage = jumpPage || 0;
+
+    buildPageToc(d, jumpQ, jumpPage);
+    appendDocNav(d);
+
+    ensurePdfJs().then(function (lib) {
+      var task = lib.getDocument({
+        url: withShare(PREFIX + '/api/doc/' + d.id + '/raw'),
+        cMapUrl: PREFIX + '/static/vendor/pdfjs/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: PREFIX + '/static/vendor/pdfjs/standard_fonts/',
+        withCredentials: true
+      });
+      return task.promise;
+    }).then(function (pdf) {
+      PDF.doc = pdf;
+      var realTotal = pdf.numPages || total;
+      PDF.total = realTotal;
+      if (realTotal !== d.page_count) {
+        // 页数与库记录不一致时以 PDF 为准（继续用真实页数）
+        total = realTotal;
+      }
+      // 用第一页定基准尺寸，其余页先按同尺寸占位，渲染时再校正
+      return pdf.getPage(1).then(function (p1) {
+        var vp = p1.getViewport({ scale: 1 });
+        PDF.blank = { w: vp.width, h: vp.height };
+        return true;
+      });
+    }).then(function () {
+      buildPlaceholders(wrap, total);
+      $('#origLoading') && $('#origLoading').remove();
+      bindOriginalIO(wrap);
+      syncZoomBar();
+      if (jumpPage > 0) setTimeout(function () { scrollToPage(jumpPage); }, 80);
+    }).catch(function (e) {
+      var box = $('#origLoading');
+      if (box) {
+        box.innerHTML = '<p style="color:#a33">PDF 装载失败：' + esc(e && e.message || e) + '</p>' +
+          '<p style="font-size:12px;color:var(--ink-4)">可尝试切换到「重排阅读」</p>';
+      }
+    });
+
+    // 检索跳转：自动展开命中页文字
+    if (jumpQ && jumpPage > 0) {
+      setTimeout(function () { expandPageText(jumpPage); }, 1400);
+    }
+  }
+
+  // ---------- pdf.js 基础设施 ----------
+  var PDF = window.__PDF = {   // __PDF 仅用于调试探针，不影响逻辑
+    lib: null, doc: null, docId: '', total: 0,
+    blank: { w: 595, h: 842 },
+    zoom: 1, rendered: {}, rendering: {}, heights: {},
+    io: null, jumpQ: '', jumpPage: 0
+  };
+
+  var PDFJS_LOADING = null;
+  function ensurePdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (PDFJS_LOADING) return PDFJS_LOADING;
+    PDFJS_LOADING = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = PREFIX + '/static/vendor/pdfjs/pdf.min.js';
+      s.async = true;
+      s.onload = function () {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          PREFIX + '/static/vendor/pdfjs/pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = function () { reject(new Error('pdf.js 加载失败')); };
+      document.head.appendChild(s);
+    });
+    return PDFJS_LOADING;
+  }
+
+  function baseScale() {
+    var paper = $('#rdPaper');
+    var avail = Math.max(240, (paper ? paper.clientWidth : 800) - 2);
+    return avail / Math.max(PDF.blank.w, 1);
+  }
+  function effScale() { return baseScale() * PDF.zoom; }
+
+  function pageSize() {
+    var sc = baseScale() * PDF.zoom;
+    var sz = { w: Math.round(PDF.blank.w * sc), h: Math.round(PDF.blank.h * sc) };
+    if (PDF.blank) {
+      PDF.pageH = sz.h;
+      if (!PDF.pageGap) PDF.pageGap = 14;
+    }
+    return sz;
+  }
+
+  function readGap(wrap) {
+    try {
+      var g = parseFloat(getComputedStyle(wrap).rowGap || getComputedStyle(wrap).gap || '0');
+      return isFinite(g) ? g : 14;
+    } catch (e) { return 14; }
+  }
+
+  function buildPlaceholders(wrap, total) {
+    var sz = pageSize();
+    PDF.pageH = sz.h;
+    PDF.pageGap = readGap(wrap);
+    var frag = document.createDocumentFragment();
+    for (var i = 1; i <= total; i++) {
+      var div = document.createElement('div');
+      div.className = 'orig-page';
+      div.id = 'op-' + i;
+      div.setAttribute('data-page', i);
+      div.style.width = sz.w + 'px';
+      div.style.height = sz.h + 'px';
+      div.innerHTML =
+        '<div class="pg-skel"><span>' + i + '</span></div>' +
+        '<span class="pno">' + i + ' / ' + total + '</span>' +
+        '<button class="ocrbtn" data-ocr="' + i + '">查看文字</button>' +
+        '<div class="ocrtxt" id="ocrtxt-' + i + '"></div>';
+      frag.appendChild(div);
+    }
+    wrap.appendChild(frag);
+
+    wrap.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ocr]');
+      if (!b) return;
+      expandPageText(Number(b.getAttribute('data-ocr')));
+    });
+  }
+
+  function bindOriginalIO(wrap) {
+    if (PDF.io) PDF.io.disconnect();
+    PDF.near = {};
+    // 预渲染带宽收窄到 80%：原来是 120%，等于视口外还要多备 2.4 屏，
+    // 快速滚动时会被动渲染一大堆马上又要卸载的页。
+    var opts = { root: null, rootMargin: '80% 0px 80% 0px', threshold: 0 };
+    PDF.io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        var pno = Number(en.target.getAttribute('data-page'));
+        PDF.near[pno] = en.isIntersecting;
+        // 离开视口立即释放位图（不等渲染完成判断）
+        if (!en.isIntersecting && PDF.rendered[pno]) unrenderPage(pno);
+      });
+      pump();
+    }, opts);
+    $$('.orig-page', wrap).forEach(function (p) { PDF.io.observe(p); });
+
+    // 位置追踪：不看 intersectionRatio（超高页面在窄带里比例永远很小，
+    // 285 页的书 ratio 只有 0.07，用 >0.35 判会永远停在第一页），
+    // 改为滚动时找「跨过视口中线」的那一页。
+    if (!PDF.trackBound) window.addEventListener('scroll', function () {
+      markScrolling();
+      trackPage();
+    }, { passive: true });
+    PDF.trackBound = true;
+    setTimeout(trackPage, 120);
+  }
+
+  function updateVisiblePage() { /* 交给 trackPage */ }
+
+  // 渲染泵：只在滚动停下来时工作，最多 2 个并发，按离当前页的距离排队。
+  // 不做这件事的话，一次快速拖动会把沿途每一页都排进渲染队列，
+  // 主线程被 canvas 绘制占满（实测 40 次滚动 25 秒）。
+  function pump() {
+    if (PDF.scrolling || !PDF.doc) return;
+    var active = Object.keys(PDF.rendering).length;
+    if (active >= 2) return;
+    var cands = Object.keys(PDF.near || {})
+      .filter(function (k) { return PDF.near[k] && !PDF.rendered[k] && !PDF.rendering[k]; })
+      .map(Number)
+      .sort(function (a, b) { return Math.abs(a - curPage) - Math.abs(b - curPage); });
+    for (var i = 0; i < cands.length && active < 2; i++) {
+      renderPage(cands[i]);
+      active = Object.keys(PDF.rendering).length;
+    }
+  }
+
+  function markScrolling() {
+    PDF.scrolling = true;
+    clearTimeout(PDF.scrollTimer);
+    PDF.scrollTimer = setTimeout(function () {
+      PDF.scrolling = false;
+      pump();
+    }, 140);
+  }
+
+  // 页码追踪必须是 O(1)：早期实现遍历全部 285 个 .orig-page 并逐页
+  // getBoundingClientRect()，等于每帧强制 285 次同步布局，滚动直接卡死
+  // （实测 40 步滚动 23 秒）。页面等高时用偏移量直接算，只有尺寸异常的
+  // 少数页才回退到逐页测量。
+  var trackRaf = 0;
+  function trackPage() {
+    if (mode !== 'original') return;
+    if (trackRaf) return;
+    trackRaf = requestAnimationFrame(function () {
+      trackRaf = 0;
+      var wrap = $('#origWrap');
+      if (!wrap || !wrap.children.length) return;
+      var n = wrap.children.length;
+      var mid = window.scrollY + window.innerHeight / 2;
+
+      var h = PDF.pageH || 0;
+      var gap = PDF.pageGap || 0;
+      var best = 0;
+      if (h > 0) {
+        // 正常路径：等距，直接除
+        var idx = Math.floor(mid / (h + gap));
+        best = Math.min(n, Math.max(1, idx + 1));
+      } else {
+        // 回退路径（极少）：只在高度未知时逐页量
+        var lo = 0, hi = n - 1;
+        while (lo <= hi) {
+          var m = (lo + hi) >> 1;
+          var r = wrap.children[m].getBoundingClientRect();
+          if (r.bottom < mid) lo = m + 1;
+          else if (r.top > mid) hi = m - 1;
+          else { best = m + 1; break; }
+        }
+        if (!best) best = Math.min(n, Math.max(1, lo + 1));
+      }
+      if (best && best !== curPage) {
+        curPage = best;
+        updatePos();
+      }
+    });
+  }
+
+  // 真正把某一页画出来（canvas + 文字层）
+  function renderPage(pno) {
+    if (!PDF.doc || PDF.rendered[pno] || PDF.rendering[pno]) return;
+    var el = document.getElementById('op-' + pno);
+    if (!el) return;
+    PDF.rendering[pno] = 1;
+
+    PDF.doc.getPage(pno).then(function (page) {
+      var scale = effScale();
+      var vp = page.getViewport({ scale: scale });
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width * dpr);
+      canvas.height = Math.floor(vp.height * dpr);
+      canvas.style.width = '100%';
+      canvas.style.height = 'auto';
+      canvas.className = 'pg-canvas';
+
+      // 真实宽高比可能与第 1 页不同（少数页尺寸不一致），按实际比例校正
+      var sz = pageSize();
+      if (Math.abs(vp.width - sz.w) > 2 || Math.abs(vp.height - sz.h) > 2) {
+        el.style.width = Math.round(vp.width) + 'px';
+        el.style.height = Math.round(vp.height) + 'px';
+      }
+
+      var ctx = canvas.getContext('2d', { alpha: false });
+      var rt = page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null
+      });
+
+      return rt.promise.then(function () {
+        var skel = el.querySelector('.pg-skel');
+        if (skel) skel.remove();
+        var old = el.querySelector('.pg-canvas');
+        if (old) old.remove();
+        el.insertBefore(canvas, el.firstChild);
+
+        // 文字层：可选中、可复制
+        return page.getTextContent().then(function (tc) {
+          if (!tc.items || !tc.items.length) return;
+          var tl = document.createElement('div');
+          tl.className = 'textLayer';
+          tl.style.setProperty('--scale-factor', scale);
+          el.insertBefore(tl, canvas.nextSibling);
+          var items = tc.items;
+          var lt = window.pdfjsLib.renderTextLayer
+            ? window.pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: vp, textDivs: [] })
+            : null;
+          if (!lt) {
+            // 3.x 若是 TextLayer 类，退回手工放置
+            items.forEach(function (it) {
+              if (!it.str) return;
+              var tx = window.pdfjsLib.Util.transform(vp.transform, it.transform);
+              var sp = document.createElement('span');
+              sp.textContent = it.str;
+              var fs = Math.hypot(tx[2], tx[3]);
+              sp.style.left = tx[4] + 'px';
+              sp.style.top = (tx[5] - fs) + 'px';
+              sp.style.fontSize = fs + 'px';
+              sp.style.fontFamily = (it.fontName || '').replace(/^\//, '') || 'sans-serif';
+              tl.appendChild(sp);
+            });
+          }
+        });
+      }).then(function () {
+        delete PDF.rendering[pno];
+        // 渲染是异步的：等画完这一页可能早就滚走了，别再留着占内存
+        if (!PDF.near[pno]) { unrenderPage(pno); pump(); return; }
+        PDF.rendered[pno] = { canvas: canvas };
+        pump();
+      });
+    }).catch(function (e) {
+      delete PDF.rendering[pno];
+      PDF.fails = (PDF.fails || 0) + 1;
+      if (window.console) console.warn('render page ' + pno + ' failed', e && e.message);
+      pump();
+    });
+  }
+
+  // 卸载：把 canvas 尺寸清零，让浏览器回收位图内存
+  function unrenderPage(pno) {
+    var el = document.getElementById('op-' + pno);
+    if (!el) return;
+    var c = el.querySelector('.pg-canvas');
+    if (c) { c.width = 0; c.height = 0; c.remove(); }
+    var tl = el.querySelector('.textLayer');
+    if (tl) tl.remove();
+    var skel = el.querySelector('.pg-skel');
+    if (!skel) {
+      var s = document.createElement('div');
+      s.className = 'pg-skel';
+      s.innerHTML = '<span>' + pno + '</span>';
+      el.insertBefore(s, el.firstChild);
+    }
+    delete PDF.rendered[pno];
+    delete PDF.rendering[pno];
+  }
+
+  // 缩放：重算所有占位高度并重绘可见页
+  function applyZoom(z) {
+    PDF.zoom = Math.min(4, Math.max(0.6, z));
+    Object.keys(PDF.rendered).forEach(function (k) { unrenderPage(Number(k)); });
+    var wrap = $('#origWrap');
+    if (!wrap) return;
+    var sz = pageSize();
+    $$('.orig-page', wrap).forEach(function (el) {
+      el.style.aspectRatio = '';
+      el.style.width = sz.w + 'px';
+      el.style.height = sz.h + 'px';
+    });
+    syncZoomBar();
+    // 缩放会改变每页高度，滚动位置会漂移；锚定回当前页（瞬时）
+    var keep = curPage || 1;
+    var el2 = document.getElementById('op-' + keep);
+    if (el2) {
+      var root = document.documentElement;
+      var prevBe = root.style.scrollBehavior;
+      root.style.scrollBehavior = 'auto';
+      el2.scrollIntoView({ behavior: 'instant', block: 'start' });
+      root.style.scrollBehavior = prevBe || '';
+      // 元素比视口宽时 scrollIntoView 会顺带横向居中，左边缘就滚没了；
+      // 放大后应从左边开始看，强制归零。
+      document.documentElement.scrollLeft = 0;
+    }
+    PDF.near = PDF.near || {};
+    var vh = window.innerHeight;
+    $$('.orig-page', wrap).forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      PDF.near[Number(el.getAttribute('data-page'))] = (r.bottom > -vh * 0.8 && r.top < vh * 1.8);
+    });
+    pump();
+  }
+
+  function syncZoomBar() {
+    var bar = $('#zoomBar');
+    if (!bar) return;
+    bar.hidden = mode !== 'original' || !PDF.doc;
+    var v = $('#zoomVal');
+    if (v) v.textContent = Math.round(PDF.zoom * 100) + '%';
+  }
+
+  // 统一「查看文字」入口（虚拟滚动下每页按钮仍在）
+  function expandPageText(pno) {
+    var box = document.getElementById('ocrtxt-' + pno);
+    var pageEl = document.getElementById('op-' + pno);
+    var btn = pageEl && pageEl.querySelector('[data-ocr]');
+    if (!box || !pageEl || !btn) return;
+    if (pageEl.classList.contains('show-ocr')) {
+      pageEl.classList.remove('show-ocr');
+      btn.textContent = '查看文字';
+      return;
+    }
+    function fill(text) {
+      box.innerHTML = '';
+      var q = PDF.jumpQ;
+      if (q) {
+        var terms = [];
+        q.split(/[\s,，、]+/).forEach(function (t) {
+          if (!t) return;
+          terms.push(t);
+          if (/[\u4e00-\u9fff]/.test(t) && t.length > 2) {
+            for (var k = 0; k < t.length - 1; k++) terms.push(t.slice(k, k + 2));
+          }
+        });
+        terms = terms.filter(function (v, i, a) { return v.length >= 2 && a.indexOf(v) === i; });
+        var re = terms.length ? new RegExp('(' + terms.map(function (t) {
+          return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }).join('|') + ')', 'gi') : null;
+        if (re) {
+          String(text).split(re).forEach(function (part, i) {
+            if (i % 2 === 1) {
+              var m = document.createElement('mark'); m.textContent = part; box.appendChild(m);
+            } else if (part) box.appendChild(document.createTextNode(part));
+          });
+        } else {
+          box.textContent = text;
+        }
+      } else {
+        box.textContent = text;
+      }
+      pageEl.classList.add('show-ocr');
+      btn.textContent = '收起文字';
+    }
+    if (box.getAttribute('data-loaded')) {
+      fill(box.getAttribute('data-text') || '');
+      return;
+    }
+    box.textContent = '加载中…';
+    api('/doc/' + PDF.docId + '/page/' + pno).then(function (r) {
+      box.setAttribute('data-loaded', '1');
+      box.setAttribute('data-text', r.text || '（本页无可提取文字）');
+      fill(r.text || '（本页无可提取文字）');
+    });
+  }
+
+  // 非 PDF 的原文模式（Office 预览走服务端渲染，逻辑沿用旧实现）
+  function renderOriginalLegacy(d, jumpQ, jumpPage) {
+    var paper = $('#rdPaper');
+    paper.innerHTML = '<div class="orig-wrap" id="origWrap"></div>';
+    var wrap = $('#origWrap');
+    var total = d.page_count || 0;
     var frag = document.createDocumentFragment();
     for (var i = 1; i <= total; i++) {
       var div = document.createElement('div');
@@ -371,81 +818,12 @@
       div.innerHTML = '<img loading="lazy" src="' +
         withShare(PREFIX + '/api/doc/' + d.id + '/render/' + i + '?w=1400') +
         '" alt="第 ' + i + ' 页">' +
-        '<span class="pno">' + i + ' / ' + total + '</span>' +
-        '<button class="ocrbtn" data-ocr="' + i + '">查看文字</button>' +
-        '<div class="ocrtxt" id="ocrtxt-' + i + '"></div>';
+        '<span class="pno">' + i + ' / ' + total + '</span>';
       frag.appendChild(div);
     }
     wrap.appendChild(frag);
-
-    function expandText(pno) {
-      var box = document.getElementById('ocrtxt-' + pno);
-      var pageEl = document.getElementById('op-' + pno);
-      var btn = pageEl.querySelector('[data-ocr]');
-      if (!box || !pageEl) return;
-      if (pageEl.classList.contains('show-ocr')) {
-        pageEl.classList.remove('show-ocr');
-        btn.textContent = '查看文字';
-        return;
-      }
-      function fill(text) {
-        box.innerHTML = '';
-        if (jumpQ) {
-          var terms = [];
-          jumpQ.split(/[\s,，、]+/).forEach(function (t) {
-            if (!t) return;
-            terms.push(t);
-            if (/[\u4e00-\u9fff]/.test(t) && t.length > 2) {
-              for (var k = 0; k < t.length - 1; k++) terms.push(t.slice(k, k + 2));
-            }
-          });
-          terms = terms.filter(function (v, i, a) { return v.length >= 2 && a.indexOf(v) === i; });
-          var re = terms.length ? new RegExp('(' + terms.map(function (t) {
-            return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          }).join('|') + ')', 'gi') : null;
-          if (re) {
-            String(text).split(re).forEach(function (part, i) {
-              if (i % 2 === 1) {
-                var m = document.createElement('mark'); m.textContent = part; box.appendChild(m);
-              } else if (part) box.appendChild(document.createTextNode(part));
-            });
-          } else {
-            box.textContent = text;
-          }
-        } else {
-          box.textContent = text;
-        }
-        pageEl.classList.add('show-ocr');
-        btn.textContent = '收起文字';
-      }
-      if (box.getAttribute('data-loaded')) {
-        fill(box.getAttribute('data-text') || '');
-        return;
-      }
-      box.textContent = '加载中…';
-      api('/doc/' + d.id + '/page/' + pno).then(function (r) {
-        box.setAttribute('data-loaded', '1');
-        box.setAttribute('data-text', r.text || '（本页无可提取文字）');
-        fill(r.text || '（本页无可提取文字）');
-      });
-    }
-
-    wrap.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-ocr]');
-      if (!b) return;
-      expandText(b.getAttribute('data-ocr'));
-    });
-
-    // 检索跳转：自动展开命中页文字
-    if (jumpQ && jumpPage > 0) {
-      setTimeout(function () { expandText(jumpPage); }, 900);
-    }
-
-    // 原文模式的页目录：按页列出，命中页标红
     buildPageToc(d, jumpQ, jumpPage);
     appendDocNav(d);
-
-    // 页面位置追踪
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) {
         if (en.isIntersecting && en.intersectionRatio > .4) {
@@ -470,8 +848,8 @@
     $$('#rdToc a').forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
-        var el = document.getElementById('op-' + a.getAttribute('data-pg'));
-        if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); closeSide(); }
+        var pg = Number(a.getAttribute('data-pg'));
+        if (document.getElementById('op-' + pg)) { scrollToPage(pg); closeSide(); }
       });
     });
     // 同步高亮当前页
@@ -523,7 +901,26 @@
   function scrollToPage(p) {
     if (mode !== 'original') return;
     var el = document.getElementById('op-' + p);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!el) return;
+    // 远距离（跨几十页以上）不能 smooth：虚拟滚动下目标页还没渲染，
+    // 平滑滚动会沿占位块一路爬过去，几百页要滚十几秒。
+    var r = el.getBoundingClientRect();
+    var far = Math.abs(r.top) > window.innerHeight * 3;
+    if (far) {
+      // 关键：html 上有 scroll-behavior:smooth，behavior:'auto' 也会走动画。
+      // 必须临时把 CSS 也关掉，才能真正瞬移。
+      var root = document.documentElement;
+      var prev = root.style.scrollBehavior;
+      root.style.scrollBehavior = 'auto';
+      try { el.scrollIntoView({ behavior: 'instant', block: 'start' }); }
+      catch (e) { el.scrollIntoView(true); }
+      root.style.scrollBehavior = prev || '';
+      document.documentElement.scrollLeft = 0;
+      curPage = p;
+      updatePos();
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // ---------- 沉浸式 / 自动隐藏 UI ----------
@@ -595,9 +992,46 @@
   }
 
   // ---------- 绑定 ----------
+  // 窗口尺寸变化：原文模式要重算基准缩放并重绘可见页（重排模式交给 CSS）
+  var resizeTimer = null;
+  function onResize() {
+    updatePos();
+    if (mode !== 'original' || !PDF.doc) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      var keep = curPage;
+      Object.keys(PDF.rendered).forEach(function (k) { unrenderPage(Number(k)); });
+      var wrap = $('#origWrap');
+      if (!wrap) return;
+      var sz = pageSize();
+      $$('.orig-page', wrap).forEach(function (el) {
+        el.style.aspectRatio = '';
+        el.style.width = sz.w + 'px';
+        el.style.height = sz.h + 'px';
+      });
+      var vh = window.innerHeight;
+      $$('.orig-page', wrap).forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.bottom > -vh && r.top < vh * 2) renderPage(Number(el.getAttribute('data-page')));
+      });
+      scrollToPage(keep);
+    }, 220);
+  }
+
+  // 只有 PDF 的原文模式需要让 html 可横向滚动（放大后看全页面）
+  function syncOrigMode() {
+    var need = (mode === 'original') && doc && doc.ext === 'pdf';
+    document.documentElement.classList.toggle('orig-mode', !!need);
+    if (!need) document.documentElement.scrollLeft = 0;
+  }
+
+  function zoomBy(step) {
+    applyZoom(Math.round((PDF.zoom + step) * 10) / 10);
+  }
+
   function bind() {
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', updatePos);
+    window.addEventListener('resize', onResize);
     document.getElementById('rdMain').addEventListener('click', onContentTap);
 
     $('#btnToc').addEventListener('click', function (e) {
@@ -615,6 +1049,24 @@
     $('#btnType').addEventListener('click', function (e) {
       e.stopPropagation();
       $('#typePop').hidden = !$('#typePop').hidden;
+    });
+
+    // 原文模式缩放
+    var zi = $('#zoomIn'), zo = $('#zoomOut'), zv = $('#zoomVal');
+    if (zi) zi.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(0.2); });
+    if (zo) zo.addEventListener('click', function (e) { e.stopPropagation(); zoomBy(-0.2); });
+    if (zv) zv.addEventListener('click', function (e) {
+      e.stopPropagation();
+      applyZoom(1);
+      toast('已还原 100%');
+    });
+    // 双击原文页面快速切换 100% / 适应宽度
+    document.getElementById('rdMain').addEventListener('dblclick', function (e) {
+      if (mode !== 'original' || !PDF.doc) return;
+      if (!e.target.closest('.orig-page')) return;
+      var sel = window.getSelection && window.getSelection();
+      if (sel && String(sel).length > 0) return;
+      applyZoom(PDF.zoom === 1 ? 1.8 : 1);
     });
     document.addEventListener('click', function (e) {
       if (!e.target.closest('#typePop') && !e.target.closest('#btnType')) $('#typePop').hidden = true;
@@ -675,6 +1127,9 @@
         if (mode === 'original') { e.preventDefault(); $('#nextPage').click(); }
       }
       if (e.key === 'Escape') closeSide();
+      if (mode === 'original' && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoomBy(0.2); }
+      if (mode === 'original' && (e.key === '-' || e.key === '_')) { e.preventDefault(); zoomBy(-0.2); }
+      if (mode === 'original' && e.key === '0') { e.preventDefault(); applyZoom(1); }
     });
   }
 
@@ -715,6 +1170,7 @@
     mode = m === 'original' ? 'original' : 'reflow';
     document.body.classList.toggle('mode-original', mode === 'original');
     document.body.classList.toggle('mode-reflow', mode === 'reflow');
+    syncOrigMode();
     if (remember) localStorage.setItem('ad-reader-mode', mode);
 
     if (mode === 'original') {
@@ -768,6 +1224,7 @@
       }
       document.body.classList.toggle('mode-original', mode === 'original');
       document.body.classList.toggle('mode-reflow', mode === 'reflow');
+      syncOrigMode();
 
       if (mode === 'original') {
         renderOriginal(d, jumpQ, jumpPage);
