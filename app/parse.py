@@ -976,6 +976,69 @@ def parse_xlsx(path: str) -> dict:
         body_html = []
         plain_rows = []
 
+        # ---- 同时准备 x-spreadsheet 需要的数据结构 ----
+        # 结构：{name, freeze, merges, styles, cols, rows}
+        # styles 是「样式数组 + 单元格引用索引」，同一份样式只存一次
+        xs_styles = []
+        xs_style_idx = {}
+        xs_rows = {}
+        xs_merges = []
+
+        def _xs_style_of(cell):
+            """把 openpyxl 的样式压成一个 x-spreadsheet 的 style 对象（去重）。"""
+            st = {}
+            try:
+                fill = cell.fill
+                if fill and fill.fill_type == "solid":
+                    bg = _color_hex(fill.fgColor, themes)
+                    if bg:
+                        st["bgcolor"] = "#" + bg
+                font = cell.font
+                if font:
+                    fc = _color_hex(font.color, themes)
+                    if fc:
+                        st["color"] = "#" + fc
+                    if font.bold:
+                        st["bold"] = True
+                    if font.italic:
+                        st["italic"] = True
+                    if font.underline:
+                        st["underline"] = True
+                    if font.size:
+                        st["fontSize"] = int(round(font.size))
+                al = cell.alignment
+                if al:
+                    if al.horizontal in ("center", "right", "left"):
+                        st["align"] = al.horizontal
+                    if al.vertical in ("center", "top", "bottom"):
+                        st["valign"] = al.vertical
+                    if al.wrap_text:
+                        st["textwrap"] = True
+                bd = cell.border
+                if bd:
+                    b_st = {}
+                    for side in ("top", "bottom", "left", "right"):
+                        sd = getattr(bd, side, None)
+                        if sd is not None and getattr(sd, "style", None):
+                            bc = _color_hex(getattr(sd, "color", None), themes) or "D0D0D0"
+                            b_st[side] = ["thin", "#" + bc]
+                    if b_st:
+                        st["border"] = b_st
+            except Exception:
+                pass
+            return st
+
+        def _xs_style_id(cell):
+            st = _xs_style_of(cell)
+            if not st:
+                return None
+            key = json.dumps(st, sort_keys=True, ensure_ascii=False)
+            if key in xs_style_idx:
+                return xs_style_idx[key]
+            xs_styles.append(st)
+            xs_style_idx[key] = len(xs_styles) - 1
+            return xs_style_idx[key]
+
         for r in range(1, max_r + 1):
             cells = []
             row_text = []
@@ -1049,6 +1112,15 @@ def parse_xlsx(path: str) -> dict:
                 st = f' style="{";".join(style)}"' if style else ""
                 cells.append(f"<td{attrs}{st}>{_esc(txt)}</td>")
 
+                # x-spreadsheet：坐标从 0 开始，空字符串不占位
+                if txt != "":
+                    sid = _xs_style_id(cell)
+                    cobj = {"text": txt}
+                    if sid is not None:
+                        cobj["style"] = sid
+                    row_cells = xs_rows.setdefault(r - 1, {}).setdefault("cells", {})
+                    row_cells[c - 1] = cobj
+
             tr = "<tr>" + "".join(cells) + "</tr>"
             plain_rows.append(" | ".join(row_text).rstrip(" |"))
             if header_row and r <= header_row:
@@ -1057,6 +1129,22 @@ def parse_xlsx(path: str) -> dict:
                 thead_rows.append(tr.replace("<td", "<th").replace("</td>", "</th>"))
             else:
                 body_html.append(tr)
+
+        # 行高：Excel 用磅，x-spreadsheet 用像素
+        for r_i in range(1, max_r + 1):
+            dim = ws.row_dimensions.get(r_i)
+            h = getattr(dim, "height", None) if dim else None
+            if h:
+                xs_rows.setdefault(r_i - 1, {})["height"] = int(round(h * 4 / 3))
+
+        # 合并区域 → "A1:F1" 形式
+        for rng in ws.merged_cells.ranges:
+            if rng.min_row <= max_r and rng.min_col <= max_c:
+                r2 = min(rng.max_row, max_r)
+                c2 = min(rng.max_col, max_c)
+                xs_merges.append(
+                    "%s%d:%s%d" % (get_column_letter(rng.min_col), rng.min_row,
+                                   get_column_letter(c2), r2))
 
         thead_html = ("<thead>" + "".join(thead_rows) + "</thead>") if thead_rows else ""
         if thead_html and body_html:
@@ -1080,10 +1168,40 @@ def parse_xlsx(path: str) -> dict:
         except Exception:
             pass
 
+        # x-spreadsheet 的 cols：{0:{width:px}, 1:{width:px}} 只写设置过宽度的列
+        xs_cols = {}
+        for c_i in range(1, max_c + 1):
+            dim = ws.column_dimensions.get(get_column_letter(c_i))
+            w = getattr(dim, "width", None) if dim else None
+            if w:
+                xs_cols[c_i - 1] = {"width": int(w * 7 + 5)}
+
+        xs_freeze = None
+        if freeze:
+            # 转成 "B3" 这种单元格地址：冻结到该行列之前
+            fr = freeze.get("row") or 0
+            fc = freeze.get("col") or 0
+            if fr or fc:
+                xs_freeze = "%s%d" % (get_column_letter(fc + 1), fr + 1)
+
+        # 注意：值为 None 的键必须**整个省略**，不能传 null。
+        # x-spreadsheet 的 setData 只判断键是否存在，拿到 null 会直接去解析它
+        # （freeze 会走 f(null) 读 .length → TypeError），整张表都渲染不出来。
+        xs_data = {
+            "name": ws.title,
+            "merges": xs_merges or [],
+            "styles": xs_styles or [],
+            "cols": xs_cols or {},
+            "rows": xs_rows or {},
+        }
+        if xs_freeze:
+            xs_data["freeze"] = xs_freeze
+
         blocks.append({
             "type": "xlsx",
             "sheet": ws.title,
             "html": table,
+            "xsData": xs_data,
             "rows": max_r,
             "cols": max_c,
             "cols_width": [getattr(ws.column_dimensions.get(get_column_letter(c)), "width", None)

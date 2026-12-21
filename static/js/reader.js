@@ -165,19 +165,8 @@
         el.setAttribute('data-lvl', lvl);
         body.appendChild(el);
       } else if (t === 'xlsx') {
-        // Excel 表格：全宽 + sheet 页签，不走 yue 的正文版心
-        var xw = document.createElement('div');
-        xw.className = 'xlsx-sheet';
-        xw.setAttribute('data-sheet', b.sheet || '');
-        xw.innerHTML = b.html || '';
-        var xwInner = document.createElement('div');
-        xwInner.className = 'xlsx-scroll' + (b.freeze && b.freeze.row > 0 ? ' freeze-row' : '');
-        while (xw.firstChild) xwInner.appendChild(xw.firstChild);
-        xw.appendChild(xwInner);
-        body.appendChild(xw);
-        xlsxSheets.push({ name: b.sheet || ('Sheet' + xlsxSheets.length + 1),
-                          el: xw, rows: b.rows || 0, cols: b.cols || 0,
-                          truncated: !!b.truncated });
+        // 表格交给 x-spreadsheet 渲染（见 renderSheetMode），这里只收集数据
+        if (b.xsData) xlsxSheets.push(b.xsData);
         lastHead = '';
       } else if (t === 'table') {
         var holder = document.createElement('div');
@@ -265,47 +254,81 @@
     paper.innerHTML = '';
     paper.appendChild(body);
 
+    if (xlsxSheets.length) {
+      // 表格有自己的一整套界面（x-spreadsheet 自带 sheet 页签），
+      // 不再套正文纸张、目录、文末导航
+      renderSheetMode(d, xlsxSheets);
+      return;
+    }
+    document.body.classList.remove('has-xlsx');
     buildToc(body);
     buildHeroMeta(d);
     appendDocNav(d);
-    if (xlsxSheets.length) {
-      document.body.classList.add('has-xlsx');
-      mountSheetTabs(xlsxSheets);
-    } else {
-      document.body.classList.remove('has-xlsx');
-    }
   }
 
-  // Excel 的 sheet 页签：像 Excel 底部那样，一次只看一个表
-  function mountSheetTabs(sheets) {
-    var bar = document.createElement('div');
-    bar.className = 'xlsx-tabs';
-    bar.setAttribute('role', 'tablist');
-    sheets.forEach(function (sh, i) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'xlsx-tab' + (i === 0 ? ' on' : '');
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
-      var meta = sh.rows ? (' (' + sh.rows + '×' + sh.cols + ')') : '';
-      btn.textContent = sh.name + meta;
-      btn.title = sh.name + (sh.truncated ? '（行数超过上限，已截断）' : '');
-      btn.addEventListener('click', function () {
-        sheets.forEach(function (o, j) {
-          o.el.hidden = j !== i;
-        });
-        Array.prototype.forEach.call(bar.children, function (b2, j) {
-          b2.classList.toggle('on', j === i);
-          b2.setAttribute('aria-selected', j === i ? 'true' : 'false');
-        });
-      });
-      bar.appendChild(btn);
+  // ---------- 表格专用模式（x-spreadsheet）----------
+  // 布局照抄 Excel / WPS：
+  //   - 占满整个内容区（不用正文版心）
+  //   - sheet 页签在左下角（库自带的 bottombar，不是我们自己画的）
+  //   - 没有"重排阅读 / 原文版面"切换（表格只有一种看法）
+  var XS_LOADING = null;
+  function ensureXSpreadsheet() {
+    if (window.x_spreadsheet) return Promise.resolve(window.x_spreadsheet);
+    if (XS_LOADING) return XS_LOADING;
+    var base = PREFIX + '/static/vendor/xspreadsheet/';
+    XS_LOADING = new Promise(function (resolve, reject) {
+      var css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = base + 'xspreadsheet.css';
+      document.head.appendChild(css);
+      var js = document.createElement('script');
+      js.src = base + 'xspreadsheet.js';
+      js.onload = function () { resolve(window.x_spreadsheet); };
+      js.onerror = function () { XS_LOADING = null; reject(new Error('表格组件加载失败')); };
+      document.head.appendChild(js);
     });
-    sheets.forEach(function (sh, i) { sh.el.hidden = i !== 0; });
+    return XS_LOADING;
+  }
 
-    var hero = document.querySelector('.doc-hero');
-    if (hero && hero.parentNode) hero.parentNode.insertBefore(bar, hero.nextSibling);
-    else $('#rdPaper').insertBefore(bar, $('#rdPaper').firstChild);
+  function renderSheetMode(d, sheets) {
+    document.body.classList.add('has-xlsx');
+    var paper = $('#rdPaper');
+    paper.innerHTML =
+      '<div class="sheet-mode" id="sheetMode">' +
+        '<div class="sheet-host" id="sheetHost"><div class="sheet-loading">正在装载表格…</div></div>' +
+      '</div>';
+
+    ensureXSpreadsheet().then(function (xs) {
+      var host = document.getElementById('sheetHost');
+      if (!host) return;
+      host.innerHTML = '';
+      var measure = function () {
+        var r = host.getBoundingClientRect();
+        return { w: Math.max(320, r.width), h: Math.max(320, r.height) };
+      };
+      var box = measure();
+      var book = xs(host, {
+        mode: 'read',              // 只读：能选中、能滚动、能切 sheet，不能改
+        showToolbar: false,
+        showContextmenu: false,
+        showBottombar: true,       // 左下角的 sheet 页签
+        view: {
+          height: function () { return measure().h; },
+          width: function () { return measure().w; }
+        }
+      });
+      book.loadData(sheets);
+
+      // 窗口尺寸变化 / 侧栏开合 → 重新量一次
+      var rt = null;
+      window.addEventListener('resize', function () {
+        clearTimeout(rt);
+        rt = setTimeout(function () { try { book.resize(); } catch (e) {} }, 180);
+      });
+    }).catch(function (e) {
+      var host = document.getElementById('sheetHost');
+      if (host) host.innerHTML = '<div class="sheet-loading">表格装载失败：' + esc(e.message) + '</div>';
+    });
   }
 
   function buildToc(body) {
@@ -413,9 +436,14 @@
     paper.appendChild(nav);
   }
 
-  // 由服务端转 PDF 后再交给 pdf.js 的格式（与后端 service.PREVIEW_EXTS 对齐）
-  var OFFICE_EXTS = { pptx: 1, ppt: 1, dps: 1, docx: 1, doc: 1,
-                      xlsx: 1, xls: 1, csv: 1 };
+  // 由服务端转 PDF 后再交给 pdf.js 的格式。
+  // 注意：xlsx/xls/csv 不在这里——表格有原生渲染（HTML 表格 + sheet 页签），
+  // 转 PDF 会把 sheet 边界冲散、宽表切成一堆页，反而更差。
+  var OFFICE_EXTS = { pptx: 1, ppt: 1, dps: 1, docx: 1, doc: 1 };
+  var SHEET_EXTS = { xlsx: 1, xls: 1, csv: 1, et: 1 };
+  function isSheetExt(ext) {
+    return !!SHEET_EXTS[String(ext || '').toLowerCase()];
+  }
   function isOfficeExt(ext) {
     return !!OFFICE_EXTS[String(ext || '').toLowerCase()];
   }
@@ -1623,13 +1651,13 @@
   //     文本抽取对 PPT 意义不大（一页几句话、排版全丢），看到原样才有用
   var ORIG_EXTS = {
     pptx: 1, ppt: 1, dps: 1,
-    docx: 1, doc: 1,
-    xlsx: 1, xls: 1, csv: 1
+    docx: 1, doc: 1
   };
   function hasOriginal(d) {
     if (!d) return false;
     if (d.ext === 'pdf' || d.kind === 'image') return true;
     if (isHtmlExt(d.ext)) return true;
+    if (isSheetExt(d.ext)) return false;   // 表格没有「原文版面」可切
     return !!ORIG_EXTS[(d.ext || '').toLowerCase()];
   }
 
