@@ -1557,6 +1557,10 @@
     var sheet = $('#acctSheet');
     if (!sheet) return;
     function open() {
+      // 手机端：侧栏是覆盖式抽屉，抽屉叠上去会互相压住，
+      // 而且侧栏的 body.side-drawer-open 会锁滚动 → 抽屉里滚不动。
+      // 所以点开就先把侧栏收起来。（桌面端侧栏常驻，closeSidebar 无副作用）
+      closeSidebar();
       var facts = $('#acctFacts');
       if (me) {
         var labels = (window.__PERM_LABEL || {});
@@ -1606,6 +1610,7 @@
     if (!sheet) return;
 
     function open() {
+      closeSidebar();   // 手机端先收起侧栏抽屉，避免两层浮层叠在一起
       sheet.hidden = false;
       loadUsers();
     }
