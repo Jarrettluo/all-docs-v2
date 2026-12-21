@@ -164,7 +164,63 @@ CREATE TABLE IF NOT EXISTS shares (
   last_access TIMESTAMPTZ
 );
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+-- 分享范围：doc = 单份文档（原有行为）；family = 整个专题（一个系列都能看）
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS scope TEXT DEFAULT 'doc';
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS family TEXT DEFAULT '';
+-- 浏览次数（与 downloads 分开统计：有人只看不下载）
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS views INT DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
+CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(created_by);
+
+-- 智能体令牌：按用户签发、带有效期。
+-- 早期是一个全局 key 存在文件里，谁拿到都能用、也没法追溯是谁调的；
+-- 现在改成一人一 token，调用记录能归到具体用户，也能单独吊销。
+CREATE TABLE IF NOT EXISTS agent_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT DEFAULT '',
+  token_hash TEXT UNIQUE NOT NULL,
+  expires_at TIMESTAMPTZ,
+  enabled INT DEFAULT 1,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  last_used TIMESTAMPTZ,
+  use_count BIGINT DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_agent_tokens_user ON agent_tokens(user_id);
+-- 明文只展示一次（创建时），库里只留 sha256
+
+-- 审计日志：谁在什么时候做了什么（上传/下载/查看/删除/分享/登录…）
+-- 与 agent_calls 分开：那张表记的是"机器调用接口"，
+-- 这张记的是"人的行为"，两者的保留期与查询方式都不一样。
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT DEFAULT '',
+  username TEXT DEFAULT '',
+  action TEXT NOT NULL,
+  target_type TEXT DEFAULT '',
+  target_id TEXT DEFAULT '',
+  target_name TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  ua TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action);
+CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id);
+
+-- 分享访问记录：谁在什么时候打开了分享链接
+CREATE TABLE IF NOT EXISTS share_visits (
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL,
+  token TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  ua TEXT DEFAULT '',
+  action TEXT DEFAULT 'view',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_share_visits_share ON share_visits(share_id);
 
 -- 智能体调用记录：谁在什么时候查了什么、读/传了哪份文档
 CREATE TABLE IF NOT EXISTS agent_calls (
@@ -178,9 +234,12 @@ CREATE TABLE IF NOT EXISTS agent_calls (
   ip TEXT DEFAULT '',
   status TEXT DEFAULT 'ok',
   detail TEXT DEFAULT '',
+  user_id TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_agent_calls_time ON agent_calls(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_user ON agent_calls(user_id);
 """
 
 

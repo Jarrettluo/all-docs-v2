@@ -16,8 +16,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from . import (agent, auth, db, parse as parser, search as searcher, service,
-               share, store, users)
+from . import (agent, audit, auth, db, parse as parser, search as searcher,
+               service, share, store, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -302,8 +302,9 @@ def _page(filename: str, request: Request) -> HTMLResponse:
     html = open(os.path.join(STATIC_DIR, filename), encoding="utf-8").read()
     html = html.replace("__PREFIX__", req_prefix(request))
     # 给 css/js 加版本号，改版后浏览器一定拿新文件
-    for asset in ("static/app.css", "static/reader.css", "static/js/app.js",
-                  "static/js/reader.js", "static/js/login.js", "static/js/register.js"):
+    for asset in ("static/app.css", "static/reader.css", "static/admin.css",
+                  "static/js/app.js", "static/js/reader.js", "static/js/login.js",
+                  "static/js/register.js", "static/js/admin.js"):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     # HTML 不缓存：避免旧页面配合新脚本导致空白
@@ -354,6 +355,9 @@ async def do_login(request: Request):
 
     if not ok:
         auth.note_failure(ip)
+        audit.log(audit.LOGIN_FAIL, username=username, ip=ip,
+                  ua=(request.headers.get("user-agent") or "")[:200],
+                  detail="账号不存在" if not row else "密码错误")
         left = max(0, auth._FAIL_LIMIT - auth.fail_count(ip))
         msg = "用户名或密码不正确"
         if left <= 3:          # 快到上限才提醒，平时不刷这个数字
@@ -362,6 +366,8 @@ async def do_login(request: Request):
 
     auth.clear_failures(ip)
     users.touch_login(row["id"])
+    audit.log(audit.LOGIN, user_row=row, ip=ip,
+              ua=(request.headers.get("user-agent") or "")[:200])
     token = auth.make_session(row["id"])
     resp = JSONResponse({"code": 0, "msg": "", "data": {
         "ok": True, "user": users.public_view(row)}})
@@ -375,7 +381,10 @@ async def do_login(request: Request):
 
 
 @app.post("/api/logout")
-def do_logout():
+def do_logout(request: Request):
+    me_row = _current_user(request)
+    if me_row:
+        audit.log(audit.LOGOUT, user_row=me_row, ip=_client_ip(request))
     resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True}})
     resp.delete_cookie(auth.COOKIE_NAME, path="/")
     return resp
@@ -415,6 +424,9 @@ async def change_my_password(request: Request):
         users.update(row["id"], {"password": new})
     except users.UserError as e:
         raise HTTPException(400, str(e))
+    audit.log(audit.USER_UPDATE, user_row=row, target_type="user",
+              target_id=row["id"], target_name=row.get("username", ""),
+              ip=_client_ip(request), detail="修改自己的密码")
     return out({"ok": True})
 
 
@@ -485,6 +497,9 @@ async def do_register(request: Request):
 
     auth.clear_reg_failures(ip)
     users.touch_login(row["id"])
+    audit.log(audit.REGISTER, user_row=row, ip=ip,
+              ua=(request.headers.get("user-agent") or "")[:200],
+              detail="首个账号，自动设为管理员" if first_user else "")
     token = auth.make_session(row["id"])
     resp = JSONResponse({"code": 0, "msg": "", "data": {"ok": True, "user": row}})
     resp.set_cookie(
@@ -494,6 +509,220 @@ async def do_register(request: Request):
         secure=(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() == "https",
     )
     return resp
+
+
+# ---------------- 系统管理：文档管理（需 manage） ----------------
+
+@app.get("/api/admin/docs")
+def admin_docs(request: Request, q: str = "", kind: str = "", family: str = "",
+               status: str = "", ocr: str = "", owner: str = "", sort: str = "new",
+               limit: int = 50, offset: int = 0):
+    """文档管理列表：能看到所有文档的全部属性。
+
+    与 /api/docs 的区别：那个是「给人看书架」的（带缩略图、分组、收藏），
+    这个是「给管理员治理」的 —— 带 owner 用户名、状态、OCR 标记、
+    失败原因，并且可以按这些条件筛。
+    """
+    _require(request, "manage")
+
+    where, args = [], []
+    if kind:
+        where.append("d.kind=%s"); args.append(kind)
+    if family:
+        where.append("d.family=%s"); args.append(family)
+    if status:
+        where.append("d.status=%s"); args.append(status)
+    if ocr == "1":
+        where.append("COALESCE(d.ocr,0)=1")
+    elif ocr == "0":
+        where.append("COALESCE(d.ocr,0)=0")
+    if owner:
+        if owner == "__none__":
+            where.append("COALESCE(d.owner_id,'')=''")
+        else:
+            where.append("d.owner_id=%s"); args.append(owner)
+    if q:
+        where.append("(d.title ILIKE %s OR d.family ILIKE %s OR d.doc_no ILIKE %s)")
+        like = f"%{q}%"; args.extend([like, like, like])
+
+    cond = (" WHERE " + " AND ".join(where)) if where else ""
+    order = {"new": "d.created_at DESC", "old": "d.created_at ASC",
+             "title": "d.title ASC", "size": "d.size DESC",
+             "pages": "d.page_count DESC"}.get(sort, "d.created_at DESC")
+
+    total = db.q1("SELECT COUNT(*) c FROM docs d" + cond, args) or {"c": 0}
+    rows = db.q(
+        "SELECT d.*, u.username AS owner_name, u.nickname AS owner_nick "
+        "FROM docs d LEFT JOIN users u ON u.id=d.owner_id" + cond +
+        f" ORDER BY {order} LIMIT %s OFFSET %s", args + [limit, offset])
+
+    items = []
+    for r in rows:
+        d = db.row_to_doc(dict(r))
+        d["owner_name"] = r.get("owner_nick") or r.get("owner_name") or ""
+        # 状态失败时把原因带上，管理员一眼能看出是哪类文件解析不了
+        d["error"] = (r.get("error") or "")[:300]
+        items.append(d)
+
+    return out({"items": items, "total": int(total["c"]),
+                "limit": limit, "offset": offset,
+                "kinds": [{"key": r["kind"], "count": r["c"]} for r in
+                          db.q("SELECT kind, COUNT(*) c FROM docs GROUP BY kind ORDER BY c DESC")],
+                "statuses": [{"key": r["status"] or "", "count": r["c"]} for r in
+                             db.q("SELECT status, COUNT(*) c FROM docs GROUP BY status ORDER BY c DESC")]})
+
+
+@app.post("/api/admin/doc/{doc_id}/patch")
+async def admin_doc_patch(doc_id: str, request: Request):
+    """改文档的任意属性（含 OCR 标记、状态）。
+
+    比 /api/doc/{id}/update 更宽：那个只给改元数据，
+    这个还能改 owner（转移归属）、ocr 标记、强制重置状态。
+    """
+    me_row = _require(request, "manage")
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+
+    body = await request.json()
+    editable = ["title", "kind", "family", "batch", "doc_no", "year",
+                "publisher", "note", "owner_id", "status", "error"]
+    sets, args, changed = [], [], []
+    for f in editable:
+        if f in body:
+            sets.append(f"{f}=?")
+            args.append(str(body[f] or ""))
+            changed.append(f)
+    if "ocr" in body:
+        sets.append("ocr=?")
+        args.append(1 if body["ocr"] else 0)
+        changed.append("ocr")
+    if "tags" in body:
+        tags = body["tags"]
+        if isinstance(tags, str):
+            tags = [t.strip() for t in re.split(r"[,，;；]", tags) if t.strip()]
+        sets.append("tags=?")
+        args.append(json.dumps(tags, ensure_ascii=False))
+        changed.append("tags")
+
+    if not sets:
+        raise HTTPException(400, "没有要修改的字段")
+
+    sets.append("updated_at=?")
+    args.append(db.now())
+    args.append(doc_id)
+    db.ex(f"UPDATE docs SET {', '.join(sets)} WHERE id=?", args)
+
+    audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
+              target_name=str(body.get("title") or row.get("title") or ""),
+              ip=_client_ip(request), detail="管理端改: " + ",".join(changed))
+    return out(db.row_to_doc(db.doc_by_id(doc_id)))
+
+
+@app.get("/api/admin/doc/{doc_id}/history")
+def admin_doc_history(doc_id: str, request: Request):
+    """某份文档的全部操作记录：谁传的、谁看过、谁下载过、谁改过。"""
+    _require(request, "manage")
+    row = db.doc_by_id(doc_id)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    return out({
+        "doc": {"id": doc_id, "title": row.get("title"), "status": row.get("status"),
+                "owner_id": row.get("owner_id") or "", "ocr": row.get("ocr") or 0},
+        "items": audit.for_doc(doc_id, limit=200),
+    })
+
+
+# ---------------- 系统管理：审计 ----------------
+
+@app.get("/api/admin/audit")
+def admin_audit(request: Request, action: str = "", user_id: str = "",
+                target_id: str = "", q: str = "", days: int = 0,
+                limit: int = 100, offset: int = 0):
+    """审计日志：谁在什么时候做了什么。"""
+    _require(request, "manage")
+    r = audit.query(action=action, user_id=user_id, target_id=target_id,
+                    q=q, days=days, limit=min(limit, 500), offset=offset)
+    return out(r)
+
+
+@app.get("/api/admin/audit/stats")
+def admin_audit_stats(request: Request, days: int = 7):
+    _require(request, "manage")
+    return out(audit.stats(days=days))
+
+
+@app.post("/api/admin/audit/purge")
+async def admin_audit_purge(request: Request):
+    """清理旧审计。默认保留 180 天。"""
+    me_row = _require(request, "manage")
+    body = await request.json()
+    days = int(body.get("days") or 180)
+    if days < 7:
+        raise HTTPException(400, "至少保留 7 天")
+    n = audit.purge(days)
+    audit.log(audit.UPDATE, user_row=me_row, target_type="audit",
+              target_name="审计清理", ip=_client_ip(request),
+              detail=f"清理 {days} 天前的 {n} 条")
+    return out({"purged": n, "days": days})
+
+
+# ---------------- 系统管理：统计 ----------------
+
+@app.get("/api/admin/stats")
+def admin_stats(request: Request):
+    """总览统计：文档数、专题数、占用空间、解析状态分布、存储明细。"""
+    _require(request, "manage")
+
+    base = db.stats()
+    by_kind = db.q("SELECT kind, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
+                   "GROUP BY kind ORDER BY c DESC")
+    by_status = db.q("SELECT COALESCE(NULLIF(status,''),'unknown') s, COUNT(*) c FROM docs "
+                     "GROUP BY 1 ORDER BY c DESC")
+    fams = db.q("SELECT family, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
+                "WHERE family<>'' GROUP BY family ORDER BY c DESC LIMIT 20")
+    top_docs = db.q("SELECT id, title, size, kind, page_count FROM docs "
+                    "ORDER BY size DESC LIMIT 10")
+    by_month = db.q("SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
+                    "WHERE created_at<>'' GROUP BY 1 ORDER BY 1 DESC LIMIT 12")
+    ocr_cnt = db.q1("SELECT COUNT(*) c FROM docs WHERE COALESCE(ocr,0)=1") or {"c": 0}
+    failed = db.q("SELECT id, title, error FROM docs WHERE status='failed' "
+                  "ORDER BY updated_at DESC LIMIT 10")
+    users_cnt = db.q1("SELECT COUNT(*) c FROM users") or {"c": 0}
+    users_active = db.q1("SELECT COUNT(*) c FROM users WHERE enabled=1") or {"c": 0}
+    shares_cnt = db.q1("SELECT COUNT(*) c FROM shares") or {"c": 0}
+    shares_live = db.q1("SELECT COUNT(*) c FROM shares WHERE expires_at IS NULL "
+                        "OR expires_at > now()") or {"c": 0}
+    visits_cnt = db.q1("SELECT COUNT(*) c FROM share_visits") or {"c": 0}
+    audit_cnt = db.q1("SELECT COUNT(*) c FROM audit_logs") or {"c": 0}
+    calls_cnt = db.q1("SELECT COUNT(*) c FROM agent_calls") or {"c": 0}
+    tokens_cnt = db.q1("SELECT COUNT(*) c FROM agent_tokens WHERE enabled=1") or {"c": 0}
+
+    def mb(n):
+        return round(float(n or 0) / 1024 / 1024, 2)
+
+    return out({
+        "docs": base["docs"],
+        "bytes": base["bytes"],
+        "mb": mb(base["bytes"]),
+        "gb": round(float(base["bytes"] or 0) / 1024 / 1024 / 1024, 3),
+        "families": base["families"],
+        "pages": base["pages"],
+        "chars": base["chars"],
+        "ocr_docs": int(ocr_cnt["c"]),
+        "by_kind": [{"key": r["kind"], "count": r["c"], "mb": mb(r["b"])} for r in by_kind],
+        "by_status": [{"key": r["s"], "count": r["c"]} for r in by_status],
+        "top_families": [{"key": r["family"], "count": r["c"], "mb": mb(r["b"])} for r in fams],
+        "top_docs": [dict(r) for r in top_docs],
+        "by_month": [{"key": r["m"], "count": r["c"]} for r in by_month],
+        "failed_docs": [{"id": r["id"], "title": r["title"],
+                         "error": (r["error"] or "")[:160]} for r in failed],
+        "users": {"total": int(users_cnt["c"]), "active": int(users_active["c"])},
+        "shares": {"total": int(shares_cnt["c"]), "live": int(shares_live["c"]),
+                   "visits": int(visits_cnt["c"])},
+        "audit": {"total": int(audit_cnt["c"])},
+        "agent": {"calls": int(calls_cnt["c"]), "tokens": int(tokens_cnt["c"])},
+    })
 
 
 # ---------------- 用户与角色管理（需 manage 权限） ----------------
@@ -593,6 +822,16 @@ def reader(doc_id: str, request: Request):
     return _page("reader.html", request)
 
 
+@app.api_route("/admin", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def admin_page(request: Request):
+    """系统管理（统计 / 文档 / 审计 / 分享 / 用户 / 令牌）。
+
+    权限由页面前端和每个接口双重校验：前端只是不显示，
+    真正的拦截在 `_require(request, "manage")`。
+    """
+    return _page("admin.html", request)
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True, "docs": db.stats()["docs"],
@@ -660,17 +899,30 @@ def doc_detail(doc_id: str, request: Request):
     # HTML 原件交给 iframe 渲染，给它签一个短期凭证
     if (row.get("ext") or "").lower() in ("html", "htm"):
         d["htmlToken"] = _html_token(doc_id)
+    # 查看也算一种「谁看过」的记录，但量很大：只在有人真正打开阅读页时记
+    me_row = _current_user(request)
+    if me_row:
+        audit.log(audit.VIEW, user_row=me_row, target_type="doc", target_id=doc_id,
+                  target_name=row.get("title") or "", ip=_client_ip(request),
+                  ua=(request.headers.get("user-agent") or "")[:200])
     return out(d)
 
 
 @app.delete("/api/doc/{doc_id}")
-def doc_delete(doc_id: str):
+def doc_delete(doc_id: str, request: Request):
+    me_row = _require(request, "delete")
+    row = db.doc_by_id(doc_id)
     ok = service.delete_doc(doc_id)
+    if ok and row:
+        audit.log(audit.DELETE, user_row=me_row, target_type="doc", target_id=doc_id,
+                  target_name=row.get("title") or "", ip=_client_ip(request),
+                  detail=f"大小 {row.get('size') or 0} 字节")
     return out({"deleted": ok})
 
 
 @app.post("/api/doc/{doc_id}/update")
-def doc_update(doc_id: str, payload: dict = Body(...)):
+def doc_update(doc_id: str, request: Request, payload: dict = Body(...)):
+    me_row = _require(request, "upload")
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
@@ -691,15 +943,24 @@ def doc_update(doc_id: str, payload: dict = Body(...)):
         args.append(db.now())
         args.append(doc_id)
         db.ex(f"UPDATE docs SET {', '.join(sets)} WHERE id=?", args)
+        # 记下改了哪些字段（值不记，有些字段可能很长）
+        changed = [k for k in payload.keys() if k in fields or k == "tags"]
+        audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
+                  target_name=str(payload.get("title") or row.get("title") or ""),
+                  ip=_client_ip(request), detail="字段: " + ",".join(changed))
     return out(db.row_to_doc(db.doc_by_id(doc_id)))
 
 
 @app.post("/api/doc/{doc_id}/reparse")
-def doc_reparse(doc_id: str):
-    if not db.doc_by_id(doc_id):
+def doc_reparse(doc_id: str, request: Request):
+    me_row = _require(request, "upload")
+    row = db.doc_by_id(doc_id)
+    if not row:
         raise HTTPException(404, "文档不存在")
     db.set_status(doc_id, "pending")
     service.submit_parse(doc_id)
+    audit.log(audit.REPARSE, user_row=me_row, target_type="doc", target_id=doc_id,
+              target_name=row.get("title") or "", ip=_client_ip(request))
     return out({"queued": True})
 
 
@@ -719,8 +980,18 @@ async def upload(request: Request,
                                       {"family": family, "batch": batch, "tags": tags,
                                        "kind": kind, "owner_id": me_row["id"]})
             results.append(res)
+            # 审计：谁传了什么（这是「谁上传过什么文档」的唯一来源）
+            audit.log(audit.UPLOAD, user_row=me_row, target_type="doc",
+                      target_id=res.get("id", ""), target_name=name[:200],
+                      ip=_client_ip(request),
+                      ua=(request.headers.get("user-agent") or "")[:200],
+                      detail=(f"重复文件，已存在 {res.get('id')}" if res.get("duplicate")
+                              else f"专题={family or '自动'} 大小={res.get('size', 0)}"))
         except Exception as e:
             results.append({"error": f"{name}: {e}"})
+            audit.log(audit.UPLOAD, user_row=me_row, target_type="doc",
+                      target_name=name[:200], ip=_client_ip(request),
+                      detail=f"失败: {type(e).__name__}: {e}"[:300])
     return out({"files": results})
 
 
@@ -918,7 +1189,7 @@ def doc_raw_html(doc_id: str, request: Request, t: str = ""):
 
 
 @app.get("/api/doc/{doc_id}/download")
-def doc_download(doc_id: str):
+def doc_download(doc_id: str, request: Request):
     """下载：同样走预签名直链。"""
     row = db.doc_by_id(doc_id)
     if not row:
@@ -928,6 +1199,15 @@ def doc_download(doc_id: str):
                                filename=_download_name(row), inline=False)
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
+    # 审计：谁下载了什么。放在成功拿到直链之后，
+    # 拿不到直链的失败不记成「下载过」。
+    me_row = _current_user(request)
+    if me_row:
+        audit.log(audit.DOWNLOAD, user_row=me_row, target_type="doc",
+                  target_id=doc_id, target_name=row.get("title") or "",
+                  ip=_client_ip(request),
+                  ua=(request.headers.get("user-agent") or "")[:200],
+                  detail=f"大小 {row.get('size') or 0} 字节")
     return RedirectResponse(url, status_code=302)
 
 
@@ -1166,12 +1446,27 @@ def _client_ip(request) -> str:
     return xff or (request.client.host if request.client else "")
 
 
-def _agent_guard(request, key: str = ""):
-    if not agent.check_key(request.headers, key):
+def _agent_guard(request, key: str = "") -> dict:
+    """校验智能体令牌，返回身份。
+
+    身份里带 user_id —— 这样调用记录能归到具体用户，
+    用户也只能看到自己的记录（管理员除外）。
+    """
+    ident = agent.authenticate(request.headers, key)
+    if not ident:
         agent.log("denied", ip=_client_ip(request),
-                 agent=(request.headers.get("user-agent") or "")[:80],
-                 status="denied", detail=request.url.path)
-        raise HTTPException(401, "API Key 无效；请在请求头带 Authorization: Bearer <key>")
+                  agent=(request.headers.get("user-agent") or "")[:80],
+                  status="denied", detail=request.url.path)
+        raise HTTPException(401, "令牌无效或已过期；请重新生成")
+    return ident
+
+
+def _agent_uid(ident: dict) -> str:
+    return (ident or {}).get("user_id") or ""
+
+
+def _agent_label(ident: dict) -> str:
+    return ((ident or {}).get("nickname") or (ident or {}).get("username") or "")[:80]
 
 
 def _agent_name(request) -> str:
@@ -1216,11 +1511,15 @@ def agent_ping(request: Request):
 
 @app.get("/api/agent/info")
 def agent_info(request: Request, key: str = ""):
-    """给前端展示用的元信息：接口清单 + 是否有 key（不回传 key 本身）。"""
+    """给前端展示用的元信息：接口清单 + 令牌有效期说明。"""
     base = public_base(request)
+    me_row = _current_user(request)
+    my_tokens = tokens.list_for_user(me_row["id"]) if me_row else []
     return out({
         "base": base,
-        "key_set": bool(agent.api_key()),
+        "default_days": tokens.DEFAULT_DAYS,
+        "max_days": tokens.MAX_DAYS,
+        "has_token": any(not t["expired"] and t["enabled"] for t in my_tokens),
         "endpoints": [
             {"method": "POST", "path": "/api/agent/search", "desc": "检索（结果已相关度重排）"},
             {"method": "GET", "path": "/api/agent/doc/{id}", "desc": "读全文"},
@@ -1232,18 +1531,25 @@ def agent_info(request: Request, key: str = ""):
 
 @app.get("/api/agent/key")
 def agent_key_show(request: Request):
-    """返回 agent key。
+    """已废弃。
 
-    早先这里限制只能本机访问，但对使用者毫无意义——提示词接口本来就把
-    key 内嵌在文本里，任何人打开接入面板都能看到。限制只会让直接访问
-    本接口的人收到一个费解的 403，故放开。
+    以前这里直接返回全站唯一的 agent key，任何人打开就能拿到 ——
+    那是个匿名后门（能检索、能下载、能上传）。
+    现在改为一人一令牌、带有效期、可吊销，请用 /api/agent/tokens。
     """
-    return out({"key": agent.api_key()})
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    return out({
+        "deprecated": True,
+        "msg": "请改用 /api/agent/tokens 生成你自己的令牌（默认 90 天有效期）",
+        "tokens_url": req_prefix(request) + "/api/agent/tokens",
+    })
 
 
 @app.post("/api/agent/search")
 async def agent_search(request: Request, key: str = ""):
-    _agent_guard(request, key)
+    ident = _agent_guard(request, key)
     body = {}
     try:
         body = await request.json()
@@ -1268,18 +1574,19 @@ async def agent_search(request: Request, key: str = ""):
     } for d in (r.get("docs") or [])]
     agent.log("search", query=q, results=len(docs), ms=ms,
               agent=_agent_name(request), ip=_client_ip(request),
-              detail=f"mode={mode} limit={limit}")
+              detail=f"mode={mode} limit={limit}", user_id=_agent_uid(ident))
     return out({"q": q, "total": r.get("total", 0), "ms": ms,
                 "terms": r.get("terms") or [], "docs": docs})
 
 
 @app.get("/api/agent/doc/{doc_id}")
 def agent_doc(doc_id: str, request: Request, key: str = ""):
-    _agent_guard(request, key)
+    ident = _agent_guard(request, key)
     row = db.doc_by_id(doc_id)
     if not row:
         agent.log("read", doc_id=doc_id, status="404",
-                  agent=_agent_name(request), ip=_client_ip(request))
+                  agent=_agent_name(request), ip=_client_ip(request),
+                  user_id=_agent_uid(ident))
         raise HTTPException(404, "文档不存在")
     d = db.row_to_doc(row)
     pages = [{"page": p["page"], "text": p["text"]}
@@ -1290,7 +1597,8 @@ def agent_doc(doc_id: str, request: Request, key: str = ""):
     except Exception:
         pass
     agent.log("read", doc_id=doc_id, results=len(pages),
-              agent=_agent_name(request), ip=_client_ip(request), detail=d.get("title", "")[:80])
+              agent=_agent_name(request), ip=_client_ip(request),
+              detail=d.get("title", "")[:80], user_id=_agent_uid(ident))
     return out({
         "id": d["id"], "title": d["title"], "kind": d.get("kind"),
         "family": d.get("family"), "batch": d.get("batch"), "tags": d.get("tags"),
@@ -1311,13 +1619,21 @@ def agent_download(doc_id: str, request: Request, key: str = "", redirect: int =
     很多调用方（企业网关/agent 平台）只放行 443，而预签名直链在 7010 上，
     跳过去会被中间层拦掉。redirect=1 时才回退到 302（省服务器带宽）。
     """
-    _agent_guard(request, key)
+    ident = _agent_guard(request, key)
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
 
     agent.log("download", doc_id=doc_id, agent=_agent_name(request),
-              ip=_client_ip(request), detail=row.get("title", "")[:80])
+              ip=_client_ip(request), detail=row.get("title", "")[:80],
+              user_id=_agent_uid(ident))
+    # 人的审计也要记一笔：agent 下载也算「谁下载过」
+    if ident.get("user_id"):
+        audit.log(audit.DOWNLOAD, user_id=ident["user_id"],
+                  username=ident.get("username", ""),
+                  target_type="doc", target_id=doc_id,
+                  target_name=row.get("title", ""), ip=_client_ip(request),
+                  ua=_agent_name(request), detail="via agent")
 
     if redirect:
         try:
@@ -1354,47 +1670,150 @@ def agent_download(doc_id: str, request: Request, key: str = "", redirect: int =
 async def agent_upload(request: Request, files: list[UploadFile] = File(default=[]),
                        family: str = Form(""), batch: str = Form(""),
                        tags: str = Form(""), kind: str = Form(""), key: str = ""):
-    _agent_guard(request, key)
+    ident = _agent_guard(request, key)
+    uid = _agent_uid(ident)
     results = []
     for f in files or []:
         name = f.filename or "未命名"
         try:
             res = service.save_upload(name, f.file,
                                       {"family": family, "batch": batch,
-                                       "tags": tags, "kind": kind})
+                                       "tags": tags, "kind": kind, "owner_id": uid})
             results.append(res)
             agent.log("upload", doc_id=res.get("id", ""), agent=_agent_name(request),
                       ip=_client_ip(request), status="dup" if res.get("duplicate") else "ok",
-                      detail=name[:80])
+                      detail=name[:80], user_id=uid)
+            if uid:
+                audit.log(audit.UPLOAD, user_id=uid, username=ident.get("username", ""),
+                          target_type="doc", target_id=res.get("id", ""),
+                          target_name=name[:200], ip=_client_ip(request),
+                          ua=_agent_name(request), detail="via agent")
         except Exception as e:
             results.append({"error": f"{name}: {e}"})
             agent.log("upload", agent=_agent_name(request), ip=_client_ip(request),
-                      status="error", detail=f"{name[:40]}: {e}"[:200])
+                      status="error", detail=f"{name[:40]}: {e}"[:200], user_id=uid)
     return out({"files": results})
 
 
 @app.get("/api/agent/calls")
-def agent_calls(limit: int = 50):
-    return out(agent.recent(limit))
+def agent_calls(request: Request, limit: int = 50):
+    """调用记录。
+
+    普通用户只看自己的；管理员用 ?all=1 看全站（系统管理里的审计页）。
+    这条隔离是硬要求：调用记录里带着检索词和文档标题，
+    不能让 A 用户看到 B 用户在查什么。
+    """
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    is_admin = users.has_perm(me_row, "manage")
+    want_all = request.query_params.get("all") in ("1", "true", "yes")
+    if want_all and is_admin:
+        return out(agent.recent(min(limit, 500)))
+    return out(agent.recent(min(limit, 200), user_id=me_row["id"]))
 
 
 @app.delete("/api/agent/calls")
-def agent_calls_clear():
-    agent.clear()
+def agent_calls_clear(request: Request):
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    if request.query_params.get("all") in ("1", "true", "yes") \
+            and users.has_perm(me_row, "manage"):
+        agent.clear()
+    else:
+        agent.clear(me_row["id"])
+    return out({"ok": True})
+
+
+# ---------------- 智能体令牌（一人一 token，带有效期） ----------------
+
+@app.get("/api/agent/tokens")
+def agent_tokens_list(request: Request):
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    is_admin = users.has_perm(me_row, "manage")
+    want_all = request.query_params.get("all") in ("1", "true", "yes")
+    if want_all and is_admin:
+        return out({"items": tokens.list_for_user(""), "default_days": tokens.DEFAULT_DAYS,
+                    "max_days": tokens.MAX_DAYS})
+    return out({"items": tokens.list_for_user(me_row["id"]),
+                "default_days": tokens.DEFAULT_DAYS, "max_days": tokens.MAX_DAYS})
+
+
+@app.post("/api/agent/tokens")
+async def agent_tokens_create(request: Request):
+    """签发令牌。明文只在这一次返回。默认 90 天。"""
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    body = await request.json()
+    try:
+        # days 允许 0（永久），这里不能写 `or DEFAULT_DAYS`，否则 0 会被吞掉
+        raw_days = body.get("days")
+        days = tokens.DEFAULT_DAYS if raw_days in (None, "") else int(raw_days)
+        row = tokens.create(me_row["id"],
+                            name=str(body.get("name") or ""), days=days)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    audit.log(audit.TOKEN_CREATE, user_row=me_row,
+              target_type="token", target_id=row["id"],
+              target_name=row.get("name") or "",
+              ip=_client_ip(request),
+              detail=f"有效期 {row['days']} 天" if not row["permanent"] else "永久")
+    return out(row)
+
+
+@app.delete("/api/agent/tokens/{tid}")
+def agent_tokens_revoke(tid: str, request: Request):
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    is_admin = users.has_perm(me_row, "manage")
+    # 管理员可吊销任何人的；普通用户只能吊销自己的
+    ok = tokens.revoke(tid, "" if is_admin else me_row["id"])
+    if not ok:
+        raise HTTPException(404, "令牌不存在")
+    audit.log(audit.TOKEN_REVOKE, user_row=me_row,
+              target_type="token", target_id=tid, ip=_client_ip(request))
+    return out({"revoked": True})
+
+
+@app.post("/api/agent/tokens/{tid}/toggle")
+async def agent_tokens_toggle(tid: str, request: Request):
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    body = await request.json()
+    if not tokens.set_enabled(tid, bool(body.get("enabled"))):
+        raise HTTPException(404, "令牌不存在")
     return out({"ok": True})
 
 
 @app.get("/api/agent/prompt")
 def agent_prompt(request: Request):
+    """提示词。
+
+    注意：不再把真令牌写进提示词。这段文本很容易被截图/转发，
+    凭据一旦混进去就等于泄露。令牌在「接入 AI」面板单独展示与复制。
+    """
     base = public_base(request)
-    return out({"prompt": agent.instruction(base), "base": base})
+    return out({"prompt": agent.instruction(base, include_key=False), "base": base})
 
 
 # ---------------- 分享 ----------------
 
 @app.post("/api/doc/{doc_id}/share")
 def share_create(doc_id: str, request: Request, payload: dict = Body(default={})):
+    """创建分享。
+
+    支持两种范围：
+      scope=doc（默认）  分享这一份
+      scope=family       分享整个专题 —— 一个系列的文档都能被看到
+    """
     me_row = _require(request, "share")
+    scope = str(payload.get("scope") or "doc").strip()
     try:
         r = share.create(
             doc_id,
@@ -1403,9 +1822,16 @@ def share_create(doc_id: str, request: Request, payload: dict = Body(default={})
             max_downloads=int(payload.get("max_downloads") or 0),
             note=(payload.get("note") or "").strip()[:200],
             created_by=me_row["id"],
+            scope=scope,
+            family=str(payload.get("family") or "").strip(),
         )
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        raise HTTPException(400, str(e))
+    audit.log(audit.SHARE_CREATE, user_row=me_row, target_type="doc", target_id=doc_id,
+              target_name=(f"专题:{r['family']}" if r.get("scope") == "family"
+                           else (db.doc_by_id(doc_id) or {}).get("title", "")),
+              ip=_client_ip(request),
+              detail=f"范围={r['scope']} 有效期={'永久' if not r.get('expires_at') else r['expires_at']}")
     return out(r)
 
 
@@ -1415,14 +1841,43 @@ def share_list_for_doc(doc_id: str):
 
 
 @app.get("/api/shares")
-def share_list():
-    return out({"items": share.list_all()})
+def share_list(request: Request, all: int = 0):
+    """分享列表。普通用户只看自己创建的；管理员可 all=1 看全站。"""
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    if all and users.has_perm(me_row, "manage"):
+        return out({"items": share.list_all(limit=500)})
+    return out({"items": share.list_all(limit=500, created_by=me_row["id"])})
+
+
+@app.get("/api/shares/{sid}/visits")
+def share_visits(sid: str, request: Request):
+    """某个分享的访问记录：谁在什么时候看过。"""
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    row = db.q1("SELECT * FROM shares WHERE id=?", (sid,))
+    if not row:
+        raise HTTPException(404, "分享不存在")
+    if row.get("created_by") != me_row["id"] and not users.has_perm(me_row, "manage"):
+        raise HTTPException(403, "只能查看自己创建的分享")
+    return out({"items": share.visits(sid), "share": share._row_out(dict(row), with_title=True)})
 
 
 @app.delete("/api/shares/{sid}")
-def share_revoke(sid: str):
+def share_revoke(sid: str, request: Request):
+    me_row = _require(request, "share")
+    row = db.q1("SELECT * FROM shares WHERE id=?", (sid,))
+    if not row:
+        raise HTTPException(404, "分享不存在")
+    if row.get("created_by") != me_row["id"] and not users.has_perm(me_row, "manage"):
+        raise HTTPException(403, "只能撤销自己创建的分享")
     if not share.revoke(sid):
         raise HTTPException(404, "分享不存在")
+    audit.log(audit.SHARE_REVOKE, user_row=me_row, target_type="doc",
+              target_id=row.get("doc_id") or "", target_name=row.get("token") or "",
+              ip=_client_ip(request))
     return out({"revoked": True})
 
 
@@ -1454,6 +1909,10 @@ def share_view(token: str, request: Request):
     if not doc:
         raise HTTPException(404, "文档已被删除")
 
+    # 记一次访问：谁（ip/ua）在什么时候看了这个分享
+    share.record_visit(row, ip=_client_ip(request),
+                       ua=(request.headers.get("user-agent") or "")[:200], action="view")
+
     html = open(os.path.join(STATIC_DIR, "reader.html"), encoding="utf-8").read()
     html = html.replace("__PREFIX__", req_prefix(request))
     html = html.replace('data-prefix="' + req_prefix(request) + '"',
@@ -1468,18 +1927,32 @@ def share_view(token: str, request: Request):
 
 
 @app.get("/api/s/{token}")
-def share_info(token: str):
+def share_info(token: str, request: Request):
     row = share.get_by_token(token)
     if not row:
         raise HTTPException(404, "链接不存在或已失效")
     doc = db.doc_by_id(row["doc_id"])
+    scope = row.get("scope") or "doc"
+
+    # 专题分享：把成员列表一起给出去，落地页和阅读页都要用
+    members = []
+    if scope == "family":
+        members = [{
+            "id": m["id"], "title": m["title"], "kind": m.get("kind"),
+            "size": m.get("size"), "page_count": m.get("page_count"),
+            "ext": m.get("ext"), "created_at": m.get("created_at"),
+        } for m in share.members_of(dict(row))]
+
     return out({
         "token": token,
         "exists": True,
+        "scope": scope,
+        "family": row.get("family") or "",
         "expired": share.is_expired(row),
         "has_password": bool(row["password_hash"]),
         "max_downloads": row["max_downloads"],
         "downloads": row["downloads"],
+        "views": row.get("views") or 0,
         "note": row["note"],
         "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
         "permanent": row["expires_at"] is None,
@@ -1488,6 +1961,8 @@ def share_info(token: str):
             "size": doc["size"], "page_count": doc["page_count"],
             "ext": doc["ext"], "created_at": doc["created_at"],
         } if doc else None,
+        "members": members,
+        "member_count": len(members) if members else (1 if doc else 0),
     })
 
 
@@ -1508,12 +1983,14 @@ def share_verify(token: str, payload: dict = Body(default={})):
 
 
 @app.get("/api/s/{token}/download")
-def share_download(token: str, password: str = Query("")):
+def share_download(token: str, request: Request, password: str = Query("")):
     """无密码分享可直接跳转下载。"""
     row, err = share.check_access(token, password)
     if err:
         raise HTTPException(403 if "密码" in err else 410, err)
     share.tally(token)
+    share.record_visit(row, ip=_client_ip(request),
+                       ua=(request.headers.get("user-agent") or "")[:200], action="download")
     try:
         return RedirectResponse(share.download_url(row), status_code=302)
     except Exception as e:

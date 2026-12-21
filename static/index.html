@@ -133,10 +133,10 @@
         <svg width="16" height="16" aria-hidden="true"><use href="#i-user"/></svg>
         <span>账号设置</span>
       </button>
-      <button class="side-action" id="btnAdmin" title="用户与权限" hidden>
+      <a class="side-action" id="btnAdmin" href="__PREFIX__/admin" title="系统管理" hidden>
         <svg width="16" height="16" aria-hidden="true"><use href="#i-shield"/></svg>
-        <span>用户管理</span>
-      </button>
+        <span>系统管理</span>
+      </a>
       <button class="side-action" id="btnLogout" title="退出登录 / Sign out">
         <svg width="16" height="16" aria-hidden="true"><use href="#i-logout"/></svg>
         <span>退出登录</span>
@@ -273,7 +273,13 @@
       </button>
     </div>
     <div class="agent-body">
-      <p class="agent-lead">把下面这段提示词复制给你的智能体（Claude、ChatGPT、Cursor、自建 Agent 都行），它就能检索并下载这份文档库里的文件。</p>
+      <div class="agent-block">
+        <div class="agent-block-head">
+          <span>我的令牌</span>
+          <button class="btn sm primary" id="btnNewTokenQuick">生成令牌</button>
+        </div>
+        <div class="agent-tokens" id="agentTokens"><p class="loadline">加载中…</p></div>
+      </div>
 
       <div class="agent-block">
         <div class="agent-block-head">
@@ -316,28 +322,6 @@
     <svg width="46" height="46" aria-hidden="true"><use href="#i-upload"/></svg>
     <p class="dz-title">松手即入库</p>
     <p class="dz-hint">PDF · Word · PPT · Excel · 图片 · 文本</p>
-  </div>
-</div>
-
-<!-- 用户管理抽屉 -->
-<div class="sheet-wrap" id="adminSheet" hidden>
-  <div class="sheet-backdrop" data-close="1"></div>
-  <div class="sheet wide">
-    <div class="sheet-head">
-      <h2>用户与权限</h2>
-      <button class="iconbtn" data-close="1" aria-label="关闭">
-        <svg width="18" height="18" aria-hidden="true"><use href="#i-x"/></svg>
-      </button>
-    </div>
-    <div class="admin-body">
-      <div class="admin-bar">
-        <button class="btn primary sm" id="btnNewUser">
-          <svg width="14" height="14" aria-hidden="true"><use href="#i-plus"/></svg>
-          <span>新建用户</span>
-        </button>
-      </div>
-      <div class="user-list" id="userList"><p class="loadline">加载中…</p></div>
-    </div>
   </div>
 </div>
 

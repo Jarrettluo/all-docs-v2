@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-prefix="__PREFIX__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#faf8f3">
+<meta name="robots" content="noindex, nofollow">
+<title>系统管理 · 全文档</title>
+<link rel="stylesheet" href="__PREFIX__/static/app.css">
+<link rel="stylesheet" href="__PREFIX__/static/admin.css">
+</head>
+<body class="adm">
+
+<header class="adm-top">
+  <div class="adm-top-in">
+    <a class="adm-brand" href="__PREFIX__/">
+      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><path d="M6 5.5h13.2c2 0 3.3.5 4.3 1.5 1 1 1.5 2.3 1.5 4.3v15.2H10.8c-2 0-3.3-.5-4.3-1.5-1-1-1.5-2.3-1.5-4.3V5.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 5.5v20M11 15h14" stroke="currentColor" stroke-width="1.2" opacity=".45"/></svg>
+      <span>全文档</span>
+    </a>
+    <span class="adm-sep">/</span>
+    <h1 class="adm-title">系统管理</h1>
+    <div class="adm-top-right">
+      <span class="adm-me" id="admMe"></span>
+      <a class="adm-back" href="__PREFIX__/" title="返回书架">
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.8 7.6 12l7.4 7.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>返回</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<nav class="adm-tabs" id="admTabs" role="tablist">
+  <button class="adm-tab on" data-tab="stats" role="tab">统计</button>
+  <button class="adm-tab" data-tab="docs" role="tab">文档</button>
+  <button class="adm-tab" data-tab="audit" role="tab">审计</button>
+  <button class="adm-tab" data-tab="shares" role="tab">分享</button>
+  <button class="adm-tab" data-tab="users" role="tab">用户</button>
+  <button class="adm-tab" data-tab="tokens" role="tab">令牌</button>
+</nav>
+
+<main class="adm-main">
+
+  <!-- ============ 统计 ============ -->
+  <section class="adm-panel" id="panel-stats">
+    <div class="adm-cards" id="statCards"></div>
+    <div class="adm-cols">
+      <div class="adm-box">
+        <h2 class="adm-h2">按类型</h2>
+        <div class="adm-bars" id="statKinds"></div>
+      </div>
+      <div class="adm-box">
+        <h2 class="adm-h2">解析状态</h2>
+        <div class="adm-bars" id="statStatus"></div>
+      </div>
+    </div>
+    <div class="adm-cols">
+      <div class="adm-box">
+        <h2 class="adm-h2">专题容量前 20</h2>
+        <div class="adm-table-wrap">
+          <table class="adm-table">
+            <thead><tr><th>专题</th><th class="num">份数</th><th class="num">占用</th></tr></thead>
+            <tbody id="statFamilies"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="adm-box">
+        <h2 class="adm-h2">最大的文档</h2>
+        <div class="adm-table-wrap">
+          <table class="adm-table">
+            <thead><tr><th>标题</th><th class="num">大小</th><th class="num">页数</th></tr></thead>
+            <tbody id="statTopDocs"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="adm-box" id="statFailedBox" hidden>
+      <h2 class="adm-h2">解析失败 <span class="adm-hint-inline">点标题可直接去文档页重试</span></h2>
+      <div class="adm-table-wrap">
+        <table class="adm-table">
+          <thead><tr><th>标题</th><th>原因</th></tr></thead>
+          <tbody id="statFailed"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 文档 ============ -->
+  <section class="adm-panel" id="panel-docs" hidden>
+    <div class="adm-toolbar">
+      <input class="adm-input" id="docQ" type="search" placeholder="搜标题 / 专题 / 标准号" autocomplete="off">
+      <select class="adm-select" id="docKind"><option value="">全部类型</option></select>
+      <select class="adm-select" id="docStatus"><option value="">全部状态</option></select>
+      <select class="adm-select" id="docOcr">
+        <option value="">OCR 不限</option>
+        <option value="1">仅 OCR</option>
+        <option value="0">非 OCR</option>
+      </select>
+      <select class="adm-select" id="docSort">
+        <option value="new">最新</option>
+        <option value="old">最早</option>
+        <option value="size">最大</option>
+        <option value="pages">页数</option>
+        <option value="title">标题</option>
+      </select>
+      <div class="adm-spacer"></div>
+      <span class="adm-count" id="docCount"></span>
+    </div>
+    <div class="adm-table-wrap adm-grow">
+      <table class="adm-table adm-table-docs">
+        <thead>
+          <tr>
+            <th class="col-title">标题</th>
+            <th class="col-kind">类型</th>
+            <th class="col-family">专题</th>
+            <th class="col-owner">上传者</th>
+            <th class="col-status">状态</th>
+            <th class="col-size num">大小</th>
+            <th class="col-pages num">页数</th>
+            <th class="col-time">入库</th>
+            <th class="col-act"></th>
+          </tr>
+        </thead>
+        <tbody id="docRows"></tbody>
+      </table>
+    </div>
+    <div class="adm-pager">
+      <button class="adm-btn" id="docPrev">上一页</button>
+      <span id="docPageInfo"></span>
+      <button class="adm-btn" id="docNext">下一页</button>
+    </div>
+  </section>
+
+  <!-- ============ 审计 ============ -->
+  <section class="adm-panel" id="panel-audit" hidden>
+    <div class="adm-toolbar">
+      <input class="adm-input" id="audQ" type="search" placeholder="搜用户 / 对象 / 详情" autocomplete="off">
+      <select class="adm-select" id="audAction"><option value="">全部动作</option></select>
+      <select class="adm-select" id="audDays">
+        <option value="">全部时间</option>
+        <option value="1">最近 1 天</option>
+        <option value="7" selected>最近 7 天</option>
+        <option value="30">最近 30 天</option>
+        <option value="90">最近 90 天</option>
+      </select>
+      <div class="adm-spacer"></div>
+      <div class="adm-audit-stat" id="audStat"></div>
+    </div>
+    <div class="adm-table-wrap adm-grow">
+      <table class="adm-table">
+        <thead><tr>
+          <th class="col-time">时间</th><th class="col-user">用户</th><th class="col-kind">动作</th>
+          <th class="col-title">对象</th><th class="col-ip">IP</th><th>详情</th>
+        </tr></thead>
+        <tbody id="audRows"></tbody>
+      </table>
+    </div>
+    <div class="adm-pager">
+      <button class="adm-btn" id="audPrev">上一页</button>
+      <span id="audPageInfo"></span>
+      <button class="adm-btn" id="audNext">下一页</button>
+    </div>
+  </section>
+
+  <!-- ============ 分享 ============ -->
+  <section class="adm-panel" id="panel-shares" hidden>
+    <div class="adm-toolbar">
+      <span class="adm-count" id="shareCount"></span>
+      <div class="adm-spacer"></div>
+    </div>
+    <div class="adm-table-wrap adm-grow">
+      <table class="adm-table">
+        <thead><tr>
+          <th class="col-title">对象</th><th class="col-kind">范围</th>
+          <th class="col-status">状态</th><th class="num">浏览</th><th class="num">下载</th>
+          <th class="col-time">过期时间</th><th class="col-act"></th>
+        </tr></thead>
+        <tbody id="shareRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ 用户 ============ -->
+  <section class="adm-panel" id="panel-users" hidden>
+    <div class="adm-toolbar">
+      <span class="adm-count" id="userCount"></span>
+      <div class="adm-spacer"></div>
+      <button class="adm-btn primary" id="btnNewUser">新建用户</button>
+    </div>
+    <div id="userCards" class="adm-usergrid"></div>
+  </section>
+
+  <!-- ============ 令牌 ============ -->
+  <section class="adm-panel" id="panel-tokens" hidden>
+    <div class="adm-toolbar">
+      <span class="adm-count" id="tokenCount"></span>
+      <div class="adm-spacer"></div>
+      <button class="adm-btn primary" id="btnNewToken">签发令牌</button>
+    </div>
+    <div class="adm-note-line">
+      令牌用于智能体（AI）调用接口。默认有效期 90 天，过期需重新签发；可随时吊销。
+    </div>
+    <div class="adm-table-wrap">
+      <table class="adm-table">
+        <thead><tr>
+          <th>名称</th><th class="col-user">用户</th><th class="col-status">状态</th>
+          <th class="num">调用次数</th><th class="col-time">最近使用</th>
+          <th class="col-time">过期时间</th><th class="col-act"></th>
+        </tr></thead>
+        <tbody id="tokenRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<!-- 通用抽屉（文档编辑 / 用户编辑 / 令牌签发 / 访问记录） -->
+<div class="adm-drawer-wrap" id="drawerWrap" hidden>
+  <div class="adm-drawer-backdrop" data-close="1"></div>
+  <aside class="adm-drawer" id="drawer">
+    <div class="adm-drawer-head">
+      <h2 id="drawerTitle">详情</h2>
+      <button class="adm-iconbtn" data-close="1" aria-label="关闭">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 6.4 11.2 11.2M17.6 6.4 6.4 17.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="adm-drawer-body" id="drawerBody"></div>
+  </aside>
+</div>
+
+<div class="adm-toast" id="admToast" role="status" aria-live="polite"></div>
+
+<script src="__PREFIX__/static/js/admin.js"></script>
+</body>
+</html>

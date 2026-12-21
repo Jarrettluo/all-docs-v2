@@ -1548,3 +1548,28 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
     font-size: 16px;
   }
 }
+
+/* ---------- 接入 AI：我的令牌 ---------- */
+.agent-tokens { display: flex; flex-direction: column; gap: 8px; }
+.agent-token {
+  border: 1px solid var(--line-2); border-radius: 9px;
+  background: var(--paper-2); padding: 10px 12px;
+}
+.agent-token.dead, .agent-token.off { opacity: .62; }
+.agent-token.new { border-color: var(--cinnabar); background: var(--cinnabar-wash); }
+.at-top { display: flex; align-items: baseline; gap: 8px; }
+.at-name { font-size: 13px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.at-state { font-size: 10.5px; color: var(--ink-4); flex: 0 0 auto;
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 8px; }
+.agent-token.on .at-state { color: var(--jade); border-color: transparent;
+  background: color-mix(in srgb, var(--jade) 12%, transparent); }
+.agent-token.warn .at-state { color: #9a6b1f; border-color: transparent; background: #fdf3e3; }
+.agent-token.dead .at-state { color: #b3261e; border-color: transparent; background: #fdecea; }
+.at-meta { font-size: 11px; color: var(--ink-4); font-family: var(--mono); margin-top: 5px; }
+.at-token {
+  font-family: var(--mono); font-size: 12px; color: var(--ink);
+  word-break: break-all; line-height: 1.7; margin: 9px 0 6px;
+}
+.at-warn { font-size: 11.5px; color: #b3261e; line-height: 1.6; }
+.at-act { display: flex; gap: 7px; margin-top: 9px; }

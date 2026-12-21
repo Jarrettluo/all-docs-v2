@@ -265,6 +265,7 @@
     function open() {
       sheet.hidden = false;
       loadPrompt();
+      loadTokens();
       loadCalls();
     }
     function close() { sheet.hidden = true; }
@@ -352,6 +353,102 @@
         catch (e) { toast('复制失败，请长按提示词手动选择'); }
         document.body.removeChild(ta);
       }
+    });
+
+    // ---- 我的令牌：一人一 token，带有效期，可在系统管理里统一查看 ----
+    function loadTokens() {
+      var box = $('#agentTokens');
+      if (!box) return;
+      api('/agent/tokens').then(function (r) {
+        var items = r.items || [];
+        if (!items.length) {
+          box.innerHTML = '<p class="agent-empty">还没有令牌。生成一个后填进智能体即可调用。</p>';
+          return;
+        }
+        box.innerHTML = items.map(function (t) {
+          var st, cls;
+          if (!t.enabled) { st = '已停用'; cls = 'off'; }
+          else if (t.expired) { st = '已过期'; cls = 'dead'; }
+          else {
+            var days = t.permanent ? null
+              : Math.ceil((new Date(t.expires_at) - Date.now()) / 86400000);
+            st = days === null ? '永久' : (days <= 7 ? '剩 ' + days + ' 天' : '有效');
+            cls = days !== null && days <= 7 ? 'warn' : 'on';
+          }
+          return '<div class="agent-token ' + cls + '">' +
+            '<div class="at-top">' +
+              '<span class="at-name">' + esc(t.name || '未命名') + '</span>' +
+              '<span class="at-state">' + esc(st) + '</span>' +
+            '</div>' +
+            '<div class="at-meta">' +
+              (t.permanent ? '永久有效' : '过期 ' + esc((t.expires_at || '').slice(0, 10))) +
+              ' · 调用 ' + (t.use_count || 0) + ' 次' +
+              (t.last_used ? ' · 最近 ' + esc(t.last_used.slice(5, 16)) : '') +
+            '</div>' +
+            '<div class="at-act">' +
+              '<button class="btn tiny" data-ttoggle="' + esc(t.id) + '" data-on="' +
+                (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button>' +
+              '<button class="btn tiny danger" data-trevoke="' + esc(t.id) + '">吊销</button>' +
+            '</div></div>';
+        }).join('');
+
+        $$('#agentTokens [data-ttoggle]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var on = b.getAttribute('data-on') === '1';
+            post('/agent/tokens/' + b.getAttribute('data-ttoggle') + '/toggle',
+              { enabled: !on }).then(function () {
+              toast(on ? '已停用' : '已启用');
+              loadTokens();
+            }).catch(function (e) { toast(e.message); });
+          });
+        });
+        $$('#agentTokens [data-trevoke]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            if (!confirm('吊销这个令牌？使用它的智能体会立即失效。')) return;
+            del('/agent/tokens/' + b.getAttribute('data-trevoke')).then(function () {
+              toast('已吊销');
+              loadTokens();
+            }).catch(function (e) { toast(e.message); });
+          });
+        });
+      }).catch(function (e) {
+        box.innerHTML = '<p class="agent-empty">加载失败：' + esc(e.message) + '</p>';
+      });
+    }
+
+    // 生成令牌：默认 90 天，明文只显示这一次
+    $('#btnNewTokenQuick').addEventListener('click', function () {
+      var name = prompt('给这个令牌起个名字（便于区分用途）',
+        (me && (me.nickname || me.username) || '') + ' 的 agent');
+      if (name === null) return;
+      post('/agent/tokens', { name: name || '', days: 90 }).then(function (r) {
+        var exp = r.permanent ? '永久有效' : '有效期至 ' + (r.expires_at || '').slice(0, 10);
+        var box = $('#agentTokens');
+        box.innerHTML = '<div class="agent-token new">' +
+          '<div class="at-top"><span class="at-name">' + esc(r.name || '新令牌') + '</span>' +
+          '<span class="at-state">' + esc(exp) + '</span></div>' +
+          '<div class="at-token">' + esc(r.token) + '</div>' +
+          '<div class="at-warn">只显示这一次，请立刻复制保存。</div>' +
+          '<div class="at-act">' +
+            '<button class="btn tiny" id="tkCopy">复制</button>' +
+            '<button class="btn tiny" id="tkDone">完成</button>' +
+          '</div></div>';
+        $('#tkCopy').addEventListener('click', function () {
+          var v = r.token;
+          var done = function () { toast('已复制'); };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(v).then(done).catch(fb);
+          } else fb();
+          function fb() {
+            var ta = document.createElement('textarea');
+            ta.value = v; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); done(); } catch (e) { toast('请手动复制'); }
+            document.body.removeChild(ta);
+          }
+        });
+        $('#tkDone').addEventListener('click', loadTokens);
+      }).catch(function (e) { toast(e.message); });
     });
 
     $('#btnClearCalls').addEventListener('click', function () {
@@ -1602,211 +1699,6 @@
     });
   }
 
-  // ---------- 用户管理（管理员） ----------
-  var userMeta = null;
-
-  function initAdmin() {
-    var sheet = $('#adminSheet');
-    if (!sheet) return;
-
-    function open() {
-      closeSidebar();   // 手机端先收起侧栏抽屉，避免两层浮层叠在一起
-      sheet.hidden = false;
-      loadUsers();
-    }
-    function close() { sheet.hidden = true; }
-
-    var btn = $('#btnAdmin');
-    if (btn) btn.addEventListener('click', open);
-    $$('[data-close]', sheet).forEach(function (el) { el.addEventListener('click', close); });
-    sheet.addEventListener('click', function (e) {
-      if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
-    });
-
-    $('#btnNewUser').addEventListener('click', function () {
-      showCreateForm();
-    });
-
-    function loadUsers() {
-      var p = userMeta ? Promise.resolve(userMeta) : api('/users/meta').then(function (m) {
-        userMeta = m;
-        window.__PERM_LABEL = m.perm_labels || {};
-        return m;
-      });
-      p.then(function (m) {
-        return api('/users').then(function (r) { return { m: m, r: r }; });
-      }).then(function (x) {
-        renderUsers(x.r.items, x.r.self_id, x.m);
-      }).catch(function (e) {
-        $('#userList').innerHTML = '<p class="loadline">加载失败：' + esc(e.message) + '</p>';
-      });
-    }
-
-    function renderUsers(items, selfId, m) {
-      var permLabel = m.perm_labels || {};
-      var roleLabel = {};
-      (m.roles || []).forEach(function (r) { roleLabel[r.key] = r.label; });
-
-      var html = items.map(function (u) {
-        var isSelf = u.id === selfId;
-        var chips = m.all_perms.map(function (p) {
-          var on = (u.perms || []).indexOf(p) >= 0;
-          return '<span class="perm-chip' + (on ? ' on' : '') + '">' +
-            esc(permLabel[p] || p) + '</span>';
-        }).join('');
-        var badges = '<span class="user-badge' + (u.role === 'admin' ? ' admin' : '') + '">' +
-          esc(roleLabel[u.role] || u.role_label || u.role) + '</span>';
-        if (!u.enabled) badges += '<span class="user-badge off">已停用</span>';
-        if (u.own_perms && u.own_perms.length) badges += '<span class="user-badge">自定义权限</span>';
-
-        var hasNick = u.nickname && u.nickname !== u.username;
-        return '<div class="user-card' + (u.enabled ? '' : ' off') + '" data-uid="' + esc(u.id) + '">' +
-          '<div class="user-card-head">' +
-            '<span class="user-name">' + esc(hasNick ? u.nickname : u.username) + '</span>' +
-            (hasNick ? '<span class="user-acct">' + esc(u.username) + '</span>' : '') +
-            (isSelf ? '<span class="user-self">我</span>' : '') +
-            badges +
-          '</div>' +
-          '<div class="user-meta">创建 ' + esc((u.created_at || '').slice(0, 10)) +
-            ' · 上次登录 ' + esc(u.last_login || '—') + '</div>' +
-          '<div class="user-perms">' + chips + '</div>' +
-          '<div class="user-actions">' +
-            '<button class="btn tiny" data-act="edit">编辑</button>' +
-            '<button class="btn tiny" data-act="toggle">' + (u.enabled ? '停用' : '启用') + '</button>' +
-            (isSelf ? '' : '<button class="btn tiny danger" data-act="del">删除</button>') +
-          '</div>' +
-        '</div>';
-      }).join('');
-
-      $('#userList').innerHTML = html || '<p class="loadline">还没有用户</p>';
-
-      $$('#userList .user-card').forEach(function (card) {
-        var uid = card.getAttribute('data-uid');
-        var u = items.filter(function (x) { return x.id === uid; })[0];
-        card.addEventListener('click', function (e) {
-          var b = e.target.closest('[data-act]');
-          if (!b) return;
-          var act = b.getAttribute('data-act');
-          if (act === 'edit') showEditForm(card, u, m);
-          else if (act === 'toggle') {
-            post('/users/' + uid + '/update', { enabled: !u.enabled })
-              .then(function () { toast(u.enabled ? '已停用' : '已启用'); loadUsers(); })
-              .catch(function (e2) { toast(e2.message); });
-          } else if (act === 'del') {
-            if (!confirm('删除用户「' + u.username + '」？\n他上传的文档会保留，但不再有归属人。')) return;
-            del('/users/' + uid)
-              .then(function () { toast('已删除'); loadUsers(); })
-              .catch(function (e2) { toast(e2.message); });
-          }
-        });
-      });
-    }
-
-    // 新建用户
-    function showCreateForm() {
-      var m = userMeta;
-      if (!m) return;
-      var roleOpts = m.roles.map(function (r) {
-        return '<option value="' + esc(r.key) + '"' +
-          (r.key === m.default_role ? ' selected' : '') + '>' + esc(r.label) + '</option>';
-      }).join('');
-      var box = document.createElement('div');
-      box.className = 'user-card';
-      box.innerHTML =
-        '<div class="user-name">新建用户</div>' +
-        '<div class="user-edit">' +
-          '<div class="ue-row"><label>账号</label>' +
-            '<input class="ue-input" id="nuName" placeholder="手机号或邮箱" autocomplete="off"></div>' +
-          '<div class="ue-row"><label>昵称</label>' +
-            '<input class="ue-input" id="nuNick" placeholder="选填，留空则显示账号" maxlength="40" autocomplete="off"></div>' +
-          '<div class="ue-row"><label>密码</label>' +
-            '<input class="ue-input" id="nuPw" type="password" placeholder="至少 ' +
-            m.min_password + ' 位" autocomplete="new-password"></div>' +
-          '<div class="ue-row"><label>角色</label>' +
-            '<select class="ue-select" id="nuRole">' + roleOpts + '</select></div>' +
-          '<div class="ue-row">' +
-            '<button class="btn tiny" id="nuCancel">取消</button>' +
-            '<button class="btn tiny danger" id="nuSave">创建</button>' +
-          '</div>' +
-        '</div>';
-      $('#userList').insertBefore(box, $('#userList').firstChild);
-      $('#nuName').focus();
-      $('#nuCancel').addEventListener('click', function () { box.remove(); });
-      $('#nuSave').addEventListener('click', function () {
-        var body = {
-          username: $('#nuName').value.trim(),
-          nickname: $('#nuNick').value.trim(),
-          password: $('#nuPw').value,
-          role: $('#nuRole').value,
-        };
-        post('/users', body).then(function () {
-          toast('已创建 ' + body.username);
-          loadUsers();
-        }).catch(function (e) { toast(e.message); });
-      });
-    }
-
-    // 编辑用户（角色 + 自定义权限 + 重置密码）
-    function showEditForm(card, u, m) {
-      var exist = $('.user-edit', card);
-      if (exist) { exist.parentNode.removeChild(exist); return; }
-
-      var roleOpts = m.roles.map(function (r) {
-        return '<option value="' + esc(r.key) + '"' +
-          (r.key === u.role ? ' selected' : '') + '>' + esc(r.label) + '</option>';
-      }).join('');
-      var permBoxes = m.all_perms.map(function (p) {
-        var on = (u.perms || []).indexOf(p) >= 0;
-        return '<label class="ue-perm' + (on ? ' on' : '') + '" title="' +
-          esc(m.perm_desc[p] || '') + '">' +
-          '<input type="checkbox" value="' + esc(p) + '"' + (on ? ' checked' : '') + '>' +
-          esc(m.perm_labels[p] || p) + '</label>';
-      }).join('');
-
-      var div = document.createElement('div');
-      div.className = 'user-edit';
-      div.innerHTML =
-        '<div class="ue-row"><label>昵称</label>' +
-          '<input class="ue-input" id="euNick" placeholder="选填，留空则显示账号" maxlength="40" ' +
-          'value="' + esc(u.nickname || '') + '" autocomplete="off"></div>' +
-        '<div class="ue-row"><label>角色</label>' +
-          '<select class="ue-select" id="euRole">' + roleOpts + '</select></div>' +
-        '<div class="ue-row" style="align-items:flex-start"><label>权限</label>' +
-          '<div class="ue-perms">' + permBoxes + '</div></div>' +
-        '<div class="ue-row"><label>重置密码</label>' +
-          '<input class="ue-input" id="euPw" type="password" placeholder="留空则不修改" autocomplete="new-password"></div>' +
-        '<div class="ue-row">' +
-          '<button class="btn tiny" id="euCancel">取消</button>' +
-          '<button class="btn tiny danger" id="euSave">保存</button>' +
-        '</div>';
-      card.appendChild(div);
-
-      $$('.ue-perm input', div).forEach(function (cb) {
-        cb.addEventListener('change', function () {
-          cb.parentNode.classList.toggle('on', cb.checked);
-        });
-      });
-      $('#euCancel').addEventListener('click', function () { div.remove(); });
-      $('#euSave').addEventListener('click', function () {
-        var checked = $$('.ue-perm input', div).filter(function (c) { return c.checked; })
-          .map(function (c) { return c.value; });
-        var body = { role: $('#euRole').value, nickname: $('#euNick').value.trim() };
-        // 与角色预设一致就存空（跟随角色），否则存明确清单
-        var preset = (m.roles.filter(function (r) { return r.key === body.role; })[0] || {}).perms || [];
-        var same = preset.length === checked.length && preset.every(function (p) {
-          return checked.indexOf(p) >= 0;
-        });
-        body.perms = same ? null : checked;
-        var np = $('#euPw').value;
-        if (np) body.password = np;
-        post('/users/' + u.id + '/update', body).then(function () {
-          toast('已保存');
-          loadUsers();
-        }).catch(function (e) { toast(e.message); });
-      });
-    }
-  }
-
   // ---------- 事件 ----------
   function bind() {
     var timer = null;
@@ -2171,7 +2063,6 @@
     initUpload();
     initAgent();
     initAccount();
-    initAdmin();
     loadMe();
     bind();
 
