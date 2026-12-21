@@ -60,6 +60,9 @@
     <button class="rd-icon" id="btnToc" title="展开 / 收起侧边信息" aria-label="展开或收起侧边信息" aria-controls="rdSide" aria-expanded="true">
       <svg viewBox="0 0 24 24" width="19" height="19"><path d="M5 7h14M5 12h14M5 17h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
     </button>
+    <button class="rd-icon" id="btnPlay" title="全屏演示（只显示页面）" aria-label="全屏演示">
+      <svg viewBox="0 0 24 24" width="19" height="19"><rect x="3.6" y="4.6" width="16.8" height="14.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 9.1v5.8l4.6-2.9-4.6-2.9Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+    </button>
     <button class="rd-icon" id="btnMode" title="切换阅读模式" aria-label="切换阅读模式">
       <svg viewBox="0 0 24 24" width="19" height="19"><rect x="4" y="4" width="7" height="16" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13 14h7M13 17.5h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
@@ -147,6 +150,13 @@
       <button data-th="light">纸白</button><button data-th="sepia">米黄</button><button data-th="dark">夜读</button>
     </div>
   </div>
+</div>
+
+<!-- 全屏演示层：只显示页面，键盘翻页 -->
+<div class="present-layer" id="presentLayer" hidden>
+  <canvas id="presentCanvas"></canvas>
+  <div class="present-hint" id="presentHint"></div>
+  <div class="present-pno" id="presentPno"></div>
 </div>
 
 <!-- 原文模式缩放条 -->

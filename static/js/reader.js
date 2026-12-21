@@ -1011,6 +1011,174 @@
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  // ---------- 全屏演示 ----------
+  // 只显示当前页，翻页交给键盘；点击一次给出 1 秒操作提示。
+  // 不复用正文的 .orig-page 虚拟滚动：演示态要独立画布、独立页码，
+  // 退出后正文原样还在。
+  var PRES = { on: false, page: 1, total: 0, rendering: false, want: 0, hintTimer: null, movingTimer: null };
+
+  function presentSupported() {
+    return !!(doc && doc.page_count && (doc.ext === 'pdf' || isOfficeExt(doc.ext)));
+  }
+
+  function presentEnter() {
+    if (!presentSupported() || !PDF.doc) {
+      toast('该文档暂不支持全屏演示');
+      return;
+    }
+    PRES.on = true;
+    PRES.total = PDF.total || doc.page_count || 1;
+    PRES.page = Math.min(PRES.total, Math.max(1, curPage || 1));
+
+    var layer = $('#presentLayer');
+    layer.hidden = false;
+    document.body.classList.add('presenting');
+
+    // 真·全屏（浏览器允许时）；被拒绝也只留覆盖层，不影响使用
+    var el = document.documentElement;
+    var req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (req) {
+      try { req.call(el).catch(function () {}); } catch (e) {}
+    }
+
+    presentRender().then(function () { presentHint('← → 或空格翻页 · Esc 退出'); });
+    presBindKeys(true);
+  }
+
+  function presentExit() {
+    if (!PRES.on) return;
+    PRES.on = false;
+    presBindKeys(false);
+    var layer = $('#presentLayer');
+    if (layer) layer.hidden = true;
+    document.body.classList.remove('presenting');
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      var ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (ex) { try { ex.call(document).catch(function () {}); } catch (e) {} }
+    }
+    // 回到正文时对齐到演示停留的那一页
+    curPage = PRES.page;
+    if (mode === 'original') scrollToPage(PRES.page);
+    updatePos();
+  }
+
+  function presentGo(delta) {
+    if (!PRES.on) return;
+    var next = Math.min(PRES.total, Math.max(1, PRES.page + delta));
+    if (next === PRES.page) return;
+    PRES.page = next;
+    presentRender();
+    presentMoving();
+  }
+
+  // 把当前页按「适应屏幕」画到演示画布上
+  function presentRender() {
+    var pno = PRES.page;
+    PRES.want = pno;
+    if (PRES.rendering) return Promise.resolve();
+    PRES.rendering = true;
+    return PDF.doc.getPage(pno).then(function (page) {
+      var vw = window.innerWidth, vh = window.innerHeight;
+      var base = page.getViewport({ scale: 1 });
+      // 留一点边距，页面不顶到屏幕边缘
+      var fit = Math.min((vw - 24) / base.width, (vh - 24) / base.height);
+      var vp = page.getViewport({ scale: fit });
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      var canvas = $('#presentCanvas');
+      canvas.width = Math.floor(vp.width * dpr);
+      canvas.height = Math.floor(vp.height * dpr);
+      canvas.style.width = Math.round(vp.width) + 'px';
+      canvas.style.height = Math.round(vp.height) + 'px';
+
+      var ctx = canvas.getContext('2d', { alpha: false });
+      return page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null
+      }).promise;
+    }).then(function () {
+      PRES.rendering = false;
+      // 渲染期间又翻页了 → 补画最新的那页
+      if (PRES.want !== PRES.page) return presentRender();
+      var pno2 = $('#presentPno');
+      if (pno2) pno2.textContent = PRES.page + ' / ' + PRES.total;
+    }).catch(function (e) {
+      PRES.rendering = false;
+      if (window.console) console.warn('present render failed', e && e.message);
+    });
+  }
+
+  function presentHint(text) {
+    var h = $('#presentHint');
+    if (!h) return;
+    h.textContent = text;
+    h.classList.add('show');
+    clearTimeout(PRES.hintTimer);
+    PRES.hintTimer = setTimeout(function () { h.classList.remove('show'); }, 1000);
+  }
+
+  // 翻页时短暂显示页码
+  function presentMoving() {
+    var layer = $('#presentLayer');
+    if (!layer) return;
+    layer.classList.add('moving');
+    clearTimeout(PRES.movingTimer);
+    PRES.movingTimer = setTimeout(function () { layer.classList.remove('moving'); }, 1400);
+  }
+
+  function presOnKey(e) {
+    if (!PRES.on) return;
+    var k = e.key;
+    if (k === 'Escape') { e.preventDefault(); presentExit(); return; }
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ' || k === 'Enter') {
+      e.preventDefault(); presentGo(1); return;
+    }
+    if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'Backspace') {
+      e.preventDefault(); presentGo(-1); return;
+    }
+    if (k === 'Home') { e.preventDefault(); PRES.page = 1; presentRender(); presentMoving(); return; }
+    if (k === 'End') { e.preventDefault(); PRES.page = PRES.total; presentRender(); presentMoving(); return; }
+  }
+
+  function presBindKeys(on) {
+    if (on) document.addEventListener('keydown', presOnKey, true);
+    else document.removeEventListener('keydown', presOnKey, true);
+  }
+
+  function bindPresent() {
+    var btn = $('#btnPlay');
+    if (btn) btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      presentEnter();
+    });
+    var layer = $('#presentLayer');
+    if (layer) {
+      // 单击 → 1 秒提示（不退出；退出只认 Esc）
+      layer.addEventListener('click', function () {
+        presentHint('← → 或空格翻页 · Esc 退出');
+      });
+      // 双击/双指之类不做额外处理，避免误触
+      layer.addEventListener('dblclick', function (e) { e.preventDefault(); });
+      // 滚轮也能翻页，演示时更顺手
+      var wheelLock = 0;
+      layer.addEventListener('wheel', function (e) {
+        e.preventDefault();
+        var now = Date.now();
+        if (now - wheelLock < 260) return;
+        wheelLock = now;
+        presentGo(e.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
+    }
+    // 用户按浏览器自身的退出全屏（或切走标签）时要同步收掉覆盖层
+    document.addEventListener('fullscreenchange', function () {
+      if (!document.fullscreenElement && PRES.on) presentExit();
+    });
+    document.addEventListener('webkitfullscreenchange', function () {
+      if (!document.webkitFullscreenElement && PRES.on) presentExit();
+    });
+  }
+
   // ---------- 沉浸式 / 自动隐藏 UI ----------
   var lastY = 0, hideTimer = null;
   var isMobile = window.matchMedia('(max-width: 820px)').matches;
@@ -1207,6 +1375,7 @@
   }
 
   function bind() {
+    bindPresent();
     lastMobile = window.matchMedia('(max-width: 820px)').matches;
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
