@@ -1,153 +1,296 @@
-# 全文档 v2 · 课件与文档库
+<div align="center">
 
-> 把成套的课件、专利、标准收进一处，中文全文检索精确到页，进入沉浸式阅读。
+# 全文档 v2 · All Docs v2
 
-这是从 `Jarrettluo/all-docs` 的 `v2/` 目录独立出来的仓库（原版 Spring Boot + Vue2 + ES 四件套仍在旧仓库，不再维护）。
-**后端 Python FastAPI，前端原生 HTML/CSS/JS（无框架、无构建、无 npm）**，用单进程栈替掉「MySQL + Redis + ES + MinIO」，解决部署重、检索易挂、移动端不可用的问题。
+**把成套课件、标准、专利、白皮书收进一处 —— 中文全文检索精确到页，进入沉浸式阅读。**
 
-线上地址：**http://alldocs.tech/docs/**（另可用 https://alldocs.tech:7009/docs/）
+FastAPI + PostgreSQL 全文检索 + 原生 HTML/CSS/JS（零构建、零 npm、零打包器）
 
-## 独立部署
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![No Build Step](https://img.shields.io/badge/frontend-no%20build%20step-brightgreen)]()
 
-```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
-export VAULT_DATA=/path/to/data   # 数据目录：vault.db + files/ + thumbs/
-./run.sh                          # 默认 127.0.0.1:7020
-```
+</div>
 
-systemd 单元见 `deploy/alldocs-v2.service`；nginx 反代到 `/docs/` 时会传 `X-Forwarded-Prefix`，前端自动适配前缀。
+![书架](docs/screenshots/02-shelf.png)
 
 ---
 
-## 为什么重写
+## 这是什么
 
-| 痛点（v1） | v2 的做法 |
-|---|---|
-| 依赖 MySQL + Redis + ES + MinIO 四件套，任一挂掉检索就废 | SQLite 单文件（FTS5 全文索引），零外部依赖 |
-| 中文检索依赖 IK 分词插件，版本对不上就建不了索引 | jieba 切词 + 汉字二元组混合召回，短词长词都能命中 |
-| 前端 Vue2 + ViewUI，手机上基本没法用 | 原生 HTML/CSS/JS，移动端/平板专门适配 |
-| 只能一份份上传，成套课件难管理 | 专题自动归组 + 合集 + 批量导入工具 |
-| 预览靠第三方组件，PDF 体验差 | 重排阅读（可调字号/行距/版心/主题）+ 原文逐页渲染双模式 |
-| 检索结果只给标题，不知道命中了什么 | 逐页命中定位 + 原文高亮 + 精确到页的跳转 |
+一个**单用户私有文档库**：把 PDF、Word、PPT、Excel、图片、Markdown 全部收进来，
+自动归类成专题，中文全文检索能精确定位到「第几页第几行」，点开就直接跳到那一页。
+
+它起源于 [all-docs](https://github.com/Jarrettluo/all-docs)（Spring Boot + Vue2 + MySQL + Redis + Elasticsearch + MinIO 六件套）。
+六件套里任何一件挂掉，检索就废了；中文检索还得靠 IK 分词插件版本对齐；Vue2 前端在手机上基本没法用。
+v2 用**单进程 + 单数据库**把这套东西重写了一遍，代码量降了一个数量级，纸面性能反而更好。
 
 ---
 
 ## 功能
 
-### 文档管理
-- **格式**：PDF、Word（doc/docx）、PPT、Excel、CSV、TXT/Markdown、图片（OCR）
-- **批量导入**：网页多选拖拽，或 `import.py` 整目录递归导入
-- **自动去重**：按 SHA-256，重复文件直接跳过
-- **自动归组**：按文件名推断「专题」（`第01讲/第02讲` 自动聚成一组，`GB/T 35273-2020` 按标准号归组，专利按专利号归组）
-- **元数据**：自动抽取标准号、专利号、年份；支持手工修正标题/专题/批次/标签
-- **批量操作**：多选后统一改专题、设批次、加标签、加入合集、删除
+### 📚 书架与归档
 
-### 全文检索
-- 中文分词 + 二元组召回，短词（"检索"）与长句（"个人信息安全规范"）都能命中
-- 标题命中加权、短语命中加权，避免二元组误召回把不相关文档排前面
-- 结果按「专题 / 批次 / 类型 / 年份」成组，一眼看到一整批
-- 每条结果显示命中次数、命中页、原文高亮片段
-- 点进阅读器直接定位到命中页并高亮
+| 能力 | 说明 |
+|---|---|
+| **多格式入库** | PDF、Word（doc/docx/wps/rtf）、PPT、Excel、CSV、TXT/Markdown/HTML、图片（OCR） |
+| **自动去重** | 按 SHA-256 指纹，重复文件直接跳过，不会出现「同一份课件传三次」 |
+| **自动归组** | 从文件名推断专题：`第01讲/第02讲` 聚成一册，`GB/T 35273-2020` 按标准号归组，专利按专利号归组 |
+| **元数据抽取** | 自动识别标准号、专利号、年份、出版社；可手工修正 |
+| **批量操作** | 多选后统一改专题、设批次、打标签、加入合集、删除 |
+| **合集** | 跨专题的自定义清单，比如「2026 新员工必读」 |
+| **批量导入 CLI** | `import.py` 递归导入整个目录，子目录名即专题 |
 
-### 沉浸阅读
-- **重排模式**：正文重排，可调字号（13–24px）、行距（1.4–2.3）、版心宽度、纸白/米黄/夜读三主题
-- **原文模式**：PDF 逐页高清渲染，保留原始版式；每页可展开文字层
-- **目录**：重排模式按标题层级生成；原文模式按页生成，命中页标红
-- **同专题上下篇**：文末直接跳转，成套课件可以一路读下去
-- **进度记忆**：自动保存阅读位置，首页「继续阅读」一键续读
-- 键盘 ←/→ 翻页，`/` 聚焦搜索，Esc 关闭面板
+### 🔍 全文检索
 
-### 响应式
-- 桌面：左侧书架 + 主阅读区
-- 平板：侧栏收窄，栅格自适应
-- 手机：底部 Tab 栏、侧滑菜单、正文单栏、触控友好
+- **中文分词 + 二元组双路召回**：短词（`检索`）与长句（`个人信息安全规范`）都能命中，不依赖 ES 和 IK 插件
+- **两种模式**：`精确`（整词 AND，按 `ts_rank_cd` 排序）与 `模糊`（`pg_trgm` 相似度，容忍错字漏字）
+- **加权重排**：标题命中 > 完整短语命中 > 零散词命中，避免二元组误召回把不相关文档顶到前面
+- **结出命中位置**：每份文档显示命中次数、命中页码、原文高亮片段
+- **成组展示**：结果按「专题 / 批次 / 类型 / 年份」分组，一眼看到一整批
+- **点进去即定位**：打开阅读器自动跳到命中页并高亮
+
+![检索](docs/screenshots/03-search.png)
+
+### 📖 沉浸阅读
+
+三种渲染模式，按文档类型自动选择：
+
+**① 重排模式（文字类）** —— 正文重新排版，像看书一样
+
+- 字号 13–24px、行距 1.4–2.3、版心宽窄可调
+- 纸白 / 米黄 / 夜读三套主题
+- 按标题层级自动生成目录
+- 选中文字可复制，键盘 ←/→ 翻页
+
+![重排阅读](docs/screenshots/04-reader-reflow.png)
+
+**② 原文模式（PDF / Office）** —— 保留原始版面，pdf.js 逐页渲染
+
+- 基于 pdf.js 6.5，**Range 按需取数**：300+ 页的扫描书首屏不到 2 秒
+- 支持缩放、捏合、选中文字（官方 TextLayer 对齐真实字形）
+- 每页可展开文字层，方便复制
+- 目录按页生成，命中页标红
+
+![原文阅读](docs/screenshots/05-reader-original.png)
+
+**③ 全屏演示** —— 投屏讲课时只留页面，其余全隐藏，Esc 退出
+
+![全屏演示](docs/screenshots/10-present.png)
+
+另外：阅读进度自动记忆，「继续阅读」一键续读；同专题的上下篇在文末直接跳转。
+
+### 📄 各格式的还原度
+
+**Word / PPT** —— 用 LibreOffice 转 PDF 再交给 pdf.js，与 PDF 共用同一套能力：
+缩放、选字、按需取页、全屏演示。仓库里带了 `deploy/fonts/69-office-cn-fonts.conf`
+中文字体映射表，否则 Word 里声明的「宋体/微软雅黑」在这类 Linux 机器上会兜底到 DejaVu，
+字形字宽行高全都不对。
+
+![Word](docs/screenshots/07-word.png)
+
+**Excel** —— 不走「转 PDF」这条路，而是用 x-spreadsheet 忠实还原表格本体：
+列宽、合并单元格、主题色、数字格式（千分位/百分比/货币）、公式重算、多 sheet 页签。
+表格就该是表格，转成 PDF 反而失去了可读性。
+
+![Excel](docs/screenshots/08-excel.png)
+
+**HTML** —— 放进 `sandbox` iframe（**不给 `allow-same-origin`**），拿到不透明源，
+读不到本站 cookie 与 localStorage，同时保留它自己的样式与脚本。
+
+### 🤖 智能体接入
+
+内置一套给 AI agent 用的 REST 接口 + 一段可直接复制的提示词：
+
+| 接口 | 作用 |
+|---|---|
+| `POST /api/agent/search` | 检索（结果已重排，返回命中页与片段） |
+| `GET /api/agent/doc/{id}` | 读全文（分页） |
+| `GET /api/agent/doc/{id}/download` | 下载原件 |
+| `POST /api/agent/upload` | 上传入库（可无人值守） |
+
+认证走 `Authorization: Bearer <key>`，key 首次调用时自动生成到 `data/agent_key.txt`。
+每次调用都写进 `agent_calls` 表，页面上的「调用记录」能看到谁在什么时候查了什么。
+
+### 🔗 分享与权限
+
+- 私有库默认单用户，一个口令换一个 HMAC 签名会话 Cookie（PBKDF2 存哈希，明文不落盘）
+- 对外分享用临时链接 `/s/{token}`：可设**密码**、**有效期**、**下载次数上限**
+- 匿名访客打开分享链接可以**在阅读器里浏览**（不只是下载），只读放行 token 绑定的那一份文档
+- 大文件走对象存储预签名直链，不占服务器带宽
 
 ---
 
 ## 快速开始
 
+### 依赖
+
 ```bash
-# 1. 依赖
-pip3 install -r requirements.txt
-# 系统依赖（OCR 与旧版 doc 需要）
-apt-get install -y tesseract-ocr tesseract-ocr-chi-sim catdoc
+# 系统包
+sudo apt-get install -y postgresql-client libreoffice-writer libreoffice-impress \
+                        libreoffice-draw tesseract-ocr tesseract-ocr-chi-sim catdoc
 
-# 2. 启动（默认 127.0.0.1:7020）
-./run.sh
-
-# 3. 打开
-open http://127.0.0.1:7020/
+# Python
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-数据目录默认 `~/all-docs-v2/data`，可用 `VAULT_DATA` 覆盖，内含 `vault.db`（SQLite）、`files/`（原文件）、`thumbs/`（缩略图）。
+> `libreoffice-writer` 缺了会导致**所有** doc/docx 转换失败，`impress` 同理对应 ppt/pptx。
+> 只装 `libreoffice-core` 是不够的，会报 `source file could not be loaded`。
+
+### 配置
+
+```bash
+cat > .env <<'EOF'
+DATABASE_URL=postgresql://alldocs:your-password@127.0.0.1:5432/alldocs
+
+# 对象存储（MinIO / 华为云 OBS / 任意 S3 兼容）
+STORAGE_BACKEND=minio
+STORAGE_BUCKET=all-docs
+S3_ENDPOINT=http://127.0.0.1:9000
+S3_REGION=us-east-1
+S3_ACCESS_KEY=your-access-key
+S3_SECRET_KEY=your-secret-key
+S3_PATH_STYLE=true
+STORAGE_PUBLIC_ENDPOINT=http://127.0.0.1:9000
+
+# 访问鉴权
+SESSION_SECRET=<openssl rand -hex 32>
+ADMIN_PASSWORD_HASH=<下面的命令生成>
+
+# 本地缓存（可随时删，删了会自动重建）
+VAULT_CACHE=/var/lib/all-docs/cache
+EOF
+chmod 600 .env
+
+# 生成口令哈希
+python3 -c "import sys;sys.path.insert(0,'.');from app import auth;print(auth.hash_password('你的口令'))"
+```
+
+数据库需要 `pg_trgm` 与 `pgcrypto` 扩展，表结构在应用启动时**自动创建**（`db.SCHEMA`），不用跑迁移脚本。
+
+### 启动
+
+```bash
+./run.sh                      # 默认 127.0.0.1:7020
+HOST=0.0.0.0 PORT=8080 ./run.sh
+```
+
+打开 <http://127.0.0.1:7020/>，输入口令进入。
 
 ### 批量导入
 
 ```bash
-# 递归导入整个目录，子目录名作为专题
-python3 import.py ~/课件/
-
-# 指定专题与批次
+python3 import.py ~/课件/                              # 子目录名作为专题
 python3 import.py ~/标准文件/ --family "国家标准" --batch "2026版"
-
-# 只看会导入什么
-python3 import.py ~/课件/ --dry-run
+python3 import.py ~/课件/ --dry-run                    # 只看会导入什么
 ```
 
-### systemd 部署
+---
+
+## 部署
+
+### systemd
 
 ```bash
-cp deploy/alldocs-v2.service /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now alldocs-v2
+sudo cp deploy/alldocs-v2.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now alldocs-v2
 ```
 
-nginx 子路径反代（`/docs/`）：
+### nginx 子路径反代
+
+挂在 `/docs/` 下（`deploy/nginx/alldocs-443.conf` 是完整示例）：
 
 ```nginx
 location = /docs { return 301 /docs/$is_args$args; }
 location /docs/ {
     proxy_pass http://127.0.0.1:7020/;
-    proxy_set_header X-Forwarded-Prefix /docs;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /docs;   # ← 关键，缺了应用生成的链接会丢前缀
     client_max_body_size 320m;
     proxy_read_timeout 300s;
 }
 ```
 
-前端会自动读取 `X-Forwarded-Prefix`，同一份代码既能挂根路径也能挂子路径。
+前端与后端都读 `X-Forwarded-Prefix`，**同一份代码挂根路径或子路径都行**，不用改配置。
+对象存储的预签名直链需要「客户端能访问的地址 + 原始 Host 头」才不破签名，
+所以单独开一个端口反代（示例见 `deploy/nginx/alldocs-storage.conf`，只放行 GET/HEAD）。
+
+完整运维笔记见 [`deploy/README.md`](deploy/README.md)。
 
 ---
 
 ## 架构
 
 ```
-v2/
+all-docs-v2/
 ├── app/
-│   ├── main.py       FastAPI 路由（页面 / API / 文件流）
-│   ├── db.py         SQLite 建表与访问（含 FTS5 虚表）
-│   ├── parse.py      各格式解析 -> 页码文本 + 结构化块 + 缩略图
-│   ├── search.py     检索（切词/召回/加权/成组/高亮片段）
-│   └── service.py    入库流水线（存盘/去重/解析/索引/元数据推断）
+│   ├── main.py      FastAPI 路由：页面 / API / 文件流 / 智能体接口
+│   ├── db.py        PostgreSQL 建表与访问（tsvector + pg_trgm 索引）
+│   ├── parse.py     各格式解析 → 分页文本 + 结构化块 + 缩略图
+│   ├── search.py    检索：切词 / 双路召回 / 加权 / 成组 / 高亮片段
+│   ├── service.py   入库流水线：存盘 → 去重 → 解析 → 切片 → 索引 → 推断
+│   ├── store.py     对象存储（boto3 统一 MinIO / OBS / S3）
+│   ├── auth.py      会话 Cookie 与口令校验
+│   ├── share.py     分享链接：token / 密码 / 有效期 / 次数
+│   └── agent.py     智能体 key 与调用记录
 ├── static/
-│   ├── index.html    书架
-│   ├── reader.html   阅读器
-│   ├── app.css      书架样式（纸·墨·朱砂）
-│   ├── reader.css   阅读器样式（三主题）
-│   └── js/
-│       ├── app.js   书架逻辑
-│       └── reader.js 阅读器逻辑
-├── import.py         批量导入 CLI
-├── run.sh            启动脚本
-└── requirements.txt
+│   ├── index.html   书架
+│   ├── reader.html  阅读器
+│   ├── share.html   分享落地页
+│   ├── app.css     书架样式（纸 · 墨 · 朱砂）
+│   ├── reader.css  阅读器样式（三主题 × 三模式）
+│   ├── js/         app.js / reader.js / login.js / share.js
+│   └── vendor/     pdf.js 6.5 · x-spreadsheet · yue.css（全部本地，无 CDN）
+├── deploy/         systemd · nginx · 中文字体映射
+├── docs/           产品设计 · 截图
+├── import.py       批量导入 CLI
+└── run.sh          启动脚本
 ```
 
-**检索原理**：入库时把每页文本切成「jieba 搜索模式词 + 汉字二元组」写入 FTS5；
-查询时把用户输入同样处理成 FTS5 表达式，先精确召回，无结果再退化为逐词 OR；
-最后用「标题命中 + 完整短语命中次数」重新排序，避免纯 bm25 在中文短词上的偏差。
+**约 4800 行 Python + 7000 行前端代码**，没有打包器、没有 npm、没有 node_modules。
 
-**解析策略**：PDF 用 PyMuPDF 抽文字，文字过少的页自动走 tesseract OCR（默认最多 30 页）；
-Word 按段落样式识别标题层级、表格转 HTML；PPT 提取每页文本框与备注，剔除 Markdown 噪声；
-Excel/CSV 每个工作表转成一张表 + 一份纯文本。
+### 检索是怎么工作的
+
+```
+入库：  原文 ──► jieba 搜索模式分词 ──► tokens（空格分隔）
+                              └────► tsvector('simple', tokens)  GIN 索引
+              └──► 原文全文 ──────► pg_trgm GIN 索引（模糊召回）
+
+查询：  "个人信息安全规范"
+          ├─ 精确：jieba 切词 → tsquery AND → ts_rank_cd 排序
+          └─ 模糊：拆二元组 → trgm 相似度 OR
+        ↓
+     加权重排：标题命中 ×N + 完整短语命中 ×M
+        ↓
+     成组：按专题 / 批次 / 类型 / 年份
+        ↓
+     返回：命中页码 + 高亮片段
+```
+
+为什么不用 Elasticsearch：万级文档量下 PostgreSQL 的 GIN 索引完全够用，
+而少一个中间件就少一类「检索突然挂了」的故障。中文分词用 jieba 在写入时做，
+查询时用同样规则构造 `tsquery`，两侧一致就不会出现「明明有这个词却搜不到」。
+
+### 解析策略
+
+| 格式 | 做法 |
+|---|---|
+| PDF | PyMuPDF 抽文字；文字过少的页自动走 tesseract OCR |
+| Word | python-docx 按段落样式识别标题层级，表格转 HTML |
+| PPT | python-pptx 提取每页文本框与备注，剔除模板噪声 |
+| Excel | openpyxl 读单元格样式/合并/数字格式/公式，前端 x-spreadsheet 渲染 |
+| 图片 | tesseract OCR（chi_sim + eng） |
+| 旧版 doc/xls/ppt | `catdoc` 兜底，或先 LibreOffice 转新格式 |
+
+**Office 的 OOXML 有个坑**：有些文件包里用反斜杠当路径分隔符（`ppt\slideMasters/`），
+LibreOffice 会拒绝加载整份文档。`parse.py: repair_office_zip()` 在转换前自动归一化条目名。
+
+**扫描版 PDF 的 OCR**：入库时默认只识别前 30 页（避免大文件卡住上传队列）。
+要全文可检索需自己跑全量 OCR 再回填 —— 见 `deploy/README.md`。
 
 ---
 
@@ -155,34 +298,76 @@ Excel/CSV 每个工作表转成一张表 + 一份纯文本。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/api/home` | 首页聚合（统计 + 近期 + 继续阅读 + 分组） |
 | GET | `/api/docs` | 文档列表（kind/family/batch/year/sort/limit/offset） |
-| GET | `/api/doc/{id}` | 文档详情（含结构化块、同专题、阅读进度） |
+| GET | `/api/doc/{id}` | 文档详情（结构化块 + 同专题 + 阅读进度） |
+| GET | `/api/search` | 全文检索（q/kind/family/tag/year/mode/group） |
+| GET | `/api/facets` | 侧栏聚合（类型/专题/批次/年份/标签） |
+| GET | `/api/doc/{id}/page/{n}` | 第 n 页文本 |
+| GET | `/api/doc/{id}/raw` | 原始 PDF 字节（支持 Range，供 pdf.js 分段取数） |
+| GET | `/api/doc/{id}/render/{n}` | 第 n 页图片（服务端渲染，用于缩略图/分享） |
+| GET | `/api/doc/{id}/thumb` | 缩略图 |
+| GET | `/api/doc/{id}/download` | 下载原件（302 到预签名直链） |
 | POST | `/api/upload` | 批量上传（multipart，字段 `files`） |
 | POST | `/api/doc/{id}/update` | 修改元数据 |
 | POST | `/api/doc/{id}/reparse` | 重新解析 |
-| DELETE | `/api/doc/{id}` | 删除文档 |
-| GET | `/api/search` | 全文检索（q/kind/family/batch/tag/year/group） |
-| GET | `/api/facets` | 侧栏聚合（类型/专题/批次/年份/标签） |
-| GET | `/api/doc/{id}/page/{n}` | 第 n 页文本 |
-| GET | `/api/doc/{id}/render/{n}` | 第 n 页图片（仅 PDF） |
-| GET | `/api/doc/{id}/thumb` | 缩略图 |
-| GET | `/api/doc/{id}/download` | 下载原文件 |
 | POST | `/api/doc/{id}/progress` | 保存阅读进度 |
-| GET | `/api/home` | 首页聚合 |
-| GET/POST/DELETE | `/api/collections...` | 合集管理 |
 | POST | `/api/bulk` | 批量改专题/批次/标签/合集/删除 |
+| GET/POST/DELETE | `/api/collections…` | 合集管理 |
+| POST | `/api/doc/{id}/share` | 创建分享链接 |
+| GET | `/s/{token}` | 分享落地页（可选密码） |
+| GET | `/api/agent/*` | 智能体接口（Bearer key） |
+| GET | `/healthz` | 健康检查（无需鉴权） |
+
+访问 `/api/_swagger` 有内置的接口调试页。
 
 ---
 
-## 与原版的关系
+## 安全设计
 
-- 根目录的 Spring Boot 版（`all-docs-*` 模块）**未改动**，仍在原分支上。
-- v2 在 `v2/` 目录下，独立进程、独立端口、独立数据目录，互不影响。
-- 原版的统计模块、评论、点赞、审核流没有搬到 v2 —— 个人/小团队文档库用不上，反而拖慢主链路。
+- **会话**：HMAC-SHA256 签名的无状态 Cookie，不落库；密钥换掉即全体登出
+- **口令**：PBKDF2-SHA256 / 210k 轮，只存哈希
+- **登录限速**：同 IP 10 分钟内 8 次失败即锁，进程内实现（单进程部署够用）
+- **CSP**：默认 `script-src 'self'`，无内联脚本；只有用户上传的 HTML 原件在 iframe 里放开 inline（沙箱隔离）
+- **上传的 HTML**：`sandbox` iframe 且**不给 `allow-same-origin`** → 不透明源，碰不到父页面与 cookie
+- **对象存储**：公网反代只放行 GET/HEAD，写操作走内网
+- **智能体 key**：独立于口令，泄露了可以单独重置，不影响登录
+
+---
+
+## 与 v1 的对比
+
+| | v1（all-docs） | v2（本仓库） |
+|---|---|---|
+| 后端 | Spring Boot（6 个 Maven 模块） | FastAPI（8 个 Python 文件） |
+| 中间件 | MySQL + Redis + Elasticsearch + MinIO | PostgreSQL + 对象存储 |
+| 中文检索 | IK 分词插件（版本必须对齐） | jieba + pg_trgm（纯 SQL） |
+| 前端 | Vue2 + ViewUI + webpack | 原生 HTML/CSS/JS，零构建 |
+| 手机 | 基本不可用 | 专门适配（底部 Tab、侧滑、单栏） |
+| 预览 | 第三方组件 | pdf.js 6.5 + x-spreadsheet + 重排引擎 |
+| 部署 | Docker Compose 四容器 | 单进程 + 单库 + 一个桶 |
+
+v1 的统计、评论、点赞、审核流没有搬过来 —— 个人/小团队文档库用不上，反而拖慢主链路。
+v1 仓库已归档，代码仍可查阅。
+
+---
 
 ## 已知限制
 
-- 旧版 `.doc`/`.ppt`/`.xls` 依赖 `catdoc`，复杂排版可能丢失；建议转成新格式再入库。
-- 扫描版 PDF 的 OCR 质量取决于扫描清晰度，默认最多识别 30 页（避免大文件卡住）。
-- SQLite 单写入者，适合个人与小团队（万级文档无压力）；更大规模建议换 PostgreSQL + pg_jieba。
-- 无多用户权限体系，默认单用户使用；如需对外分享，建议在 nginx 层加 Basic Auth。
+- **单用户**：没有多租户与 RBAC。要对外分享请用分享链接，或在 nginx 层加 Basic Auth。
+- **SQLite 已不支持**：早期版本用 SQLite FTS5，现已改为 PostgreSQL（中文检索质量与并发都更好）。
+- **旧版 `.doc`/`.ppt`/`.xls`** 依赖 `catdoc` 或 LibreOffice，复杂排版可能丢失；建议转成新格式再入库。
+- **扫描版 OCR** 质量取决于扫描清晰度，默认只识别前 30 页（见上文）。
+- **单写入者**：入库是串行队列（2 线程），大批量导入需要等，但不影响读取。
+- **pdf.js 与老浏览器**：需要支持 ES modules 的浏览器（Chrome 90+ / Safari 15+）。
+
+---
+
+## 许可
+
+[MIT](LICENSE)
+
+第三方组件：
+- [pdf.js](https://github.com/mozilla/pdf.js) — Apache-2.0
+- [x-spreadsheet](https://github.com/myliang/x-spreadsheet) — MIT
+- [yue.css](https://github.com/sofish/yue.css) — MIT
