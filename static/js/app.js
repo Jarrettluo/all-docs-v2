@@ -1679,9 +1679,6 @@
       }).join('');
 
       $('#userList').innerHTML = html || '<p class="loadline">还没有用户</p>';
-      $('#adminNote').textContent =
-        '删除用户不会删除他上传的文档，只会解除归属（变成公共文档）。' +
-        '最后一个管理员不能被降级、停用或删除。';
 
       $$('#userList .user-card').forEach(function (card) {
         var uid = card.getAttribute('data-uid');
@@ -1727,7 +1724,6 @@
             m.min_password + ' 位" autocomplete="new-password"></div>' +
           '<div class="ue-row"><label>角色</label>' +
             '<select class="ue-select" id="nuRole">' + roleOpts + '</select></div>' +
-          '<p class="ue-hint">角色决定默认权限，建好后还能单独勾选。</p>' +
           '<div class="ue-row">' +
             '<button class="btn tiny" id="nuCancel">取消</button>' +
             '<button class="btn tiny danger" id="nuSave">创建</button>' +
@@ -1777,8 +1773,6 @@
           '<select class="ue-select" id="euRole">' + roleOpts + '</select></div>' +
         '<div class="ue-row" style="align-items:flex-start"><label>权限</label>' +
           '<div class="ue-perms">' + permBoxes + '</div></div>' +
-        '<p class="ue-hint">全部勾选 = 跟随角色默认；想收回某项就取消勾选。' +
-          '「用户管理」只该给管理员。</p>' +
         '<div class="ue-row"><label>重置密码</label>' +
           '<input class="ue-input" id="euPw" type="password" placeholder="留空则不修改" autocomplete="new-password"></div>' +
         '<div class="ue-row">' +
