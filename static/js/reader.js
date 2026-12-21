@@ -1033,6 +1033,9 @@
     var layer = $('#presentLayer');
     layer.hidden = false;
     document.body.classList.add('presenting');
+    // 底层正文有几十万像素高，滚动条是浏览器画在视口边缘的，
+    // 覆盖层盖不住它 —— 必须在 html 上也锁死滚动。
+    document.documentElement.classList.add('present-root');
 
     // 真·全屏（浏览器允许时）；被拒绝也只留覆盖层，不影响使用
     var el = document.documentElement;
@@ -1052,6 +1055,7 @@
     var layer = $('#presentLayer');
     if (layer) layer.hidden = true;
     document.body.classList.remove('presenting');
+    document.documentElement.classList.remove('present-root');
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       var ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
       if (ex) { try { ex.call(document).catch(function () {}); } catch (e) {} }

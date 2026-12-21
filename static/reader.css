@@ -885,6 +885,26 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
 /* ==========================================================================
    全屏演示（present）：只显示页面，翻页用键盘，Esc 退出
    ========================================================================== */
+/* 演示模式：把页面的滚动条和所有界面元素都收掉。
+   演示层虽然 z-index:200 盖住了一切，但滚动条是浏览器画在视口边缘的，
+   fixed 覆盖层盖不到它——底层正文有 40 万像素高，滚动条会一直杵在右边。
+   所以直接给 html/body 上 overflow:hidden。 */
+html.present-root,
+body.presenting {
+  overflow: hidden !important;
+  height: 100% !important;
+}
+body.presenting .rd-top,
+body.presenting .rd-side,
+body.presenting .rd-foot,
+body.presenting .rd-progress,
+body.presenting .zoom-bar,
+body.presenting .pop,
+body.presenting .toast,
+body.presenting .rd-scrim {
+  display: none !important;
+}
+
 .present-layer {
   position: fixed; inset: 0; z-index: 200;
   background: #14120e;
