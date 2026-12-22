@@ -84,10 +84,14 @@
 
   var KIND_LABEL = {
     pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel',
-    text: '文本', image: '图片', patent: '专利', standard: '标准',
+    text: '文本', markdown: 'Markdown', html: '网页',
+    image: '图片', patent: '专利', standard: '标准',
     courseware: '课件', contract: '合同', report: '报告', manual: '手册', other: '其他'
   };
   function kindLabel(k) { return KIND_LABEL[k] || (k || '').toUpperCase() || '—'; }
+
+  // 展示用标题（带扩展名）。edTitle 那个 input 必须留着原始 title。
+  function dt(x) { return (x && (x.display_title || x.title)) || ''; }
 
   var STATUS_LABEL = {
     '': '未解析', pending: '排队中', parsing: '解析中', ready: '就绪', failed: '失败'
@@ -500,7 +504,7 @@
       $('#statTopDocs').innerHTML = d.top_docs.length
         ? d.top_docs.map(function (x) {
             return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-              '" target="_blank" rel="noopener">' + esc(x.title) + '</a></td>' +
+              '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
               '<td class="num">' + fmtSize(x.size) + '</td>' +
               '<td class="num">' + (x.page_count || 0) + '</td></tr>';
           }).join('')
@@ -514,7 +518,7 @@
         $('#statPopular').innerHTML = p.items.length
           ? p.items.map(function (x) {
               return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-                '" target="_blank" rel="noopener">' + esc(x.title) + '</a></td>' +
+                '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
                 '<td class="num">' + x.views + '</td>' +
                 '<td class="num">' + x.downloads + '</td></tr>';
             }).join('')
@@ -529,7 +533,7 @@
         fb.hidden = false;
         $('#statFailed').innerHTML = d.failed_docs.map(function (x) {
           return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-            '" target="_blank" rel="noopener">' + esc(x.title) + '</a></td>' +
+            '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
             '<td style="color:var(--ink-4);font-size:12px">' + esc(x.error || '—') + '</td></tr>';
         }).join('');
       } else {
@@ -589,7 +593,7 @@
       var rowsHtml = d.items.length ? d.items.map(function (x) {
         return '<tr>' +
           '<td class="col-title"><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-            '" target="_blank" rel="noopener" title="' + esc(x.title) + '">' + esc(x.title) + '</a></td>' +
+            '" target="_blank" rel="noopener" title="' + esc(dt(x)) + '">' + esc(dt(x)) + '</a></td>' +
           '<td class="col-kind">' + esc(kindLabel(x.kind)) + '</td>' +
           '<td class="col-family">' + esc(x.family || '—') + '</td>' +
           '<td class="col-owner">' + esc(x.owner_name || '—') + '</td>' +
@@ -651,8 +655,9 @@
 
   function openDocEditor(x) {
     if (!x) return;
-    var kinds = ['pdf', 'word', 'ppt', 'excel', 'text', 'image',
-      'patent', 'standard', 'courseware', 'contract', 'report', 'manual', 'other'];
+    var kinds = ['pdf', 'word', 'ppt', 'excel', 'text', 'markdown', 'html',
+      'image', 'patent', 'standard', 'courseware', 'contract', 'report',
+      'manual', 'other'];
     var statuses = ['', 'pending', 'parsing', 'ready', 'failed'];
 
     var html =
@@ -938,8 +943,8 @@
 
         return '<tr>' +
           '<td class="col-title"><a class="adm-title-cell" href="' + PREFIX + '/s/' +
-            esc(x.token) + '" target="_blank" rel="noopener" title="' + esc(x.title) + '">' +
-            esc(x.title) + '</a></td>' +
+            esc(x.token) + '" target="_blank" rel="noopener" title="' + esc(dt(x)) + '">' +
+            esc(dt(x)) + '</a></td>' +
           '<td class="col-kind">' +
             (x.scope === 'family'
               ? '<span class="adm-badge info">专题 · ' + (x.doc_count || 0) + ' 份</span>'
@@ -1335,7 +1340,7 @@
           var left = x.days_left;
           var cls = left <= 3 ? 'bad' : (left <= 7 ? 'warn' : 'mute');
           return '<tr>' +
-            '<td class="col-title">' + esc(x.title) + '</td>' +
+            '<td class="col-title">' + esc(dt(x)) + '</td>' +
             '<td class="col-kind">' + esc(kindLabel(x.kind)) + '</td>' +
             '<td class="col-family">' + esc(x.family || '—') + '</td>' +
             '<td class="col-owner">' + esc(x.owner_name || '—') + '</td>' +

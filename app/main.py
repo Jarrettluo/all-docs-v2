@@ -1967,9 +1967,16 @@ def home(request: Request):
     # 之前这里没有 user_id 条件，会读到所有人的进度 —— 首页会显示别人读过的文档，
     # 属于跨用户信息泄露（虽然只是标题，但也是泄露）。
     me_row = _current_user(request) or {}
-    prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.kind, d.page_count, d.thumb "
+    # 必须带 d.ext：书架上「继续阅读」那几张卡也要显示带扩展名的标题
+    # （display_title 由 ext 算出，漏了它就只能回落到不带后缀的 title，
+    #  导致同一排里有的卡片有 .md、有的没有 —— 2026-12-22 实测踩到）
+    prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.ext, d.kind, "
+                "d.page_count, d.thumb "
                 "FROM progress p JOIN docs d ON d.id=p.doc_id WHERE p.user_id=? "
                 "ORDER BY p.updated_at DESC LIMIT 6", (me_row.get("id") or "",))
+    # 这条走的是裸 SQL，没经过 row_to_doc，display_title 要自己补
+    for _r in prog:
+        _r["display_title"] = db._with_ext(_r.get("title") or "", _r.get("ext") or "")
     return out({"stats": st, "recent": recent, "families": fam,
                 "families_total": total_fams,
                 "progress": [dict(x) for x in prog]})

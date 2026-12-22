@@ -704,6 +704,8 @@ body.density-list .group-docs {
 .dr-icon.k-excel { color: #2e7d32; }   /* 绿 */
 .dr-icon.k-ppt   { color: #ef6c00; }   /* 橙（与 PDF 红拉开） */
 .dr-icon.k-text  { color: var(--ink-3); }
+.dr-icon.k-markdown { color: #37474f; } /* 蓝灰：Markdown 惯用色 */
+.dr-icon.k-html  { color: #e65100; }    /* 深橙：与网页/浏览器联想 */
 .dr-icon.k-image { color: #7b1fa2; }   /* 紫 */
 .dr-icon.k-other { color: var(--ink-4); }
 .dr-main {

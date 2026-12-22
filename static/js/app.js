@@ -67,10 +67,15 @@
   }
   var KIND_LABEL = {
     pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel',
-    text: '文本', image: '图片', patent: '专利', standard: '标准',
+    text: '文本', markdown: 'Markdown', html: '网页',
+    image: '图片', patent: '专利', standard: '标准',
     courseware: '课件', contract: '合同', report: '报告', manual: '手册', other: '文档'
   };
   function kindLabel(k) { return KIND_LABEL[k] || (k || '文档').toUpperCase(); }
+
+  // 展示用标题：带扩展名（后端算好的 display_title）。
+  // 编辑框仍用原始 title —— 否则保存时会把 .md 写进名字，越叠越长（xxx.md.md）。
+  function dt(x) { return (x && (x.display_title || x.title)) || ''; }
   function fmtSize(n) {
     n = Number(n || 0);
     if (n < 1024) return n + ' B';
@@ -107,9 +112,9 @@
       '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
       '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '</button>' +
-      '<a class="doc" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(d.title) + '">' +
+      '<a class="doc" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(dt(d)) + '">' +
       '<div class="doc-cover"><span class="doc-kind">' + esc(kindLabel(d.kind)) + '</span>' + badge + cover + '</div>' +
-      '<div class="doc-body"><div class="doc-title">' + esc(d.title) + '</div>' +
+      '<div class="doc-body"><div class="doc-title">' + esc(dt(d)) + '</div>' +
       '<div class="doc-meta">' + meta + '</div>' + snip + prog + '</div>' +
       '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
       ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
@@ -125,6 +130,8 @@
       case 'excel': return 'excel';
       case 'ppt': return 'ppt';
       case 'image': return 'image';
+      case 'markdown': return 'markdown';
+      case 'html': return 'html';
       case 'text': return 'text';
       default: return 'other';
     }
@@ -145,9 +152,9 @@
       '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
       '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '</button>' +
-      '<a class="doc-row" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(d.title) + '">' +
+      '<a class="doc-row" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(dt(d)) + '">' +
       '<span class="dr-icon k-' + fmtIcon(d.kind) + '"><svg width="20" height="20" aria-hidden="true"><use href="#i-fmt-' + fmtIcon(d.kind) + '"/></svg></span>' +
-      '<span class="dr-main"><span class="dr-title">' + esc(d.title) + '</span>' + snip + '</span>' +
+      '<span class="dr-main"><span class="dr-title">' + esc(dt(d)) + '</span>' + snip + '</span>' +
       hits +
       '<span class="dr-meta">' + esc(meta) + '</span>' + pct +
       '</a>' +
@@ -502,7 +509,7 @@
           '<div class="doc-cover">' + (p.thumb
             ? '<img loading="lazy" src="' + PREFIX + '/api/doc/' + p.doc_id + '/thumb" alt="">'
             : '<span class="doc-glyph">' + esc(kindLabel(p.kind)) + '</span>') + '</div>' +
-          '<div class="doc-body"><div class="doc-title">' + esc(p.title) + '</div>' +
+          '<div class="doc-body"><div class="doc-title">' + esc(dt(p)) + '</div>' +
           '<div class="doc-meta"><span>读到 ' + (p.page || 1) + ' / ' + (p.page_count || '?') + ' 页</span></div>' +
           '<div class="doc-progress"><i style="width:' + Math.min(p.pct, 100) + '%"></i></div></div></button>';
       }).join('');
@@ -1395,7 +1402,7 @@
       '<svg width="18" height="18" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
       '<div class="detail">' +
       '<div class="d-head"><div class="d-cover">' + cover + '</div>' +
-      '<div class="d-titlewrap"><div class="d-title">' + esc(d.title) + '</div>' +
+      '<div class="d-titlewrap"><div class="d-title">' + esc(dt(d)) + '</div>' +
       '<div class="d-facts">' + facts.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('') + '</div>' +
       '<div class="d-actions">' +
       '<a class="icon-btn primary" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" title="阅读 / Read" aria-label="阅读">' +
@@ -1476,7 +1483,7 @@
     wrap.className = 'share-modal';
     wrap.innerHTML =
       '<div class="share-box">' +
-      '<div class="share-box-head"><h3>分享「' + esc(d.title) + '」</h3>' +
+      '<div class="share-box-head"><h3>分享「' + esc(dt(d)) + '」</h3>' +
       '<button class="iconbtn" data-shareclose="1" aria-label="关闭">×</button></div>' +
       '<div class="share-form">' +
       '<label>有效期<select id="shDays">' +

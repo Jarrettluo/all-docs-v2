@@ -155,6 +155,10 @@
 <!-- 全屏演示层：只显示页面，键盘翻页 -->
 <div class="present-layer" id="presentLayer" hidden>
   <canvas id="presentCanvas"></canvas>
+  <!-- HTML 文档的演示：直接铺满 iframe 展示原网页。
+       不做「转成图片再翻页」—— 网页是响应式的，压成固定画布会变形，
+       而且内联脚本的交互全会丢（演示 HTML 通常就是要演示交互）。 -->
+  <div class="present-html" id="presentHtml" hidden></div>
   <div class="present-hint" id="presentHint"></div>
   <div class="present-pno" id="presentPno"></div>
 </div>

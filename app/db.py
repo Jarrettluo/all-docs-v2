@@ -174,6 +174,21 @@ CREATE INDEX IF NOT EXISTS idx_docs_alive ON docs(created_at DESC)
 CREATE INDEX IF NOT EXISTS idx_docs_deleted ON docs(deleted_at)
   WHERE COALESCE(deleted_at,'')<>'';
 
+-- 老数据的类型修正（2026-12-22）。
+-- md 与 html 原来都归成 text/other，和 txt 混在一起没法按类型筛。
+-- 这里把存量的纠正过来；新上传的由 parse.KIND_BY_EXT 直接给对。
+-- 都是幂等的 UPDATE，重复执行无副作用。
+UPDATE docs SET kind='markdown'
+  WHERE ext IN ('md','markdown') AND kind IN ('text','');
+UPDATE docs SET kind='html'
+  WHERE ext IN ('html','htm') AND kind IN ('text','other','');
+
+-- 历史遗留的非法 kind（以前手工导入时写过中文名）。
+-- kind 不在白名单里会让侧栏冒出「著作提要」「技术方案」这种伪分类，
+-- 而且这些值在编辑下拉里选不中，用户改都没法改回去。
+UPDATE docs SET kind='report'
+  WHERE kind IN ('著作提要','技术方案');
+
 -- progress 原本以 doc_id 为唯一键（单用户时代），多用户下会互相覆盖。
 -- 改成 (user_id, doc_id) 唯一。旧数据 user_id 为空串，保留不丢。
 DO $$
@@ -364,7 +379,28 @@ def row_to_doc(row: dict, *, with_text: bool = False) -> dict:
     d.pop("title_trgm", None)
     if with_text:
         d.pop("stored", None)
+
+    # 展示用标题：带上扩展名。
+    #
+    # 为什么不直接改 title 字段：title 是这个文档的「名字」，
+    # 编辑框里预填的也是它。如果把 .md 写进 title，
+    # 用户点保存时后端会再把 title 原样存回去（带着后缀），
+    # 下次显示又追加一次 → 变成 xxx.md.md.md。
+    # 所以只加一个派生字段，展示层用它，编辑层仍用 title。
+    d["display_title"] = _with_ext(d.get("title") or "", d.get("ext") or "")
     return d
+
+
+def _with_ext(title: str, ext: str) -> str:
+    """标题 + 扩展名（标题已带同后缀就不重复加）。"""
+    title = (title or "").strip()
+    ext = (ext or "").strip().lower().lstrip(".")
+    if not ext:
+        # 早期记录 ext 可能为空，从 stored 里猜
+        return title
+    if title.lower().endswith("." + ext):
+        return title
+    return f"{title}.{ext}"
 
 
 # 存活条件：几乎所有业务查询都要带，抽成常量避免写漏

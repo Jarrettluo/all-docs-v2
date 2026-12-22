@@ -73,7 +73,8 @@
   }
 
   var KIND_LABEL = {
-    pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: '文本', image: '图片',
+    pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: '文本',
+    markdown: 'Markdown', html: '网页', image: '图片',
     patent: '专利', standard: '标准', courseware: '课件', contract: '合同',
     report: '报告', manual: '手册', other: '文档'
   };
@@ -90,7 +91,7 @@
     // 文档头部：只留标题（其余信息在顶栏与侧栏）
     var hero = document.createElement('header');
     hero.className = 'doc-hero';
-    hero.innerHTML = '<h1>' + esc(d.title) + '</h1>';
+    hero.innerHTML = '<h1>' + esc(d.display_title || d.title) + '</h1>';
     body.appendChild(hero);
 
     if (!blocks.length) {
@@ -474,7 +475,7 @@
         '<iframe id="htmlFrame" class="html-frame" ' +
           'sandbox="allow-scripts allow-forms allow-popups allow-modals" ' +
           'referrerpolicy="no-referrer" ' +
-          'src="' + src + '" title="' + esc(d.title) + '"></iframe>' +
+          'src="' + src + '" title="' + esc(d.display_title || d.title) + '"></iframe>' +
       '</div>';
 
     var frame = $('#htmlFrame');
@@ -1172,14 +1173,24 @@
   // 只显示当前页，翻页交给键盘；点击一次给出 1 秒操作提示。
   // 不复用正文的 .orig-page 虚拟滚动：演示态要独立画布、独立页码，
   // 退出后正文原样还在。
-  var PRES = { on: false, page: 1, total: 0, rendering: false, want: 0, hintTimer: null, movingTimer: null };
+  var PRES = { on: false, html: false, page: 1, total: 0,
+               rendering: false, want: 0, hintTimer: null, movingTimer: null };
 
   function presentSupported() {
-    return !!(doc && doc.page_count && (doc.ext === 'pdf' || isOfficeExt(doc.ext)));
+    if (!doc) return false;
+    // HTML 走另一条路：不画 canvas，直接把原网页铺满（见 presentEnterHtml）
+    if (isHtmlExt(doc.ext)) return true;
+    return !!(doc.page_count && (doc.ext === 'pdf' || isOfficeExt(doc.ext)));
   }
 
   function presentEnter() {
-    if (!presentSupported() || !PDF.doc) {
+    if (!presentSupported()) {
+      toast('该文档暂不支持全屏演示');
+      return;
+    }
+    // HTML 文档：直接把原网页全屏，不经过 pdf.js
+    if (isHtmlExt(doc.ext)) { presentEnterHtml(); return; }
+    if (!PDF.doc) {
       toast('该文档暂不支持全屏演示');
       return;
     }
@@ -1205,8 +1216,62 @@
     presBindKeys(true);
   }
 
+  // ---------- HTML 全屏演示 ----------
+  //
+  // 为什么不走 canvas 翻页：HTML 是响应式网页，压成固定画布会变形，
+  // 而且内联脚本的交互（演示 HTML 通常就是要演示交互）全会丢。
+  // 直接把原网页铺满视口，保留一切样式与脚本。
+  //
+  // iframe 的 sandbox 与原文模式保持一致：给 allow-scripts（页面自己的 JS 能跑），
+  // 不给 allow-same-origin（不透明源，碰不到本站 cookie / localStorage / 父页 DOM）。
+  function presentEnterHtml() {
+    var token = doc.htmlToken;
+    if (!token) {
+      toast('缺少预览凭证，请刷新页面后重试');
+      return;
+    }
+    PRES.on = true;
+    PRES.html = true;
+
+    var layer = $('#presentLayer');
+    var box = $('#presentHtml');
+    var canvas = $('#presentCanvas');
+    layer.hidden = false;
+    if (canvas) canvas.style.display = 'none';   // 别让上一位数留下的画布露出来
+    box.hidden = false;
+    box.innerHTML =
+      '<iframe class="present-frame" ' +
+        'sandbox="allow-scripts allow-forms allow-popups allow-modals" ' +
+        'referrerpolicy="no-referrer" ' +
+        'src="' + PREFIX + '/api/doc/' + doc.id + '/raw-html?t=' +
+        encodeURIComponent(token) + '" title="' + esc(doc.display_title || doc.title) + '"></iframe>';
+
+    document.body.classList.add('presenting');
+    document.documentElement.classList.add('present-root');
+
+    var el = document.documentElement;
+    var req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (req) {
+      try { req.call(el).catch(function () {}); } catch (e) {}
+    }
+    // HTML 没有「下一页」，键盘提示也不同
+    presentHint('Esc 退出演示');
+    presBindKeys(true);
+    var pno = $('#presentPno');
+    if (pno) pno.textContent = '';
+  }
+
+  function presentExitHtml() {
+    PRES.html = false;
+    var box = $('#presentHtml');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    var canvas = $('#presentCanvas');
+    if (canvas) canvas.style.display = '';
+  }
+
   function presentExit() {
     if (!PRES.on) return;
+    if (PRES.html) presentExitHtml();
     PRES.on = false;
     presBindKeys(false);
     var layer = $('#presentLayer');
@@ -1292,6 +1357,9 @@
     if (!PRES.on) return;
     var k = e.key;
     if (k === 'Escape') { e.preventDefault(); presentExit(); return; }
+    // HTML 是一整页网页，没有「翻页」概念；方向键应交给页面自己
+    // （幻灯片类 HTML 常自己绑了方向键），这里直接放行。
+    if (PRES.html) return;
     if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ' || k === 'Enter') {
       e.preventDefault(); presentGo(1); return;
     }
@@ -1324,6 +1392,7 @@
       // 滚轮也能翻页，演示时更顺手
       var wheelLock = 0;
       layer.addEventListener('wheel', function (e) {
+        if (PRES.html) return;   // HTML 演示要让网页自己滚
         e.preventDefault();
         var now = Date.now();
         if (now - wheelLock < 260) return;
@@ -1753,7 +1822,8 @@
 
     api('/doc/' + docId).then(function (d) {
       doc = d;
-      document.title = d.title + ' · 全文档';
+      // 浏览器标签也用带扩展名的标题，和书架保持一致
+      document.title = (d.display_title || d.title) + ' · 全文档';
       $('#rdTitle').textContent = d.title;
       var sub = [KIND_LABEL[d.kind] || d.kind, d.page_count ? d.page_count + ' 页' : '']
         .filter(Boolean).join(' · ');

@@ -935,6 +935,23 @@ body.presenting .rd-scrim {
   background: #fff;
 }
 
+/* HTML 演示：铺满视口展示原网页。
+   不用居中留白 —— 网页本身自带布局，留白会让它显得被缩小了一圈。 */
+.present-html {
+  position: absolute; inset: 0;
+  display: flex;
+}
+.present-html[hidden] { display: none !important; }
+.present-frame {
+  flex: 1 1 auto; width: 100%; height: 100%;
+  border: 0; background: #fff;
+}
+/* 演示态鼠标默认隐藏（看 PDF 时不需要指针），但 HTML 有交互，
+   需要指针来点按钮/链接。 */
+body.presenting .present-html,
+body.presenting .present-html * { cursor: auto; }
+body.presenting .present-html .present-frame { cursor: auto; }
+
 /* 单击后 1 秒提示 */
 .present-hint {
   position: fixed; left: 50%; bottom: 42px; transform: translateX(-50%) translateY(8px);

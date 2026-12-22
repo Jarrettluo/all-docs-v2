@@ -24,15 +24,20 @@ KIND_BY_EXT = {
     "doc": "word", "docx": "word", "wps": "word", "rtf": "word",
     "ppt": "ppt", "pptx": "ppt", "dps": "ppt",
     "xls": "excel", "xlsx": "excel", "csv": "excel", "et": "excel",
-    "txt": "text", "md": "text", "markdown": "text", "log": "text",
-    "html": "text", "htm": "text",
+    # md 与 html 单独成类：
+    # 它们和 txt 的阅读体验完全不同 —— md 有块级结构（标题/列表/代码/表格），
+    # html 是完整网页（原文版面直接渲染）。混在「文本」里用户没法按类型筛。
+    "txt": "text", "log": "text",
+    "md": "markdown", "markdown": "markdown",
+    "html": "html", "htm": "html",
     "png": "image", "jpg": "image", "jpeg": "image", "bmp": "image",
     "gif": "image", "webp": "image", "tif": "image", "tiff": "image",
 }
 
 KIND_LABEL = {
     "pdf": "PDF", "word": "Word", "ppt": "幻灯片", "excel": "表格",
-    "text": "文本", "image": "图片", "other": "其他",
+    "text": "文本", "markdown": "Markdown", "html": "网页",
+    "image": "图片", "other": "其他",
 }
 
 MIME_BY_EXT = {
