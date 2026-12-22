@@ -242,6 +242,11 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
      移入时内容右移、文字抖一下（Chrome 经典滚动条占布局宽度）。
      保持宽度恒定、只改颜色最稳。 */
   scrollbar-color: transparent transparent;
+  /* 安全网：侧栏只允许纵向滚动。瘦身态元素很窄，
+     任何一个 white-space:nowrap 的子元素都可能撑出左右滚动条，
+     那种细横条非常显眼且没用。根治是让子元素不溢出（见下方瘦身态规则），
+     这里再兜一层，保证「绝不出横向滚动条」。 */
+  overflow-x: hidden;
 }
 .sidebar:hover { scrollbar-color: var(--line-2) transparent; }
 .sidebar::-webkit-scrollbar { width: 4px; }
@@ -303,6 +308,12 @@ body.slim-side .side-empty { display: none; }
 /* 瘦身态：退出按钮只留图标。
    原先文字「退出登录」被压成一个字一行，按钮变成 34x96 的竖条。 */
 body.slim-side .side-foot { padding: 14px 8px 18px; }
+/* 瘦身态必须隐藏用户信息行。
+   它是「名字 + 角色徽章」并排，58px 宽度下外层还剩 42px，
+   而 .side-user 自带左右各 10px 内边距、角色徽章还 white-space:nowrap，
+   直接撑出横向滚动条（实测那条细横条就是它）。
+   账号信息在「账号设置」抽屉里完整可见，这里不用重复。 */
+body.slim-side .side-user { display: none; }
 body.slim-side .side-action {
   justify-content: center; padding: 9px 4px; gap: 0;
   white-space: nowrap;
@@ -350,6 +361,8 @@ body.slim-side .side-action span { display: none; }
 .navlist button:hover { background: var(--paper-2); color: var(--ink); }
 .navlist button.on { background: var(--paper-3); color: var(--ink); font-weight: 600; }
 .navlist .n-count { margin-left: auto; font-size: 11.5px; color: var(--ink-4); font-family: var(--mono); }
+/* 专题「首字」标识：只在瘦身侧栏显示（展开态有完整名字，不需要它） */
+.navlist .n-ini { display: none; }
 .navlist button.on .n-count { color: var(--ink-3); }
 
 .collist { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -400,7 +413,21 @@ body.slim-side .side-action span { display: none; }
 .famnav .side-empty { padding: 6px 10px; }
 /* 瘦身态：只留计数，不显示搜索框 */
 body.slim-side .side-search { display: none; }
+/* 瘦身态：完整名字放不下 → 换成首字。
+   只留计数的话 13 个专题就是一串数字，根本分不出是哪个。 */
 body.slim-side .famnav .n-name { display: none; }
+/* 瘦身态：类型与专题都改用短标识。
+   类型列表原来只剩一个圆点 + 计数，圆点没有区分作用，
+   7 个类型全长得一样；专题只剩一串数字。两者都要短标识。 */
+body.slim-side .navlist .n-ini {
+  display: block;
+  font-size: 12.5px; line-height: 1.15; font-weight: 600;
+  color: var(--ink-2); letter-spacing: 0;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+body.slim-side .navlist button.on .n-ini { color: var(--cinnabar); }
+/* 瘦身态下圆点已无意义（短标识已经能区分），去掉省空间 */
+body.slim-side .navlist .n-dot { display: none; }
 
 .main { min-width: 0; flex: 1 1 auto; padding: 0 0 100px; }
 

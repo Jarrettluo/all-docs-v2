@@ -73,6 +73,69 @@
   };
   function kindLabel(k) { return KIND_LABEL[k] || (k || '文档').toUpperCase(); }
 
+  /* 给一组名字生成「短标识」，用于 58px 宽的瘦身侧栏。
+   *
+   * 为什么需要：瘦身态放不下完整名字，原来只留计数 —— 13 个专题变成
+   * 261/74/29… 一串数字，完全分不清哪个是哪个。
+   *
+   * 规则：
+   *   · 纯 ASCII 取前 2 字符大写（PDF→PD、PPT→PP、excel→EX）
+   *   · 中文取前 2 字（AI科技日报→AI、股票学习日报→股票）
+   *   · 仍冲突就一直加长到 4（数据湖仓日报 / 数据湖仓实战
+   *     → 数据湖日 / 数据湖实）
+   * 返回与入参等长的数组。
+   */
+  function shortLabels(names) {
+    var src = names.map(function (n) { return String(n || '').trim(); });
+    var MAX = 3;          // 58px 侧栏最多放 3 个汉字，再长就被截断
+
+    function cut(str, n) {
+      if (/^[\x00-\x7f]/.test(str)) {
+        return str.slice(0, Math.max(2, n)).toUpperCase();
+      }
+      return str.slice(0, Math.max(2, n));
+    }
+
+    var out = src.map(function (s) { return cut(s, 2); });
+
+    // 第一轮：逐个加长到 MAX，尽量靠前缀区分
+    for (var len = 3; len <= MAX; len++) {
+      var seen = {};
+      out.forEach(function (o) { seen[o] = (seen[o] || 0) + 1; });
+      var changed = false;
+      for (var i = 0; i < out.length; i++) {
+        if (seen[out[i]] > 1 && src[i].length > out[i].length) {
+          out[i] = cut(src[i], len);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+
+    // 第二轮：前缀吃满了还撞（如「数据湖仓日报」「数据湖仓实战」
+    // 前 3 字完全相同，区别在第 4 字）→ 取「首字 + 第一个不同字」。
+    // 结果是「数日」「数实」，两个字就能分辨，而且塞得下 58px。
+    var cnt = {};
+    out.forEach(function (o) { cnt[o] = (cnt[o] || 0) + 1; });
+    for (var i2 = 0; i2 < out.length; i2++) {
+      if (cnt[out[i2]] <= 1) continue;
+      // 在这一组里找第一个与别人不同的字
+      var group = [];
+      for (var j = 0; j < out.length; j++) {
+        if (out[j] === out[i2]) group.push(j);
+      }
+      var others = group.filter(function (k) { return k !== i2; });
+      var ch = '';
+      for (var pos = 1; pos < src[i2].length; pos++) {
+        var c = src[i2].charAt(pos);
+        var clash = others.some(function (k) { return src[k].charAt(pos) === c; });
+        if (!clash) { ch = c; break; }
+      }
+      if (ch) out[i2] = src[i2].charAt(0) + ch;
+    }
+    return out;
+  }
+
   // 展示用标题：带扩展名（后端算好的 display_title）。
   // 编辑框仍用原始 title —— 否则保存时会把 .md 写进名字，越叠越长（xxx.md.md）。
   function dt(x) { return (x && (x.display_title || x.title)) || ''; }
@@ -435,13 +498,19 @@
   function renderSidebar() {
     var f = state.facets;
     var total = f.kinds.reduce(function (s, k) { return s + k.count; }, 0);
+    // 瘦身态要用短标识，按「全部 + 各类型」一起算，保证彼此不重复
+    var kindShort = shortLabels(
+      ['全部'].concat(f.kinds.map(function (k) { return kindLabel(k.key); })));
+
     var html = '<button data-kind="" class="' + (state.kind ? '' : 'on') + '" title="全部 / All">' +
+      '<span class="n-ini" aria-hidden="true">' + esc(kindShort[0]) + '</span>' +
       '<span class="n-dot"></span><span class="nav-text">全部</span>' +
       '<span class="n-count">' + total + '</span></button>';
-    f.kinds.forEach(function (k) {
+    f.kinds.forEach(function (k, ki) {
       var label = kindLabel(k.key);
       html += '<button data-kind="' + esc(k.key) + '" class="' + (state.kind === k.key ? 'on' : '') + '"' +
-        ' title="' + esc(label) + '">' +
+        ' title="' + esc(label) + '（' + k.count + '）">' +
+        '<span class="n-ini" aria-hidden="true">' + esc(kindShort[ki + 1]) + '</span>' +
         '<span class="n-dot"></span><span class="nav-text">' + esc(label) + '</span>' +
         '<span class="n-count">' + k.count + '</span></button>';
     });
@@ -475,9 +544,14 @@
       box.innerHTML = '<p class="side-empty">没有匹配「' + esc(state.famFilter) + '」的专题</p>';
       return;
     }
-    box.innerHTML = shown.map(function (f) {
+    // 短标识按「当前可见的这批」一起算，同首字会自动加长
+    // （数据湖仓日报 / 数据湖仓实战 → 数据湖日 / 数据湖实）
+    var famShort = shortLabels(shown.map(function (f) { return f.key; }));
+    box.innerHTML = shown.map(function (f, fi) {
       var on = state.family === f.key && !state.unfiled ? ' on' : '';
-      return '<button data-fam-pick="' + esc(f.key) + '" class="' + on.trim() + '" title="' + esc(f.key) + '">' +
+      return '<button data-fam-pick="' + esc(f.key) + '" class="' + on.trim() +
+        '" title="' + esc(f.key) + '（' + f.count + ' 份）">' +
+        '<span class="n-ini" aria-hidden="true">' + esc(famShort[fi]) + '</span>' +
         '<span class="n-name">' + esc(f.key) + '</span>' +
         '<span class="n-count">' + f.count + '</span></button>';
     }).join('');
