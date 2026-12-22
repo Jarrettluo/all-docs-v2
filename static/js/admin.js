@@ -440,7 +440,7 @@
       loaded[name] = true;
       ({ stats: loadStats, docs: loadDocs, audit: loadAudit,
          shares: loadShares, users: loadUsers, tokens: loadTokens,
-         trash: loadTrash, tags: loadTags })[name]();
+         trash: loadTrash, tags: loadTags, families: loadFamilies })[name]();
     }
     if (history.replaceState) {
       history.replaceState(null, '', '#' + name);
@@ -559,7 +559,8 @@
 
   // ================= 文档 =================
   var docState = { q: '', kind: '', status: '', ocr: '', sort: 'new',
-                   offset: 0, limit: 50, total: 0, items: [], loading: false };
+                   offset: 0, limit: 50, total: 0, items: [], loading: false,
+                   families: [] };
 
   // append=true 时把新数据追加到现有行后面（手机滚动加载用），
   // 否则整表替换（桌面翻页、改筛选条件）
@@ -577,6 +578,7 @@
     api('/admin/docs?' + qs.join('&')).then(function (d) {
       docState.total = d.total;
       $('#docCount').textContent = '共 ' + d.total + ' 份';
+      docState.families = d.families || [];
 
       // 首次拿到枚举后填下拉
       var ks = $('#docKind');
@@ -684,8 +686,17 @@
           }).join('') + '</select></label>' +
       '</div>' +
       '<div class="adm-form-row">' +
+        // 专题必须是已存在的（families 表），所以用下拉而不是自由输入。
+        // 原来是个文本框，管理员改一个字就造出孤儿：
+        // docs.family 叫 X 但 families 里没有 X —— 这份文档在专题页与侧栏都看不到。
         '<label class="adm-field"><span>专题</span>' +
-          '<input id="edFamily" value="' + esc(x.family || '') + '" placeholder="留空=未归类"></label>' +
+          '<select id="edFamily"><option value="">未归类</option>' +
+          (docState.families || []).map(function (f) {
+            return '<option value="' + esc(f.id) + '"' +
+              (f.id === x.family_id ? ' selected' : '') + '>' +
+              esc(f.name) + '（' + f.count + '）</option>';
+          }).join('') +
+          '</select></label>' +
         '<label class="adm-field"><span>批次</span>' +
           '<input id="edBatch" value="' + esc(x.batch || '') + '"></label>' +
       '</div>' +
@@ -732,7 +743,7 @@
       var body = {
         title: $('#edTitle').value.trim(),
         kind: $('#edKind').value,
-        family: $('#edFamily').value.trim(),
+        family_id: $('#edFamily').value,
         batch: $('#edBatch').value.trim(),
         doc_no: $('#edDocNo').value.trim(),
         year: $('#edYear').value.trim(),
@@ -1423,6 +1434,171 @@
     loadTrash(true);
   });
 
+  // ================= 专题 =================
+  //
+  // 专题原来是 docs.family 字符串，现在是 families 实体表。
+  // 这个分页是「管理员能看到全部专题并管起来」的地方——
+  // 之前只有书架侧栏那个列表（点进去是筛选）和专题页（只能改自己看的），
+  // 管理员没有一处能总览 + 改名 + 归档 + 删除所有专题。
+  var famState = { q: '', items: [] };
+
+  var FAM_KIND_LABEL = {
+    course: '课程', seminar: '研讨', series: '系列', project: '项目', misc: '其他'
+  };
+  var FAM_VIS_LABEL = { internal: '内部可见', admin_only: '仅管理员' };
+
+  function loadFamilies() {
+    api('/families?archived=1').then(function (d) {
+      famState.items = d.items || [];
+      var sum = d.summary || {};
+      $('#famSummary').textContent = famState.items.length
+        ? sum.total + ' 个专题 · ' + sum.docs + ' 份已归档 · ' + sum.unfiled + ' 份未归类'
+        : '';
+      renderFamilies();
+    }).catch(function (e) {
+      $('#famRows').innerHTML =
+        '<tr><td colspan="5" class="adm-empty">' + esc(e.message) + '</td></tr>';
+    });
+  }
+
+  function renderFamilies() {
+    var kw = (famState.q || '').toLowerCase();
+    var items = famState.items.filter(function (f) {
+      if (!kw) return true;
+      return (f.name || '').toLowerCase().indexOf(kw) >= 0 ||
+             (f.description || '').toLowerCase().indexOf(kw) >= 0;
+    });
+
+    $('#famRows').innerHTML = items.length ? items.map(function (f) {
+      var arch = f.status === 'archived';
+      return '<tr>' +
+        '<td class="col-title">' + esc(f.name) +
+          (arch ? ' <span class="adm-badge mute">已归档</span>' : '') +
+          (f.auto ? ' <span class="adm-badge warn">待归类</span>' : '') + '</td>' +
+        '<td class="col-kind">' + esc(FAM_KIND_LABEL[f.kind] || '其他') + '</td>' +
+        '<td class="num">' + f.count + '</td>' +
+        '<td class="col-status">' + esc(FAM_VIS_LABEL[f.visibility] || '内部可见') + '</td>' +
+        '<td class="col-act">' +
+          '<button class="adm-btn sm" data-famedit="' + esc(f.id) + '">编辑</button> ' +
+          '<a class="adm-btn sm" href="' + PREFIX + '/?topic=' + esc(f.id) +
+            '" target="_blank" rel="noopener">打开</a>' +
+        '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="adm-empty">' +
+      (kw ? '没有匹配的专题' : '还没有专题') + '</td></tr>';
+
+    $$('#famRows [data-famedit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var f = famState.items.filter(function (x) { return x.id === b.getAttribute('data-famedit'); })[0];
+        openFamEditor(f);
+      });
+    });
+  }
+
+  function openFamEditor(f) {
+    if (!f) return;
+    var kindOpts = Object.keys(FAM_KIND_LABEL).map(function (k) {
+      return '<option value="' + k + '"' + (k === f.kind ? ' selected' : '') + '>' +
+        esc(FAM_KIND_LABEL[k]) + '</option>';
+    }).join('');
+    var visOpts = Object.keys(FAM_VIS_LABEL).map(function (k) {
+      return '<option value="' + k + '"' + (k === f.visibility ? ' selected' : '') + '>' +
+        esc(FAM_VIS_LABEL[k]) + '</option>';
+    }).join('');
+
+    var html =
+      '<label class="adm-field"><span>名称</span>' +
+        '<input id="faName" value="' + esc(f.name) + '" maxlength="60"></label>' +
+      '<div class="adm-form-row">' +
+        '<label class="adm-field"><span>类型</span><select id="faKind">' + kindOpts + '</select></label>' +
+        '<label class="adm-field"><span>可见性</span><select id="faVis">' + visOpts + '</select></label>' +
+      '</div>' +
+      '<label class="adm-field"><span>简介</span>' +
+        '<textarea id="faDesc" maxlength="600">' + esc(f.description || '') + '</textarea></label>' +
+      '<label class="adm-field"><span>讲师 / 主办</span>' +
+        '<input id="faLect" value="' + esc(f.lecturer || '') + '" maxlength="80"></label>' +
+      '<div class="adm-note-line" style="margin:4px 0 10px">' +
+        f.count + ' 份文档 · 排序方式 ' + esc(f.sort_mode || 'created') +
+      '</div>' +
+      '<div class="adm-form-actions">' +
+        '<button class="adm-btn primary" id="faSave">保存</button>' +
+        '<button class="adm-btn" id="faArch">' + (f.status === 'archived' ? '恢复' : '归档') + '</button>' +
+        '<button class="adm-btn danger" id="faDel">删除专题</button>' +
+      '</div>';
+
+    drawer.open('编辑专题', html);
+
+    $('#faSave').addEventListener('click', function () {
+      post('/families/' + f.id + '/update', {
+        name: $('#faName').value.trim(),
+        kind: $('#faKind').value,
+        visibility: $('#faVis').value,
+        description: $('#faDesc').value.trim(),
+        lecturer: $('#faLect').value.trim()
+      }).then(function () {
+        toast('已保存');
+        drawer.close();
+        loadFamilies();
+      }).catch(function (e) { toast(e.message); });
+    });
+
+    $('#faArch').addEventListener('click', function () {
+      var next = f.status === 'archived' ? 'active' : 'archived';
+      post('/families/' + f.id + '/update', { status: next }).then(function () {
+        toast(next === 'archived' ? '已归档' : '已恢复');
+        drawer.close();
+        loadFamilies();
+      }).catch(function (e) { toast(e.message); });
+    });
+
+    $('#faDel').addEventListener('click', function () {
+      var msg = '删除专题「' + f.name + '」？\n\n' +
+        '里面的 ' + f.count + ' 份文档不会被删除，只会回到「未归类」。';
+      if (!confirm(msg)) return;
+      del('/families/' + f.id).then(function (r) {
+        toast('已删除，' + r.docs + ' 份文档回到未归类');
+        drawer.close();
+        loadFamilies();
+      }).catch(function (e) { toast(e.message); });
+    });
+  }
+
+  $('#famQ').addEventListener('input', function () {
+    famState.q = $('#famQ').value.trim();
+    renderFamilies();
+  });
+
+  $('#btnNewFamAdm').addEventListener('click', function () {
+    drawer.open('新建专题',
+      '<label class="adm-field"><span>名称</span>' +
+        '<input id="faName" maxlength="60" placeholder="如：工业视觉 2026 秋"></label>' +
+      '<label class="adm-field"><span>类型</span><select id="faKind">' +
+        Object.keys(FAM_KIND_LABEL).map(function (k) {
+          return '<option value="' + k + '"' + (k === 'course' ? ' selected' : '') + '>' +
+            esc(FAM_KIND_LABEL[k]) + '</option>';
+        }).join('') + '</select></label>' +
+      '<label class="adm-field"><span>简介</span>' +
+        '<textarea id="faDesc" maxlength="600" placeholder="选填"></textarea></label>' +
+      '<label class="adm-field"><span>讲师 / 主办</span>' +
+        '<input id="faLect" maxlength="80" placeholder="选填"></label>' +
+      '<div class="adm-form-actions">' +
+        '<button class="adm-btn primary" id="faSave">创建</button></div>');
+
+    $('#faSave').addEventListener('click', function () {
+      var name = $('#faName').value.trim();
+      if (!name) { toast('请填写专题名'); return; }
+      post('/families', {
+        name: name,
+        kind: $('#faKind').value,
+        description: $('#faDesc').value.trim(),
+        lecturer: $('#faLect').value.trim()
+      }).then(function () {
+        toast('已创建');
+        drawer.close();
+        loadFamilies();
+      }).catch(function (e) { toast(e.message); });
+    });
+  });
+
   // ================= 标签 =================
   var tagState = { q: '' };
 
@@ -1495,7 +1671,8 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash'];
+      var valid = ['stats', 'docs', 'families', 'audit', 'shares', 'users',
+                   'tokens', 'tags', 'trash'];
 
       // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
       var hash = (location.hash || '').replace('#', '');

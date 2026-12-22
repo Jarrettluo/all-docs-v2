@@ -772,7 +772,11 @@ def admin_docs(request: Request, q: str = "", kind: str = "", family: str = "",
                                "GROUP BY kind ORDER BY c DESC")],
                 "statuses": [{"key": r["status"] or "", "count": r["c"]} for r in
                              db.q(f"SELECT status, COUNT(*) c FROM docs WHERE {db.ALIVE} "
-                                  "GROUP BY status ORDER BY c DESC")]})
+                                  "GROUP BY status ORDER BY c DESC")],
+                # 专题枚举：编辑文档时「专题」要从这里选，不能再自由输入
+                # （自由输入会造出「docs.family 有名字但没有对应专题」的孤儿）
+                "families": [{"id": f["id"], "name": f["name"], "count": f["count"]}
+                             for f in families.list_all(include_archived=True, admin=True)]})
 
 
 @app.post("/api/admin/doc/{doc_id}/patch")
@@ -788,7 +792,30 @@ async def admin_doc_patch(doc_id: str, request: Request):
         raise HTTPException(404, "文档不存在")
 
     body = await request.json()
-    editable = ["title", "kind", "family", "batch", "doc_no", "year",
+
+    # 专题走实体绑定（families 表 + docs.family_id），不当普通文本字段处理。
+    # 以前这里 editable 里有 "family"，管理员改一个字就能造出孤儿：
+    # docs.family 叫 X，但 families 里没有 X —— 这份文档在专题页与侧栏都看不到。
+    fam_target = None
+    if "family_id" in body:
+        fam_target = str(body.get("family_id") or "").strip()
+    elif "family" in body:
+        want = str(body.get("family") or "").strip()
+        if not want:
+            fam_target = ""
+        else:
+            hit = families.by_name(want) or families.raw(want)
+            if not hit:
+                raise HTTPException(
+                    400, f"专题「{want}」不存在。请先到「专题」分页创建，或从下拉里选一个已有专题。")
+            fam_target = hit["id"]
+    if fam_target is not None:
+        try:
+            families.bind(doc_id, fam_target)
+        except families.FamilyError as e:
+            raise HTTPException(400, str(e))
+
+    editable = ["title", "kind", "batch", "doc_no", "year",
                 "publisher", "note", "owner_id", "status", "error"]
     sets, args, changed = [], [], []
     for f in editable:
@@ -807,9 +834,14 @@ async def admin_doc_patch(doc_id: str, request: Request):
         sets.append("tags=?")
         args.append(json.dumps(tags, ensure_ascii=False))
         changed.append("tags")
+    if fam_target is not None:
+        changed.append("family")
 
-    if not sets:
+    if not sets and fam_target is None:
         raise HTTPException(400, "没有要修改的字段")
+    if not sets:
+        # 只改了专题：families.bind 已经写完，把 updated_at 也刷一下
+        db.ex("UPDATE docs SET updated_at=? WHERE id=?", (db.now(), doc_id))
 
     sets.append("updated_at=?")
     args.append(db.now())

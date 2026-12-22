@@ -32,6 +32,7 @@
 <nav class="adm-tabs" id="admTabs" role="tablist">
   <button class="adm-tab on" data-tab="stats" role="tab">统计</button>
   <button class="adm-tab" data-tab="docs" role="tab">文档</button>
+  <button class="adm-tab" data-tab="families" role="tab">专题</button>
   <button class="adm-tab" data-tab="audit" role="tab">审计</button>
   <button class="adm-tab" data-tab="shares" role="tab">分享</button>
   <button class="adm-tab" data-tab="users" role="tab">用户</button>
@@ -240,6 +241,33 @@
           <th class="col-act"></th>
         </tr></thead>
         <tbody id="tagRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ 专题 ============ -->
+  <section class="adm-panel" id="panel-families" hidden>
+    <div class="adm-toolbar">
+      <input class="adm-input" id="famQ" type="search" placeholder="搜专题名 / 简介" autocomplete="off">
+      <div class="adm-spacer"></div>
+      <span class="adm-count" id="famSummary"></span>
+      <button class="adm-btn primary" id="btnNewFamAdm">新建专题</button>
+    </div>
+    <div class="adm-note-line">
+      专题是归档容器（一门课 / 一次研讨会）。一份文档只属于一个专题；删专题不会删文档，只会让它们回到「未归类」。
+    </div>
+    <div class="adm-table-wrap adm-grow">
+      <table class="adm-table adm-table-fams">
+        <thead>
+          <tr>
+            <th class="col-title">专题</th>
+            <th class="col-kind">类型</th>
+            <th class="num">份数</th>
+            <th class="col-status">可见性</th>
+            <th class="col-act"></th>
+          </tr>
+        </thead>
+        <tbody id="famRows"></tbody>
       </table>
     </div>
   </section>
