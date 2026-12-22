@@ -1285,7 +1285,7 @@
     $('#topicMeta').textContent = '';
     $('#topicDesc').hidden = true;
     $('#topicBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
-    var qs = '?limit=200&sort=' + encodeURIComponent(topicSort || 'old') +
+    var qs = '?limit=60&sort=' + encodeURIComponent(topicSort || 'old') +
       (topicMonth ? '&month=' + encodeURIComponent(topicMonth) : '');
     return api('/families/' + fid + qs).then(function (r) {
       renderTopic(r);
@@ -1335,16 +1335,52 @@
 
     var docs = r.docs || [];
     state.topicDocs = docs;
+    state.topicTotal = r.total || docs.length;
     if (!docs.length) {
       html += emptyHtml('这个专题还是空的', '上传时在「归入专题」里选它，就能放进来。');
-    } else if (state.density === 'list') {
-      html += '<div class="topic-docs"><div class="doc-list">' +
-        docs.map(docCard).join('') + '</div></div>';
     } else {
-      html += '<div class="topic-docs"><div class="docs-grid">' +
-        docs.map(docCard).join('') + '</div></div>';
+      html += '<div class="topic-docs">' + (state.density === 'list'
+        ? '<div class="doc-list">' + docs.map(docCard).join('') + '</div>'
+        : '<div class="docs-grid">' + docs.map(docCard).join('') + '</div>') + '</div>';
+      // 分页：日报类专题动辄两百多份，一次全渲染既慢又长。
+      // 先给 60 份，剩下的按需追加。
+      if (state.topicTotal > docs.length) {
+        html += '<div class="topic-more" id="topicMore">' +
+          '<button class="btn ghost sm" data-topicmore="1">载入更多（已显示 ' +
+          docs.length + ' / ' + state.topicTotal + '）</button></div>';
+      }
     }
     $('#topicBody').innerHTML = html;
+  }
+
+  // 追加下一批专题文档（不重渲染已显示的部分）
+  function moreTopic(btn) {
+    var fid = state.topicId;
+    if (!fid) return;
+    var offset = (state.topicDocs || []).length;
+    btn.disabled = true;
+    btn.textContent = '载入中…';
+    var qs = '?limit=60&offset=' + offset + '&sort=' + encodeURIComponent(topicSort || 'old') +
+      (topicMonth ? '&month=' + encodeURIComponent(topicMonth) : '');
+    api('/families/' + fid + qs).then(function (r) {
+      var docs = r.docs || [];
+      state.topicDocs = (state.topicDocs || []).concat(docs);
+      var box = $('#topicBody .topic-docs .docs-grid') || $('#topicBody .topic-docs .doc-list');
+      if (box) box.insertAdjacentHTML('beforeend', docs.map(docCard).join(''));
+      var total = r.total || state.topicTotal || 0;
+      var shown = state.topicDocs.length;
+      if (shown >= total || !docs.length) {
+        var wrap = $('#topicMore');
+        if (wrap) wrap.remove();
+      } else {
+        btn.disabled = false;
+        btn.textContent = '载入更多（已显示 ' + shown + ' / ' + total + '）';
+      }
+    }).catch(function (e) {
+      btn.disabled = false;
+      btn.textContent = '载入更多';
+      toast('加载失败：' + e.message);
+    });
   }
 
   // 专题编辑抽屉：管理员专用。字段少、不折叠 —— 就这几项，藏起来反而难找。
@@ -2659,6 +2695,8 @@
         topicMonth = mb.getAttribute('data-tmonth') || '';
         showTopic(state.topicId);
       }
+      var more = e.target.closest('[data-topicmore]');
+      if (more) { moreTopic(more); return; }
     });
     $('#collist').addEventListener('click', function (e) {
       var d = e.target.closest('[data-coll-del]');

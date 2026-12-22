@@ -1970,3 +1970,6 @@ body.slim-side .side-all { display: none; }
   .ms-l { font-size: 11px; }
   .ms-title { font-size: 14px; }
 }
+
+/* 专题内「载入更多」：居中一行，不抢视觉 */
+.topic-more { display: flex; justify-content: center; padding: 22px 0 8px; }
