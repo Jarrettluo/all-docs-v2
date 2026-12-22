@@ -150,7 +150,9 @@ mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; b
 }
 @media (max-width: 860px) {
   .rd-modebar { margin: 10px 0 14px; }
-  .mb-btn { padding: 7px 18px; font-size: 12px; }
+  /* 高度 31px → 42px：这是阅读页最常点的按钮（重排/原文切换），
+     拇指点 31px 高的条经常滑掉 */
+  .mb-btn { padding: 11px 22px; font-size: 12.5px; min-height: 42px; }
 }
 
 /* 布局 */
@@ -650,8 +652,12 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
   .rd-titlewrap h1 { font-size: 14px; }
   .rd-titlewrap p { font-size: 10px; }
   .rd-actions { gap: 0; }
-  .rd-actions .rd-icon { width: 34px; height: 34px; }
-  .rd-back { width: 34px; height: 34px; }
+  /* 触摸目标：34×34 用拇指点很容易点空（实测 269 份文档里
+     顶栏图标是最高频操作）。加高到 44 是 Apple HIG 与 WCAG 2.5.5 的底线。
+     宽度只加到 40 —— 5 个图标 × 44 会把 390px 宽的顶栏挤爆，
+     标题就没地方了；40 宽已经明显好按，且不与相邻按钮重叠。 */
+  .rd-actions .rd-icon { width: 40px; height: 44px; }
+  .rd-back { width: 40px; height: 44px; }
 
   /* 正文：yue 式排版 —— 无首行缩进、行距略松、标题层级清晰 */
   .doc-body { text-align: left; }

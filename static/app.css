@@ -907,6 +907,11 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
   padding: 3px 6px; outline: 0; cursor: pointer;
   -webkit-appearance: none; appearance: none;
 }
+/* 手机端：月份选择器是书架上的高频控件，12px 会触发 iOS 聚焦放大，
+   同时 12px 的字在 390px 屏上确实小。提到 16px 并加高到 34px。 */
+@media (max-width: 860px) {
+  .month-bar select { font-size: 16px; padding: 6px 8px; min-height: 34px; }
+}
 .month-bar select:focus { border-color: var(--line-2); }
 
 /* ---------- 专题「展开更多」 ----------
@@ -1546,6 +1551,40 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   .acct-field input,
   .login-field input {
     font-size: 16px;
+  }
+
+  /* 兜底：侧栏「查找专题」(#famFilter) 12.5px、几个筛选 select 12px
+     之前都漏在上面那份名单外，iOS 上一聚焦照样放大整页。
+     与其逐个补类名（补不完，新增输入框又会漏），不如按标签兜一次。
+     排除 checkbox/radio/range —— 它们没有输入焦点放大的问题，
+     强行放大反而会撑破布局。 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* ---------- 手机端触摸目标兜底 ----------
+   WCAG 2.5.5 建议 44px，Apple HIG 也是 44pt。
+   实测书架上有 30px 的「新建合集」、25px 的「删除合集」、
+   31px 的「展开更多」——拇指点这些很容易点空或点到隔壁。
+   这里统一抬到 38px（44 会明显撑破密集列表的排版，
+   38 是「好按」和「不破坏版式」的折中）。 */
+@media (max-width: 860px) {
+  .icon-btn,
+  .iconbtn,
+  .icon-btn.sm,
+  .iconbtn.sm {
+    min-width: 38px; min-height: 38px;
+  }
+  .c-del, .c-act {
+    min-width: 38px; min-height: 38px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .btn.sm, .btn.ghost.sm {
+    min-height: 34px;
+    padding-top: 6px; padding-bottom: 6px;
   }
 }
 
