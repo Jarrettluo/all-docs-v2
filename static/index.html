@@ -329,18 +329,15 @@
     </div>
     <div class="acct-body">
       <dl class="acct-facts" id="acctFacts"></dl>
-      <h3 class="acct-h3">修改密码</h3>
-      <label class="acct-field"><span>原密码</span>
-        <input type="password" id="acctOld" autocomplete="current-password" placeholder="当前密码">
-      </label>
-      <label class="acct-field"><span>新密码</span>
-        <input type="password" id="acctNew" autocomplete="new-password" placeholder="至少 6 位">
-      </label>
-      <label class="acct-field"><span>确认新密码</span>
-        <input type="password" id="acctNew2" autocomplete="new-password" placeholder="再输入一次">
-      </label>
-      <p class="acct-err" id="acctErr"></p>
-      <button class="btn primary" id="btnPwSave">保存新密码</button>
+      <!-- 密码表单由 JS 在打开抽屉时才注入。
+           为什么不写死在这里：Chrome 的密码管理器看到页面上有
+           type="password"（哪怕整块是 hidden）就判定这是登录页，
+           把保存的用户名自动填进「页面上第一个文本输入框」——
+           也就是侧栏的「查找专题」，用户一打开首页就发现框里有自己的账号名。
+           换 autocomplete 值治不了根（实测 new-password 也会被填），
+           只有让密码字段在首屏根本不存在才彻底。
+           安全性上没有区别：注入的是同样的字段，只是晚了几百毫秒。 -->
+      <div id="acctPwBox"></div>
     </div>
   </div>
 </div>

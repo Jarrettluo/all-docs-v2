@@ -123,14 +123,23 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 .topbar-in {
   height: var(--topbar-h);
   max-width: 1240px; margin: 0 auto; padding: 0 22px;
+  /* space-between 保证「品牌贴左、操作贴右」，
+     哪怕搜索框被隐藏（窄屏）也不会全挤到一边 */
   display: flex; align-items: center; gap: 20px;
+  justify-content: space-between;
 }
 .brand { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--ink); }
 .brand-mark { color: var(--cinnabar); display: flex; }
 .brand-text b { font-family: var(--serif); font-size: 18px; letter-spacing: .08em; }
 
 .searchbox {
-  flex: 1 1 auto; max-width: 560px; position: relative;
+  /* 不再写死 max-width: 560px。
+     之前 1440 宽的屏幕上，搜索框右边缘到操作按钮之间空了近 400px，
+     品牌挤在左边、按钮贴在右边、中间一大片空白，看着松散。
+     现在让它吃掉中间所有余量：品牌贴左、按钮贴右、搜索框居中伸展，
+     整条 header 的「左右靠近」就成立了。
+     max-width 只留一个很宽的上限，防止超宽屏上搜索框变成一整条。 */
+  flex: 1 1 auto; max-width: 860px; position: relative;
   display: flex; align-items: center;
   background: var(--card); border: 1px solid var(--line-2);
   border-radius: 999px; height: 38px; padding: 0 10px 0 13px;
@@ -153,7 +162,7 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 }
 .s-clear:hover { color: var(--ink); background: var(--paper-2); }
 
-.topactions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+.topactions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 6px; justify-content: center;
@@ -225,9 +234,19 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
   width: var(--side-w); flex: 0 0 auto; position: sticky; top: calc(var(--topbar-h) + 26px);
   padding: 26px 0 60px; max-height: calc(100vh - var(--topbar-h) - 26px); overflow-y: auto;
   scrollbar-width: thin;
+  /* 侧栏自己需要滚动（真实数据 13 个专题时内容 1396px > 一屏 814px），
+     但不能让它看起来像「页面旁边又挂了一条滚动条」——
+     和页面右侧那条并排出现时，视觉噪音很明显，用户也会分不清滚哪个。
+     做法：滚动能力保留，滚动条**平时透明**，鼠标移进侧栏才显现。
+     不能改成 display:none / width:0 —— 那会让滚动条腾出 4px，
+     移入时内容右移、文字抖一下（Chrome 经典滚动条占布局宽度）。
+     保持宽度恒定、只改颜色最稳。 */
+  scrollbar-color: transparent transparent;
 }
+.sidebar:hover { scrollbar-color: var(--line-2) transparent; }
 .sidebar::-webkit-scrollbar { width: 4px; }
-.sidebar::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+.sidebar::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }
+.sidebar:hover::-webkit-scrollbar-thumb { background: var(--line-2); }
 
 /* 侧栏顶部：收起按钮 */
 .side-head {
@@ -369,15 +388,19 @@ body.slim-side .side-action span { display: none; }
 .side-search input::-webkit-search-decoration,
 .side-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 
-.famnav { max-height: 320px; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
-.famnav::-webkit-scrollbar { width: 4px; }
-.famnav::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+/* 专题列表不再单独滚动。
+   原来这里 max-height:320px + overflow-y:auto，而外层 .sidebar 也是
+   overflow-y:auto —— 真实数据 13 个专题、454px 高，于是手机上/桌面上
+   同时出现两条滚动条：拖外面的动不了里面的，拖里面的又看不全，
+   用户得「先滚这个再滚那个」。
+   侧栏本身已经能滚，这里交给它统一滚（一条滚动条）。
+   .sidebar 的 max-height 已按视口算好，不会无限长。 */
+.famnav { padding-right: 2px; }
 .famnav .n-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .famnav .side-empty { padding: 6px 10px; }
 /* 瘦身态：只留计数，不显示搜索框 */
 body.slim-side .side-search { display: none; }
 body.slim-side .famnav .n-name { display: none; }
-body.slim-side .famnav { max-height: none; overflow: visible; }
 
 .main { min-width: 0; flex: 1 1 auto; padding: 0 0 100px; }
 

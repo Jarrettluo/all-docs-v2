@@ -1757,10 +1757,55 @@
   }
 
   // ---------- 账号设置 ----------
+  //
+  // 密码字段不写在 HTML 里，而是打开抽屉时才注入。
+  // 原因：Chrome 的密码管理器看到 type="password"（哪怕整块 hidden）
+  // 就把页面当登录页，把保存的用户名自动填进页面上第一个文本输入框
+  // —— 也就是侧栏的「查找专题」，用户一进首页就发现框里有自己的账号名。
+  // autocomplete="new-password" 也挡不住（实测），只能让字段首屏不存在。
+  var ACCT_PW_HTML =
+    '<h3 class="acct-h3">修改密码</h3>' +
+    '<label class="acct-field"><span>原密码</span>' +
+      '<input type="password" id="acctOld" autocomplete="current-password" placeholder="当前密码"></label>' +
+    '<label class="acct-field"><span>新密码</span>' +
+      '<input type="password" id="acctNew" autocomplete="new-password" placeholder="至少 6 位"></label>' +
+    '<label class="acct-field"><span>确认新密码</span>' +
+      '<input type="password" id="acctNew2" autocomplete="new-password" placeholder="再输入一次"></label>' +
+    '<p class="acct-err" id="acctErr"></p>' +
+    '<button class="btn primary" id="btnPwSave">保存新密码</button>';
+
   function initAccount() {
     var sheet = $('#acctSheet');
     if (!sheet) return;
+
+    // 注入密码表单并绑定（只在第一次打开时做一次）
+    var pwReady = false;
+    function ensurePwForm() {
+      if (pwReady) return;
+      var box = $('#acctPwBox');
+      if (!box) return;
+      box.innerHTML = ACCT_PW_HTML;
+      pwReady = true;
+
+      $('#btnPwSave').addEventListener('click', function () {
+        var oldPw = $('#acctOld').value;
+        var a = $('#acctNew').value, b = $('#acctNew2').value;
+        var errBox = $('#acctErr');
+        if (!oldPw) { errBox.textContent = '请输入原密码'; return; }
+        if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
+        if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
+        errBox.textContent = '';
+        post('/me/password', { old: oldPw, new: a }).then(function () {
+          toast('密码已更新');
+          close();
+        }).catch(function (e) {
+          errBox.textContent = e.message || '修改失败';
+        });
+      });
+    }
+
     function open() {
+      ensurePwForm();
       // 手机端：侧栏是覆盖式抽屉，抽屉叠上去会互相压住，
       // 而且侧栏的 body.side-drawer-open 会锁滚动 → 抽屉里滚不动。
       // 所以点开就先把侧栏收起来。（桌面端侧栏常驻，closeSidebar 无副作用）
@@ -1780,7 +1825,14 @@
       $('#acctOld').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
       sheet.hidden = false;
     }
-    function close() { sheet.hidden = true; }
+    function close() {
+      sheet.hidden = true;
+      // 关掉就把口令清掉，别留在 DOM 里
+      ['acctOld', 'acctNew', 'acctNew2'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+    }
 
     var btn = $('#btnAccount');
     if (btn) btn.addEventListener('click', open);
@@ -1789,21 +1841,6 @@
       if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
     });
 
-    $('#btnPwSave').addEventListener('click', function () {
-      var oldPw = $('#acctOld').value;
-      var a = $('#acctNew').value, b = $('#acctNew2').value;
-      var errBox = $('#acctErr');
-      if (!oldPw) { errBox.textContent = '请输入原密码'; return; }
-      if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
-      if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
-      errBox.textContent = '';
-      post('/me/password', { old: oldPw, new: a }).then(function () {
-        toast('密码已更新');
-        close();
-      }).catch(function (e) {
-        errBox.textContent = e.message || '修改失败';
-      });
-    });
   }
 
   // ---------- 事件 ----------
