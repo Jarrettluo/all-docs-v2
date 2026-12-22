@@ -49,32 +49,41 @@ def _new_token() -> str:
 
 def create(doc_id: str, *, days: int = 0, password: str = "",
            max_downloads: int = 0, note: str = "", created_by: str = "",
-           scope: str = "doc", family: str = "") -> dict:
+           scope: str = "doc", family: str = "", family_id: str = "") -> dict:
     """创建分享。
 
     days=0 表示永久有效；max_downloads=0 表示不限次数。
 
     scope="doc"    分享单份文档（原有行为，doc_id 必填）
     scope="family" 分享整个专题 —— 一个系列的文档都能被看到。
-                   这时 doc_id 存系列里第一份（用于落地页展示），
-                   family 存专题名，访问时按 family 展开全部成员。
+                   family_id 是权威绑定（改名不断链），family 是名字快照。
+                   没传 family_id 时按名字查一次，兼容旧调用。
     """
     scope = (scope or "doc").strip()
     if scope not in ("doc", "family"):
         raise ValueError("分享范围只能是 doc 或 family")
 
     if scope == "family":
-        family = (family or "").strip()
-        if not family:
-            raise ValueError("专题分享需要指定专题名")
-        members = db.q(f"SELECT id FROM docs WHERE family=? AND {db.ALIVE} "
-                       "ORDER BY created_at", (family,))
+        from . import families as _fam
+        fid = (family_id or "").strip()
+        row = _fam.raw(fid) if fid else None
+        if row is None:
+            name = (family or "").strip()
+            if not name:
+                raise ValueError("专题分享需要指定专题")
+            row = _fam.by_name(name)
+        if not row:
+            raise ValueError("专题不存在")
+        fid, family = row["id"], row["name"]
+        members = db.q(f"SELECT id FROM docs WHERE family_id=? AND {db.ALIVE} "
+                       "ORDER BY created_at", (fid,))
         if not members:
             raise ValueError("该专题下没有文档")
         doc_id = members[0]["id"]     # 落地页用第一份做代表
     else:
         if not db.doc_by_id(doc_id):
             raise ValueError("文档不存在")
+        fid = ""
 
     sid = db.new_id()
     token = _new_token()
@@ -83,15 +92,15 @@ def create(doc_id: str, *, days: int = 0, password: str = "",
         expires = datetime.now(timezone.utc) + timedelta(days=days)
     db.ex(
         "INSERT INTO shares(id,token,doc_id,password_hash,expires_at,max_downloads,"
-        "downloads,note,created_by,scope,family,views,created_at) "
-        "VALUES(?,?,?,?,?,?,0,?,?,?,?,0,now())",
+        "downloads,note,created_by,scope,family,family_id,views,created_at) "
+        "VALUES(?,?,?,?,?,?,0,?,?,?,?,?,0,now())",
         (sid, token, doc_id, _hash_password(password), expires, max_downloads, note,
-         created_by, scope, family),
+         created_by, scope, family, fid),
     )
     # expires_at 用带偏移的 ISO：前端 new Date() 解析后做差值是准的
     return {"id": sid, "token": token, "expires_at": timeutil.iso_ts(expires),
             "has_password": bool(password), "max_downloads": max_downloads,
-            "scope": scope, "family": family}
+            "scope": scope, "family": family, "family_id": fid}
 
 
 def _row_out(r: dict, *, with_title: bool = False) -> dict:
@@ -100,6 +109,7 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
         "id": r["id"], "token": r["token"], "doc_id": r["doc_id"],
         "scope": r.get("scope") or "doc",
         "family": r.get("family") or "",
+        "family_id": r.get("family_id") or "",
         "expires_at": timeutil.iso_ts(r.get("expires_at")),
         "created_at": timeutil.fmt_ts(r.get("created_at")),
         "last_access": timeutil.fmt_ts(r.get("last_access")),
@@ -115,8 +125,13 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
     if with_title:
         if d["scope"] == "family":
             d["title"] = f"专题：{d['family']}"
-            cnt = db.q1(f"SELECT COUNT(*) c FROM docs WHERE family=? AND {db.ALIVE}",
-                        (d["family"],))
+            # 绑了 id 就按 id 数（改名不断链），老数据退回按名字
+            if d["family_id"]:
+                cnt = db.q1(f"SELECT COUNT(*) c FROM docs WHERE family_id=? AND {db.ALIVE}",
+                            (d["family_id"],))
+            else:
+                cnt = db.q1(f"SELECT COUNT(*) c FROM docs WHERE family=? AND {db.ALIVE}",
+                            (d["family"],))
             d["doc_count"] = int(cnt["c"]) if cnt else 0
         else:
             d["title"] = r.get("title") or "（已删除）"
@@ -131,6 +146,11 @@ def members_of(row: dict) -> list[dict]:
     这样阅读页可以复用同一套「上下篇」逻辑。
     """
     if (row.get("scope") or "doc") == "family":
+        fid = (row.get("family_id") or "").strip()
+        if fid:
+            rows = db.q(f"SELECT * FROM docs WHERE family_id=? AND {db.ALIVE} "
+                        "ORDER BY created_at, title", (fid,))
+            return [db.row_to_doc(dict(x)) for x in rows]
         fam = row.get("family") or ""
         if not fam:
             return []

@@ -15,7 +15,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import db, parse, store
+from . import db, families, parse, store
 
 # 本地缓存目录（原文件、缩略图临时副本），非持久数据
 CACHE_DIR = os.environ.get("VAULT_CACHE", "/home/ubuntu/all-docs-v2/cache")
@@ -244,7 +244,28 @@ def _parse_job(doc_id: str) -> None:
         meta_obj.update(guessed)
         blocks_json = json.dumps(blocks[:4000], ensure_ascii=False)
 
-        family = row.get("family") or _guess_family(row["title"], guessed["doc_no"])
+        # 专题归属。
+        #
+        # 关键变化：自动归组只在「专题已存在」时生效。
+        # 以前 _guess_family() 猜出什么就直接写进 docs.family，
+        # 于是传一份 GB/T 标准自动冒出「GB/T35273」专题、传一个测试文件
+        # 多一个「测试」专题 —— 这类单篇伪专题没有任何归档价值，
+        # 只会把侧栏和书架稀释掉。
+        # 现在猜出来的名字先去 families 里查，有就挂上（日报类照旧自动归档），
+        # 没有就留在「未归类」，等管理员建专题 —— 建专题是管理员的事。
+        family, family_id = "", (row.get("family_id") or "").strip()
+        if not family_id:
+            guess = _guess_family(row["title"], guessed["doc_no"])
+            if guess:
+                fam = families.by_name(guess)
+                if fam:
+                    family_id = fam["id"]
+                    family = fam["name"]
+        else:
+            fam = families.raw(family_id)
+            family = fam["name"] if fam else ""
+            if not fam:
+                family_id = ""
         batch = row.get("batch") or ""
         tags = json.loads(row.get("tags") or "[]")
         if not tags:
@@ -252,10 +273,10 @@ def _parse_job(doc_id: str) -> None:
 
         db.ex(
             "UPDATE docs SET status='ready', error='', page_count=?, char_count=?, thumb=?, "
-            "meta=?, blocks=?, doc_no=?, year=?, family=?, batch=?, tags=?, ocr=?, updated_at=? "
+            "meta=?, blocks=?, doc_no=?, year=?, family=?, family_id=?, batch=?, tags=?, ocr=?, updated_at=? "
             "WHERE id=?",
             (len(pages), chars, thumb, json.dumps(meta_obj, ensure_ascii=False), blocks_json,
-             guessed["doc_no"], guessed["year"], family, batch,
+             guessed["doc_no"], guessed["year"], family, family_id, batch,
              json.dumps(tags, ensure_ascii=False), data.get("ocr", 0), db.now(), doc_id))
     except Exception as e:
         db.set_status(doc_id, "failed", f"{type(e).__name__}: {e}")
@@ -429,17 +450,33 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
 
     title = extra.get("title") or os.path.splitext(base)[0]
     kind = extra.get("kind") or parse.KIND_BY_EXT.get(ext, "other")
-    family = extra.get("family") or ""
+    # 专题：只接受**已存在**的 family_id（或旧调用方仍按名字传的 family）。
+    # 传进来的名字若不存在于 families 表，就当没填 —— 由解析后的自动归组去努力，
+    # 或者落入「未归类」。上传界面已经改成下拉选择，正常不会走到这里。
+    family, family_id = "", (extra.get("family_id") or "").strip()
+    if family_id:
+        fam = families.raw(family_id)
+        if fam:
+            family = fam["name"]
+        else:
+            family_id = ""
+    if not family_id:
+        want = (extra.get("family") or "").strip()
+        if want:
+            fam = families.by_name(want)
+            if fam:
+                family_id, family = fam["id"], fam["name"]
     tags = extra.get("tags") or []
     if isinstance(tags, str):
         tags = [t.strip() for t in re.split(r"[,，;；]", tags) if t.strip()]
 
     meta = {"filename": base}
     db.ex(
-        "INSERT INTO docs(id,title,kind,family,batch,tags,year,publisher,mime,ext,size,sha256,"
+        "INSERT INTO docs(id,title,kind,family,family_id,batch,tags,year,publisher,mime,ext,size,sha256,"
         "stored,status,meta,owner_id,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (doc_id, title, kind, family, extra.get("batch", ""), json.dumps(tags, ensure_ascii=False),
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (doc_id, title, kind, family, family_id, extra.get("batch", ""),
+         json.dumps(tags, ensure_ascii=False),
          extra.get("year", ""), extra.get("publisher", ""), mime, ext, size,
          digest, stored, "pending", json.dumps(meta, ensure_ascii=False),
          extra.get("owner_id", "") or "", db.now(), db.now()))

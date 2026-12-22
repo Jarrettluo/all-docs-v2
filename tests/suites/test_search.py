@@ -15,12 +15,13 @@ def run(c: "Client", R: "Report", ctx: dict):
     R.section("F. 全文检索")
 
     # 造两份对照文档：一份含完整短语，一份词分散
+    fam_search = adm.fam_id("检索自测")
     a = u.upload_id("检索短语命中.txt",
                     "本文讨论量子纠缠通信的实验进展与工程实现。".encode(),
-                    family="检索自测")
+                    family_id=fam_search)
     b = u.upload_id("检索词分散.txt",
                     "量子力学基础导论。通信原理与技术。两份内容互不相干。".encode(),
-                    family="检索自测")
+                    family_id=fam_search)
     time.sleep(4)
 
     if not (a and b):

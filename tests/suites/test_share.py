@@ -13,9 +13,10 @@ def run(c: "Client", R: "Report", ctx: dict):
     u2 = c.as_user("13800000004", PW)
     ids = ctx.get("ids") or {}
 
+    fam_share = adm.fam_id("分享自测")
     did = u.upload_id("分享测试文档.txt",
                       "这是用于分享测试的文档内容，需要足够长度以便验证。".encode(),
-                      family="分享自测")
+                      family_id=fam_share)
     time.sleep(4)
 
     # ══════════════════════════════════════════════════════
@@ -178,16 +179,21 @@ def run(c: "Client", R: "Report", ctx: dict):
     # ---- 专题分享 ----
     R.section("G4. 专题分享")
 
+    # 专题分享：先建专题（实体），再把文档挂进去
     fam = "专题分享自测"
+    fam_share_id = adm.fam_id(fam)
     for i in range(2):
-        u.upload(f"专题分享{i}.txt", f"专题分享内容 {i}".encode(), family=fam)
+        u.upload(f"专题分享{i}.txt", f"专题分享内容 {i}".encode(),
+                 family_id=fam_share_id)
     time.sleep(4)
-    did_fam = u.upload_id("专题分享锚点.txt", "锚点文档".encode(), family=fam)
+    did_fam = u.upload_id("专题分享锚点.txt", "锚点文档".encode(),
+                          family_id=fam_share_id)
     time.sleep(3)
 
     if did_fam:
+        # 用 family_id 发起（权威绑定：改名不断链）
         r = u.post(f"/api/doc/{did_fam}/share",
-                   {"scope": "family", "family": fam, "days": 7})
+                   {"scope": "family", "family_id": fam_share_id, "days": 7})
         R.eq(r.status, 200, "创建专题分享")
         d = r.data or {}
         tok_fam = d.get("token", "")

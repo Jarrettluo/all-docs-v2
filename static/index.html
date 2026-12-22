@@ -110,7 +110,9 @@
       <nav class="navlist" id="kindnav"></nav>
     </div>
     <div class="side-block">
-      <p class="side-label">专题 <span class="side-n" id="famCount"></span></p>
+      <p class="side-label">专题 <span class="side-n" id="famCount"></span>
+        <button class="side-all" id="btnTopics" title="专题总览 / All topics">全部</button>
+      </p>
       <div class="side-search">
         <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.6 10.6 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <input id="famFilter" type="search" placeholder="查找专题" autocomplete="off" aria-label="查找专题">
@@ -118,17 +120,20 @@
       <nav class="navlist famnav" id="famnav"></nav>
     </div>
     <div class="side-block">
-      <p class="side-label">合集</p>
+      <p class="side-label">合集
+        <button class="side-all" id="btnNewColl" title="新建合集 / New collection" aria-label="新建合集">新建</button>
+      </p>
       <ul class="collist" id="collist"></ul>
-      <button class="icon-btn sm" id="btnNewColl" title="新建合集 / New collection" aria-label="新建合集">
-        <svg width="16" height="16" aria-hidden="true"><use href="#i-folder"/></svg>
-      </button>
     </div>
     <div class="side-foot">
       <div class="side-user" id="sideUser" hidden>
         <span class="side-user-name" id="sideUserName"></span>
         <span class="side-user-role" id="sideUserRole"></span>
       </div>
+      <button class="side-action" id="btnMe" title="我的">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-bookmark"/></svg>
+        <span>我的</span>
+      </button>
       <button class="side-action" id="btnAccount" title="账号设置">
         <svg width="16" height="16" aria-hidden="true"><use href="#i-user"/></svg>
         <span>账号设置</span>
@@ -158,6 +163,61 @@
       </section>
 
       <div id="groups"></div>
+    </section>
+
+    <!-- 我的视图 -->
+    <section id="viewMe" class="view" hidden>
+      <div class="page-head">
+        <h1>我的</h1>
+        <span class="page-meta" id="meMeta"></span>
+        <div class="head-tools">
+          <button class="btn ghost sm" id="btnClaimOrphan" hidden>认领存量文档</button>
+        </div>
+      </div>
+      <div class="me-sum" id="meSum"></div>
+      <div class="me-tabs">
+        <div class="segmented" id="meTabs" role="tablist" aria-label="我的视图">
+          <button data-metab="docs" class="on">我上传的</button>
+          <button data-metab="shares">我的分享</button>
+          <button data-metab="reading">我读过的</button>
+        </div>
+      </div>
+      <div id="meBody"></div>
+    </section>
+
+    <!-- 专题总览视图 -->
+    <section id="viewTopics" class="view" hidden>
+      <div class="page-head">
+        <h1>专题</h1>
+        <span class="page-meta" id="topicsMeta"></span>
+        <div class="head-tools">
+          <button class="btn primary sm" id="btnNewFam" hidden>新建专题</button>
+        </div>
+      </div>
+      <div id="topicsBody"></div>
+    </section>
+
+    <!-- 单个专题视图 -->
+    <section id="viewTopic" class="view" hidden>
+      <div class="topic-head">
+        <button class="topic-back" id="btnTopicBack" title="返回专题" aria-label="返回专题">
+          <svg width="17" height="17" aria-hidden="true"><use href="#i-back"/></svg>
+        </button>
+      </div>
+      <div class="page-head topic-titlebar">
+        <h1 id="topicTitle">专题</h1>
+        <span class="page-meta" id="topicMeta"></span>
+        <div class="head-tools">
+          <button class="icon-btn sm" id="btnTopicEdit" title="编辑专题" aria-label="编辑专题" hidden>
+            <svg width="16" height="16" aria-hidden="true"><use href="#i-pencil"/></svg>
+          </button>
+          <button class="icon-btn sm" id="btnTopicShare" title="分享专题" aria-label="分享专题">
+            <svg width="16" height="16" aria-hidden="true"><use href="#i-share"/></svg>
+          </button>
+        </div>
+      </div>
+      <p class="topic-desc" id="topicDesc" hidden></p>
+      <div id="topicBody"></div>
     </section>
 
     <!-- 检索 / 列表视图 -->
@@ -250,7 +310,7 @@
       <small>PDF · Word · PPT · Excel · 图片 · 文本</small>
     </div>
     <div class="fields">
-      <label>归入专题<input id="upFamily" placeholder="留空自动归组"></label>
+      <label>归入专题<select id="upFamily"><option value="">未归类（待分配）</option></select></label>
       <label>批次<input id="upBatch" placeholder="可选"></label>
       <label>标签<input id="upTags" placeholder="逗号分隔，可选"></label>
     </div>

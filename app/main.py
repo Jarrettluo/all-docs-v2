@@ -19,7 +19,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from . import (agent, audit, auth, db, parse as parser, ratelimit,
+from . import (agent, audit, auth, db, families, parse as parser, ratelimit,
                search as searcher, service, share, store, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -477,6 +477,129 @@ def me(request: Request):
     if not row:
         raise HTTPException(401, "未登录")
     return out(users.public_view(row))
+
+
+# ---------------- 我的 ----------------
+#
+# 为什么单独开一组接口而不是复用 /api/docs：
+# 那组接口是「看全部文档」，没有归属概念（409 份存量文档 owner_id 全空，
+# 按 owner 过滤会得到 0 条）。这里三个列表各自有自己的语义与排序：
+#   · 我的上传 → 我传的，按上传时间倒序
+#   · 我的分享 → 我发的外链，按创建时间倒序，带访问次数
+#   · 我的阅读 → 我读过的，按阅读时间倒序
+
+@app.get("/api/me/overview")
+def me_overview(request: Request):
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    uid = row["id"]
+
+    up = db.q1(f"SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM docs "
+               f"WHERE owner_id=? AND {db.ALIVE}", (uid,))
+    sh = db.q1("SELECT COUNT(*) c FROM shares WHERE created_by=? AND COALESCE(revoked,0)=0",
+               (uid,))
+    rd = db.q1("SELECT COUNT(*) c FROM progress WHERE user_id=?", (uid,))
+    co = db.q1("SELECT COUNT(*) c FROM collections WHERE user_id=?", (uid,))
+    # 未归属的存量文档数：给管理员一个「认领」入口，
+    # 否则 409 份历史文档永远不属于任何人，「我的上传」看着像坏了
+    orphan = db.q1(f"SELECT COUNT(*) c FROM docs WHERE COALESCE(owner_id,'')='' AND {db.ALIVE}")
+
+    return out({
+        "stats": {
+            "uploads": int(up["c"]) if up else 0,
+            "bytes": int(up["s"]) if up else 0,
+            "shares": int(sh["c"]) if sh else 0,
+            "reading": int(rd["c"]) if rd else 0,
+            "collections": int(co["c"]) if co else 0,
+        },
+        "orphan": int(orphan["c"]) if orphan else 0,
+        "can_claim": users.has_perm(row, "manage"),
+        "user": users.public_view(row),
+    })
+
+
+@app.get("/api/me/docs")
+def me_docs(request: Request, limit: int = 40, offset: int = 0):
+    """我上传的文档。"""
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    uid = row["id"]
+    total = db.q1(f"SELECT COUNT(*) c FROM docs WHERE owner_id=? AND {db.ALIVE}", (uid,))
+    rows = db.q(
+        f"SELECT d.*, f.name AS family_name FROM docs d "
+        f"LEFT JOIN families f ON f.id = d.family_id "
+        f"WHERE d.owner_id=? AND {db.ALIVE} "
+        f"ORDER BY d.created_at DESC LIMIT ? OFFSET ?",
+        (uid, min(limit, 200), offset))
+    return out({"total": int(total["c"]) if total else 0,
+                "docs": [db.row_to_doc(r) for r in rows]})
+
+
+@app.get("/api/me/reading")
+def me_reading(request: Request, limit: int = 30, offset: int = 0):
+    """我读过的（按阅读时间倒序）。"""
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    uid = row["id"]
+    # JOIN docs 必须带 ALIVE：已删文档不该出现在「我读过的」里
+    total = db.q1(f"SELECT COUNT(*) c FROM progress p JOIN docs d ON d.id=p.doc_id "
+                  f"WHERE p.user_id=? AND {db.ALIVE}", (uid,))
+    rows = db.q(
+        f"SELECT p.doc_id, p.page, p.pct, p.updated_at, "
+        f"d.title, d.ext, d.kind, d.page_count, d.thumb, d.family_id, f.name AS family_name "
+        f"FROM progress p JOIN docs d ON d.id=p.doc_id "
+        f"LEFT JOIN families f ON f.id=d.family_id "
+        f"WHERE p.user_id=? AND {db.ALIVE} "
+        f"ORDER BY p.updated_at DESC LIMIT ? OFFSET ?",
+        (uid, min(limit, 200), offset))
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["display_title"] = db._with_ext(d.get("title") or "", d.get("ext") or "")
+        d["pct"] = round(min(max(float(d.get("pct") or 0), 0), 1) * 100)
+        items.append(d)
+    return out({"total": int(total["c"]) if total else 0, "items": items})
+
+
+@app.get("/api/me/shares")
+def me_shares(request: Request, limit: int = 40):
+    """我创建的分享（带访问次数）。"""
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    items = share.list_all(limit=min(limit, 200), created_by=row["id"])
+    # 把「访问了几次」补上：列表页要显示这个，但 list_all 为了轻量没查
+    for it in items:
+        try:
+            v = db.q1("SELECT COUNT(*) c FROM share_visits WHERE share_id=?", (it["id"],))
+            it["visits"] = int(v["c"]) if v else 0
+        except Exception:
+            it["visits"] = 0
+    return out({"items": items})
+
+
+@app.post("/api/me/claim-orphans")
+def me_claim_orphans(request: Request):
+    """把无归属的存量文档认领到自己名下（仅管理员）。
+
+    v1 迁移来的 409 份文档 owner_id 全是空 —— 它们既不出现在任何人的
+    「我的上传」里，也没人能通过「归属优先」的规则管理它们。
+    与其让管理员逐份改，不如给一个明确的一次性动作。
+    这是不可逆的批量写，所以只给 manage 权限，且记审计。
+    """
+    row = _require(request, "manage")
+    n = db.q1(f"SELECT COUNT(*) c FROM docs WHERE COALESCE(owner_id,'')='' AND {db.ALIVE}")
+    count = int(n["c"]) if n else 0
+    if count:
+        db.ex(f"UPDATE docs SET owner_id=? WHERE COALESCE(owner_id,'')='' AND {db.ALIVE}",
+              (row["id"],))
+        audit.log(audit.UPDATE, user_row=row, target_type="doc", target_id="",
+                  target_name="存量文档", ip=_client_ip(request),
+                  detail=f"认领无归属文档 {count} 份")
+    return out({"claimed": count})
 
 
 @app.post("/api/me/password")
@@ -1434,7 +1557,35 @@ def doc_update(doc_id: str, request: Request, payload: dict = Body(...)):
     if not row:
         raise HTTPException(404, "文档不存在")
     _own_doc(row, me_row)
-    fields = ["title", "kind", "family", "batch", "doc_no", "year", "publisher", "note"]
+
+    # 专题走实体绑定，不当普通文本字段处理。
+    #
+    # 以前「专题」只是一个可自由输入的字符串，保存就直接 UPDATE docs.family。
+    # 现在专题是实体（families 表 + docs.family_id），如果还允许直接写字符串，
+    # 就会出现「文档的 family 叫 X，但没有任何专题叫 X」的孤儿状态 ——
+    # 这些文档在专题页里看不到，在侧栏专题列表里也看不到，直接蒸发。
+    # 所以：名字必须先存在于 families 里，否则拒绕，提示先去建专题。
+    fam_notice = ""
+    fam_arg = None
+    if "family_id" in payload:
+        fam_arg = str(payload.get("family_id") or "").strip()
+    elif "family" in payload:
+        want = str(payload.get("family") or "").strip()
+        if not want:
+            fam_arg = ""
+        else:
+            hit = families.by_name(want)
+            if not hit:
+                raise HTTPException(
+                    400, f"专题「{want}」不存在。请先到专题页创建，或从下拉里选一个已有专题。")
+            fam_arg = hit["id"]
+    if fam_arg is not None:
+        try:
+            families.bind(doc_id, fam_arg)
+        except families.FamilyError as e:
+            raise HTTPException(400, str(e))
+
+    fields = ["title", "kind", "batch", "doc_no", "year", "publisher", "note"]
     sets, args = [], []
     for f in fields:
         if f in payload:
@@ -1453,6 +1604,8 @@ def doc_update(doc_id: str, request: Request, payload: dict = Body(...)):
         db.ex(f"UPDATE docs SET {', '.join(sets)} WHERE id=?", args)
         # 记下改了哪些字段（值不记，有些字段可能很长）
         changed = [k for k in payload.keys() if k in fields or k == "tags"]
+        if fam_arg is not None:
+            changed.append("family")
         audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
                   target_name=str(payload.get("title") or row.get("title") or ""),
                   ip=_client_ip(request), detail="字段: " + ",".join(changed))
@@ -1477,15 +1630,16 @@ def doc_reparse(doc_id: str, request: Request):
 @app.post("/api/upload")
 async def upload(request: Request,
                  files: list[UploadFile] = File(default=[]),
-                 family: str = Form(""), batch: str = Form(""),
-                 tags: str = Form(""), kind: str = Form("")):
+                 family: str = Form(""), family_id: str = Form(""),
+                 batch: str = Form(""), tags: str = Form(""), kind: str = Form("")):
     me_row = _require(request, "upload")
     results = []
     for f in files or []:
         try:
             name = f.filename or "未命名"
             res = service.save_upload(name, f.file,
-                                      {"family": family, "batch": batch, "tags": tags,
+                                      {"family": family, "family_id": family_id,
+                                       "batch": batch, "tags": tags,
                                        "kind": kind, "owner_id": me_row["id"]})
             results.append(res)
             # 审计：谁传了什么（这是「谁上传过什么文档」的唯一来源）
@@ -2104,6 +2258,133 @@ def collection_delete(cid: str, request: Request):
     return out({"deleted": True})
 
 
+# ---------------- 专题（family）----------------
+#
+# 权限模型：策展型容器 + 开放贡献
+#   · 建 / 改名 / 改元信息 / 归档 / 删除 / 调顺序 → 仅管理员（manage）
+#   · 查看、往已有专题上传、打标签         → 登录即可
+#
+# 为什么把「建」收这么紧：专题原来是个自由文本框（留空自动归组），
+# 传一份 GB/T 标准就自动冒出「GB/T35273」专题、传一个测试文件就多一个「测试」。
+# 这类单篇伪专题没有归档价值，只会把侧栏和书架稀释掉。
+# 收掉「建」之后，垃圾专题从源头上就不会再产生。
+
+@app.get("/api/families")
+def families_list(request: Request, kind: str = "", q: str = "",
+                  archived: int = 0):
+    me_row = _current_user(request) or {}
+    admin = users.has_perm(me_row, "manage")
+    items = families.list_all(include_archived=bool(archived), kind=kind, admin=admin, q=q)
+    return out({"items": items, "summary": families.summary() if admin else None})
+
+
+@app.get("/api/families/{fid}")
+def family_detail(fid: str, request: Request, sort: str = "", limit: int = 60,
+                  offset: int = 0, month: str = ""):
+    me_row = _current_user(request) or {}
+    admin = users.has_perm(me_row, "manage")
+    fam = families.get(fid)
+    if not fam:
+        raise HTTPException(404, "专题不存在")
+    if not families.can_see(fam, admin=admin):
+        raise HTTPException(403, "无权查看该专题")
+    srt = sort or ("manual" if fam["sort_mode"] == "manual" else "created")
+    body = families.docs(fid, limit=min(limit, 200), offset=offset, sort=srt, month=month)
+    return out({"family": fam, "total": body["total"], "docs": body["docs"],
+                "months": body["months"], "can_edit": admin})
+
+
+@app.post("/api/families")
+def family_create(request: Request, payload: dict = Body(...)):
+    me_row = _require(request, "manage")
+    try:
+        r = families.create(
+            payload.get("name") or "",
+            kind=str(payload.get("kind") or "misc"),
+            description=str(payload.get("description") or ""),
+            lecturer=str(payload.get("lecturer") or ""),
+            owner_id=me_row["id"],
+            visibility=str(payload.get("visibility") or "internal"),
+            allow_member_share=bool(payload.get("allow_member_share", True)),
+        )
+    except families.FamilyError as e:
+        raise HTTPException(400, str(e))
+    audit.log(audit.UPDATE, user_row=me_row, target_type="family", target_id=r["id"],
+              target_name=r["name"], ip=_client_ip(request), detail="新建专题")
+    return out(r)
+
+
+@app.post("/api/families/{fid}/update")
+def family_update(fid: str, request: Request, payload: dict = Body(...)):
+    me_row = _require(request, "manage")
+    try:
+        r = families.update(fid, payload)
+    except families.FamilyError as e:
+        raise HTTPException(400, str(e))
+    audit.log(audit.UPDATE, user_row=me_row, target_type="family", target_id=fid,
+              target_name=r.get("name") or "", ip=_client_ip(request),
+              detail="修改专题 " + ",".join(k for k in payload.keys()))
+    return out(r)
+
+
+@app.delete("/api/families/{fid}")
+def family_delete(fid: str, request: Request, mode: str = "unbind"):
+    """删除专题。
+
+    mode=unbind（默认）：文档保留，只解绑 → 回「未归类」。
+        专题是容器，删容器不该连内容一起毁 —— 这是安全的默认值。
+    mode=purge：文档一并进回收站（仍可 30 天内恢复）。
+    """
+    me_row = _require(request, "manage")
+    try:
+        r = families.remove(fid, mode=mode)
+    except families.FamilyError as e:
+        raise HTTPException(400, str(e))
+    audit.log(audit.DELETE, user_row=me_row, target_type="family", target_id=fid,
+              target_name=r["name"], ip=_client_ip(request),
+              detail=f"删除专题 mode={r['mode']} 含 {r['docs']} 份文档")
+    return out(r)
+
+
+@app.post("/api/families/{fid}/bind")
+def family_bind(fid: str, request: Request, payload: dict = Body(...)):
+    """把文档移入/移出专题（管理员才能移别人传的）。"""
+    me_row = _require(request, "upload")
+    ids = payload.get("ids") or ([payload.get("doc_id")] if payload.get("doc_id") else [])
+    ids = [i for i in ids if i]
+    if not ids:
+        raise HTTPException(400, "请选择文档")
+    admin = users.has_perm(me_row, "manage")
+    done, denied = 0, []
+    for did in ids:
+        row = db.doc_by_id(did)
+        if not row:
+            continue
+        # 归属：自己的随便移；别人的要 manage
+        owner = (row.get("owner_id") or "").strip()
+        if owner and owner != me_row["id"] and not admin:
+            denied.append(row.get("title") or did)
+            continue
+        try:
+            families.bind(did, fid)
+            done += 1
+        except families.FamilyError:
+            denied.append(row.get("title") or did)
+    if done:
+        audit.log(audit.UPDATE, user_row=me_row, target_type="family", target_id=fid,
+                  ip=_client_ip(request), detail=f"移入专题 {done} 份")
+    return out({"done": done, "denied": denied})
+
+
+@app.post("/api/families/{fid}/reorder")
+def family_reorder(fid: str, request: Request, payload: dict = Body(...)):
+    me_row = _require(request, "manage")
+    if not families.raw(fid):
+        raise HTTPException(404, "专题不存在")
+    n = families.reorder(fid, payload.get("ids") or [])
+    return out({"done": n})
+
+
 @app.post("/api/bulk")
 def bulk(request: Request, payload: dict = Body(...)):
     ids = payload.get("ids") or []
@@ -2168,7 +2449,34 @@ def bulk(request: Request, payload: dict = Body(...)):
                   (val, i, (seq["s"] if seq else 0) + n))
             n += 1
         return out({"done": len(ids)})
-    field = {"family": "family", "batch": "batch"}.get(action)
+    # ---- 归入专题：走实体绑定，不接受自由文本 ----
+    #
+    # 以前这是 UPDATE docs SET family='随便一个名字'。专题实体化后那么干会造出
+    # 「文档的 family 叫 X，但没有专题叫 X」的孤儿：专题页看不到、侧栏也看不到，
+    # 文档从界面上直接蒸发。所以这里只接受 family_id（value）或者值里有
+    # 对应 families 行的名字；空字符串 = 取消归类。
+    if action == "family":
+        fid = str(val or "").strip()
+        if fid:
+            fam = families.raw(fid)
+            if not fam:
+                fam = families.by_name(fid)
+            if not fam:
+                raise HTTPException(400, "专题不存在，请先到专题页创建")
+            fid = fam["id"]
+        n = 0
+        for i in ids:
+            row = db.doc_by_id(i)
+            if not row:
+                continue
+            try:
+                families.bind(i, fid)
+                n += 1
+            except families.FamilyError:
+                continue
+        return out({"done": n})
+
+    field = {"batch": "batch"}.get(action)
     for i in ids:
         if field:
             # 回收站里的文档不该被批量改属性（改了也是白改，恢复后还带着）
@@ -2624,6 +2932,7 @@ def share_create(doc_id: str, request: Request, payload: dict = Body(default={})
             created_by=me_row["id"],
             scope=scope,
             family=str(payload.get("family") or "").strip(),
+            family_id=str(payload.get("family_id") or "").strip(),
         )
     except ValueError as e:
         raise HTTPException(400, str(e))

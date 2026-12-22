@@ -224,18 +224,26 @@ def run(c: "Client", R: "Report", ctx: dict):
     # ══════════════════════════════════════════════════════
     R.section("K. 批量操作与打包下载")
 
+    fam_bulk = adm.fam_id("批量自测")
     bid = []
     for i in range(3):
         x = u.upload_id(f"批量测试{i}.txt", f"批量内容 {i} 用于打包验证。".encode(),
-                        family="批量自测")
+                        family_id=fam_bulk)
         if x:
             bid.append(x)
     time.sleep(4)
 
     if len(bid) >= 3:
-        # bulk 改专题
-        r = u.post("/api/bulk", {"ids": bid[:2], "action": "family", "value": "批量改名"})
+        # bulk 改专题：value 现在必须是已存在的专题 id（或已存在的专题名）
+        fam_bulk2 = adm.fam_id("批量改名")
+        r = u.post("/api/bulk", {"ids": bid[:2], "action": "family", "value": fam_bulk2})
         R.eq(r.status, 200, "批量改专题")
+        r = u.get(f"/api/doc/{bid[0]}")
+        R.eq((r.data or {}).get("family"), "批量改名", "批量改专题已生效")
+        # 不存在的专题要被拒（否则会造出孤儿专题）
+        r = u.post("/api/bulk", {"ids": bid[:2], "action": "family",
+                                 "value": "不存在的专题xyz"})
+        R.eq(r.status, 400, "批量改到不存在的专题被拒")
 
         # bulk 加标签
         r = u.post("/api/bulk", {"ids": bid[:2], "action": "tags", "value": "批量标签"})

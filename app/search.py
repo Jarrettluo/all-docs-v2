@@ -500,9 +500,21 @@ def facets() -> dict:
     kinds = [{"key": r["kind"], "count": r["c"]} for r in
              db.q(f"SELECT kind, COUNT(*) c FROM docs WHERE {db.ALIVE} "
                   "GROUP BY kind ORDER BY c DESC")]
-    families = [{"key": r["family"], "count": r["c"]} for r in
-                db.q(f"SELECT family, COUNT(*) c FROM docs WHERE family<>'' AND {db.ALIVE} "
-                     "GROUP BY family ORDER BY c DESC, family LIMIT 300")]
+    # 专题从 families 表出（而不是 docs.family 分组）：
+    # 这样才能带上 id / 类型，前端点进去能到专题页；
+    # 且空专题（刚建还没传东西）也能出现在侧栏里。
+    from . import families as _fam
+    try:
+        fam_rows = _fam.list_all()
+        fam_list = [{"key": f["name"], "id": f["id"], "count": f["count"],
+                     "kind": f["kind"]} for f in fam_rows]
+        fam_list.sort(key=lambda x: (-x["count"], x["key"]))
+    except Exception:
+        # 老库还没跑完回填时退回旧逻辑，不让整个 /facets 挂掉
+        fam_list = [{"key": r["family"], "count": r["c"]} for r in
+                    db.q(f"SELECT family, COUNT(*) c FROM docs WHERE family<>'' AND {db.ALIVE} "
+                         "GROUP BY family ORDER BY c DESC, family LIMIT 300")]
+    families = fam_list
     batches = [{"key": r["batch"], "count": r["c"]} for r in
                db.q(f"SELECT batch, COUNT(*) c FROM docs WHERE batch<>'' AND {db.ALIVE} "
                     "GROUP BY batch ORDER BY c DESC, batch LIMIT 300")]

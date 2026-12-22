@@ -63,9 +63,13 @@ def run(c: "Client", R: "Report", ctx: dict):
         ("测试文档.pdf", _MIN_PDF, "pdf", "pdf"),
     ]
 
+    # 专题实体化后，上传时的归组必须是**已存在**的专题（family_id）。
+    # 先建一个「自测」专题，后面所有样例都挂到它上面。
+    fam_self = adm.fam_id("自测")
+
     ids = {}
     for name, content, want_kind, ext in samples:
-        did = u.upload_id(name, content, family="自测")
+        did = u.upload_id(name, content, family_id=fam_self)
         if not did:
             R.bad(f"上传 {name}", "未返回 doc_id")
             continue
@@ -134,7 +138,9 @@ def run(c: "Client", R: "Report", ctx: dict):
 
     did = ids.get("txt")
     if did:
-        # 改元数据
+        # 改元数据：专题现在是实体绑定，传 family_id（或已存在的专题名）。
+        # 这里顺带验证「用名字」那条兼容路径也能走通。
+        fam_ren = adm.fam_id("自测改名")
         r = u.post(f"/api/doc/{did}/update",
                    {"title": "改名后的测试文本", "family": "自测改名",
                     "batch": "B1", "tags": ["标签甲", "标签乙"],
@@ -145,6 +151,19 @@ def run(c: "Client", R: "Report", ctx: dict):
         d = r.data or {}
         R.eq(d.get("title"), "改名后的测试文本", "标题已更新")
         R.eq(d.get("family"), "自测改名", "专题已更新")
+        R.eq(d.get("family_id"), fam_ren, "专题绑定到 id")
+        # 不存在的专题名应被拒（这是防孤儿的关键约束）
+        r = u.post(f"/api/doc/{did}/update", {"family": "这个专题不存在xyz"})
+        R.eq(r.status, 400, "不存在的专题名被拒绝")
+
+        # 改用 family_id 也能改专题（前端下拉走的就是这条）
+        fam_alt = adm.fam_id("自测改名二")
+        r = u.post(f"/api/doc/{did}/update", {"family_id": fam_alt})
+        R.eq(r.status, 200, "按 family_id 改专题")
+        r = u.get(f"/api/doc/{did}")
+        R.eq((r.data or {}).get("family"), "自测改名二", "family 名字同步更新")
+        # 还原回去，后面的断言按「自测改名」来
+        u.post(f"/api/doc/{did}/update", {"family_id": fam_ren})
         R.check("标签甲" in (d.get("tags") or []), "标签已更新",
                 f"实际 {d.get('tags')}")
 
@@ -206,6 +225,8 @@ def run(c: "Client", R: "Report", ctx: dict):
     f = r.data or {}
     R.check(bool(f.get("kinds")), "分面返回类型统计")
     R.check(bool(f.get("families")), "分面返回专题统计")
+    R.check(all("id" in x for x in (f.get("families") or [])),
+            "分面专题带 id（可进专题页）")
 
     kind = (f.get("kinds") or [{}])[0].get("key")
     if kind:

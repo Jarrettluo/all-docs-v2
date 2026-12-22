@@ -604,7 +604,11 @@ body.pick-mode .doc-wrap .doc-kind { left: 34px; }
 }
 .doc-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .doc-glyph {
-  font-family: var(--serif); font-size: 26px; letter-spacing: .08em;
+  /* 20px 而不是 26px：无封面时显示的是 kind 名，
+     markdown / excel 这种七八个字母的标签在 190px 卡片里
+     26px 会顶到左右边（实测「MARKDOWN」几乎贴边）。
+     20px 刚好留出呼吸，短标签（PDF）也不会显小。 */
+  font-family: var(--serif); font-size: 20px; letter-spacing: .06em;
   color: var(--ink-4); opacity: .7; text-transform: uppercase;
 }
 .doc-cover::after {
@@ -1048,7 +1052,12 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
   display: grid; place-items: center;
 }
 .d-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.d-cover .doc-glyph { font-size: 20px; }
+.d-cover .doc-glyph {
+  /* 抽屉里的封面只有 96px 宽，20px 的 MARKDOWN 会被裁成 MARKDO…
+     这里单独收小，不影响书架卡片上的 20px。 */
+  font-size: 12px; letter-spacing: .04em; text-align: center;
+  padding: 0 6px; line-height: 1.3; word-break: break-word;
+}
 .d-titlewrap { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .d-title { font-family: var(--serif); font-size: 19px; line-height: 1.4; font-weight: 700; }
 .d-facts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--ink-4); font-family: var(--mono); }
@@ -1089,7 +1098,11 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
   height: 31px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card);
   color: var(--ink); padding: 0 9px; font-size: 13px; font-family: inherit; outline: 0;
 }
-.d-field input:focus { border-color: var(--cinnabar); }
+.d-field input:focus, .d-field select:focus { border-color: var(--cinnabar); }
+/* 专题下拉单独一行时，下方标签块要留出与栅格一致的间距 */
+#d_family { margin-bottom: 2px; }
+/* 「发布方」是 5 个字段里的最后一个，双列会留半个空位 —— 让它横跨整行 */
+.d-grid .d-field:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
 .sib {
   display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 7px;
@@ -1726,3 +1739,234 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
 .dv-note { color: var(--ink-4); flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .d-ver-row .btn { flex: 0 0 auto; }
+
+/* ==========================================================================
+   专题（family）
+   ==========================================================================
+   设计取向：这是「归档容器」的目录页，不是内容页。
+   所以刻意做减法 —— 不用卡片网格（那会跟书架抢视觉），
+   改成密集的目录行：名字 + 份数 + 最近更新，一眼扫完。
+   层次靠留白与字重，不靠色块和边框堆叠。 */
+
+/* ---------- 总览 ---------- */
+.topics-sum { display: flex; gap: 22px; flex-wrap: wrap; padding: 18px 0 4px; }
+.ts-item { display: flex; align-items: baseline; gap: 6px; }
+.ts-n { font-family: var(--serif); font-size: 19px; font-weight: 700; letter-spacing: .02em; }
+.ts-l { font-size: 11.5px; color: var(--ink-4); }
+
+.topic-group { padding: 24px 0 4px; }
+.tg-head {
+  display: flex; align-items: baseline; gap: 9px;
+  padding: 0 0 10px; border-bottom: 1px solid var(--line);
+}
+.tg-name {
+  font-family: var(--serif); font-size: 13px; font-weight: 700;
+  letter-spacing: .06em; color: var(--ink-2);
+}
+.tg-n { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); }
+
+/* 目录行：桌面端一行一件事，左对齐阅读 */
+.topic-row {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 13px 2px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; text-align: left; color: inherit; font: inherit;
+  cursor: pointer; transition: background .15s;
+}
+.topic-row:hover { background: color-mix(in srgb, var(--paper-2) 60%, transparent); }
+.topic-row:last-child { border-bottom: 0; }
+.tr-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tr-name {
+  font-family: var(--serif); font-size: 15px; font-weight: 700; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: color .15s;
+}
+.topic-row:hover .tr-name { color: var(--cinnabar); }
+.tr-desc {
+  font-size: 12px; color: var(--ink-4); line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tr-side {
+  flex: 0 0 auto; display: flex; align-items: baseline; gap: 10px;
+  font-family: var(--mono); font-size: 11px; color: var(--ink-4);
+}
+.tr-count { font-size: 12.5px; color: var(--ink-3); }
+.tr-count b { font-weight: 600; color: var(--ink-2); }
+
+/* 可疑专题（自动归组出来的单篇）：给一条淡淡的提醒，不抢眼但看得见 */
+.topic-row.is-suspect .tr-name { color: var(--ink-3); }
+.tr-flag {
+  font-size: 10px; font-family: var(--sans); letter-spacing: .02em;
+  color: var(--cinnabar); background: var(--cinnabar-wash);
+  padding: 1px 6px; border-radius: 999px; flex: 0 0 auto;
+}
+
+/* ---------- 单个专题 ---------- */
+.topic-head { padding: 28px 0 0; }
+.topic-back {
+  width: 30px; height: 30px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink-3);
+  display: grid; place-items: center; padding: 0;
+  transition: color .15s, border-color .15s;
+}
+.topic-back:hover { color: var(--ink); border-color: var(--line-2); }
+.topic-titlebar { padding-top: 14px; }
+.topic-titlebar h1 { font-size: 28px; }
+.topic-desc {
+  font-size: 13.5px; color: var(--ink-3); line-height: 1.75;
+  max-width: 62ch; margin: 12px 0 0;
+}
+.topic-facts {
+  display: flex; gap: 16px; flex-wrap: wrap;
+  padding: 14px 0 2px; font-size: 12px; color: var(--ink-4);
+}
+.topic-facts span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* 专题内的月份折叠（日报类） */
+.topic-months {
+  display: flex; gap: 6px; flex-wrap: wrap; padding: 16px 0 0;
+}
+.tm-btn {
+  border: 1px solid var(--line); background: var(--card); color: var(--ink-3);
+  font-size: 12px; font-family: var(--mono); padding: 3px 9px; border-radius: 999px;
+  transition: all .15s;
+}
+.tm-btn:hover { color: var(--ink); border-color: var(--line-2); }
+.tm-btn.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* 专题内的文档区沿用已有的 .docs-grid / .doc-list */
+.topic-docs { padding: 20px 0 0; }
+
+/* ---------- 编辑抽屉里的字段 ---------- */
+.fam-form { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 8px; }
+.fam-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.fam-form input, .fam-form textarea, .fam-form select {
+  font-family: inherit; font-size: 16px; color: var(--ink);
+  background: var(--card); border: 1px solid var(--line-2);
+  border-radius: 8px; padding: 9px 11px; width: 100%;
+}
+.fam-form textarea { min-height: 76px; resize: vertical; line-height: 1.6; font-size: 15px; }
+.fam-form input:focus, .fam-form textarea:focus, .fam-form select:focus {
+  outline: 2px solid color-mix(in srgb, var(--cinnabar) 30%, transparent);
+  outline-offset: -1px; border-color: var(--cinnabar);
+}
+.fam-kinds { display: flex; gap: 6px; flex-wrap: wrap; }
+.fam-kinds button {
+  border: 1px solid var(--line-2); background: var(--card); color: var(--ink-3);
+  font-size: 12.5px; padding: 5px 12px; border-radius: 999px; transition: all .15s;
+}
+.fam-kinds button.on {
+  background: var(--card); border-color: var(--line-2); color: var(--ink);
+  font-weight: 600; box-shadow: var(--shadow-sm);
+}
+.fam-form .frow { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--ink-3); }
+.fam-form .frow input[type=checkbox] {
+  /* 系统默认是亮蓝色，跟全站暖米+砖红完全不搭 */
+  width: 16px; height: 16px; flex: 0 0 auto;
+  accent-color: var(--cinnabar);
+}
+.fam-danger {
+  margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line);
+  display: flex; gap: 9px; flex-wrap: wrap; align-items: center;
+}
+.fam-danger .fh { flex: 100%; font-size: 11.5px; color: var(--ink-4); }
+
+/* 手机端：目录行压紧，侧栏数字换行到名字下面 */
+@media (max-width: 860px) {
+  .topics-sum { gap: 16px; padding: 14px 0 2px; }
+  .ts-n { font-size: 17px; }
+  /* 手机端把「份数/时间」折到简介下面单独一行。
+     原来它和简介挤在同一行，简介只剩一半宽度 ——
+     「面向产线质检的机器视觉系列课程，含相机标定、缺…」这种
+     截断在手机上是纯损失：用户看不出这个专题收什么。 */
+  .topic-row { flex-wrap: wrap; row-gap: 3px; padding: 12px 2px; gap: 0; }
+  .tr-main { flex: 1 1 100%; }
+  .tr-side {
+    flex: 1 1 100%; flex-direction: row; justify-content: flex-start;
+    gap: 10px; margin-top: 2px;
+  }
+  .tr-name { font-size: 14.5px; }
+  .topic-titlebar h1 { font-size: 22px; }
+  .topic-desc { font-size: 13px; }
+  /* 16px 是 iOS 不缩放输入框的门槛 */
+  .fam-form input, .fam-form textarea, .fam-form select { font-size: 16px; }
+}
+
+/* 侧栏「专题」标题右边的「全部」入口：去专题总览 */
+.side-all {
+  float: right; border: 0; background: none; padding: 0;
+  font-size: 11px; color: var(--ink-4); font-family: var(--sans);
+  letter-spacing: 0; cursor: pointer; transition: color .15s;
+}
+.side-all:hover { color: var(--cinnabar); }
+/* 瘦身态下这行放不下，隐藏 */
+body.slim-side .side-all { display: none; }
+
+/* 手机端：侧栏是抽屉，这两个文字入口是唯一的发现路径，
+   不能只是 12px 的小字（实测 22×16，远低于 36px 触摸下限）。
+   撑到 36px 高、44px 宽，视觉上仍是小字，但手指点得中。 */
+@media (max-width: 860px) {
+  .side-all {
+    min-height: 36px; min-width: 44px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 6px; margin: -10px -6px -10px 0;
+    font-size: 12px;
+  }
+}
+
+/* ==========================================================================
+   我的
+   ==========================================================================
+   取向与专题页一致：这是「目录」不是「内容」。
+   统计用大号衬线数字 + 小号标签，不加图标、不加色块 ——
+   四五个数字一眼扫完，比一排彩色卡片安静得多。 */
+
+.me-sum {
+  /* 等分而不是靠左堆：四个数字挤在左边、右边一片空，
+     上面还拉着一条满宽的分割线，看着像没排完版。 */
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px; padding: 22px 0 20px; border-bottom: 1px solid var(--line);
+}
+.me-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ms-n {
+  font-family: var(--serif); font-size: 24px; font-weight: 700;
+  line-height: 1.2; letter-spacing: .01em;
+}
+.ms-l { font-size: 11.5px; color: var(--ink-4); letter-spacing: .02em; }
+
+.me-tabs { padding: 18px 0 4px; }
+
+/* 分享行：与专题目录行同构，但多一列访问次数 */
+.me-share {
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 2px; border-bottom: 1px solid var(--line);
+}
+.ms-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ms-title {
+  font-family: var(--serif); font-size: 14.5px; font-weight: 700;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ms-meta {
+  font-size: 11.5px; color: var(--ink-4);
+  display: flex; gap: 8px; flex-wrap: wrap;
+}
+.ms-side {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
+  font-family: var(--mono); font-size: 11px; color: var(--ink-4);
+}
+.me-share .icon-btn { flex: 0 0 auto; }
+
+/* 「待整理」提示条：只在有存量无归属文档且是管理员时出现 */
+.me-note {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 16px 0 0; padding: 11px 14px;
+  background: var(--paper-2); border: 1px solid var(--line);
+  border-radius: var(--r-md); font-size: 12.5px; color: var(--ink-3);
+}
+.me-note b { color: var(--ink); font-family: var(--mono); }
+
+@media (max-width: 860px) {
+  .me-sum { gap: 20px; padding: 16px 0 14px; }
+  .ms-n { font-size: 20px; }
+  .ms-l { font-size: 11px; }
+  .ms-title { font-size: 14px; }
+}

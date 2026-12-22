@@ -138,8 +138,8 @@ class Client:
         return c
 
     # ---- 便捷 ----
-    def upload(self, filename, content: bytes, family="", batch="", tags="",
-               kind="", ctype="application/octet-stream", path="/api/upload"):
+    def upload(self, filename, content: bytes, family="", family_id="", batch="",
+               tags="", kind="", ctype="application/octet-stream", path="/api/upload"):
         b = "----t" + str(int(time.time() * 1e6))
         body = (
             f"--{b}\r\n"
@@ -148,6 +148,8 @@ class Client:
         ).encode() + content + (
             f"\r\n--{b}\r\n"
             f'Content-Disposition: form-data; name="family"\r\n\r\n{family}\r\n'
+            f"--{b}\r\n"
+            f'Content-Disposition: form-data; name="family_id"\r\n\r\n{family_id}\r\n'
             f"--{b}\r\n"
             f'Content-Disposition: form-data; name="batch"\r\n\r\n{batch}\r\n'
             f"--{b}\r\n"
@@ -166,6 +168,22 @@ class Client:
         files = ((r.data or {}).get("files") or [{}])
         f0 = files[0] if files else {}
         return f0.get("id") or ""
+
+    # ---- 专题 ----
+    #
+    # 专题现在是实体（families 表 + docs.family_id）。上传时只接受
+    # **已存在**的 family_id —— 自由文本名字只有在同名专题存在时才能挂上。
+    # 所以用例需要先建专题，两步走：fam_id() 建/取一个，再传给 upload。
+    def fam_id(self, name, **kw):
+        """建一个专题并返回 id（同名已存在则返回已有的）。"""
+        r = self.post("/api/families", dict({"name": name}, **kw))
+        if r.status == 200 and r.data:
+            return r.data.get("id") or ""
+        lst = self.get("/api/families")
+        for f in ((lst.data or {}).get("items") or []):
+            if f.get("name") == name:
+                return f.get("id") or ""
+        return ""
 
 
 class Report:

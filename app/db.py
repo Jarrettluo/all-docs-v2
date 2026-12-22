@@ -282,6 +282,44 @@ CREATE TABLE IF NOT EXISTS share_visits (
 );
 CREATE INDEX IF NOT EXISTS idx_share_visits_share ON share_visits(share_id);
 
+-- 专题（family）实体化。
+--
+-- 以前 docs.family 只是一个字符串：改名要 UPDATE 几百行、分享表存的是
+-- 字符串快照（改名就断链）、也没处放简介/讲师/封面。
+-- 现在提升成实体表：文档通过 family_id 指向它，改名只改一行。
+-- docs.family 保留为「显示名快照」，两个字段由代码保持同步 ——
+-- 好处是所有既有的按字符串分组的 SQL 一行都不用改。
+CREATE TABLE IF NOT EXISTS families (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT DEFAULT 'misc',
+  description TEXT DEFAULT '',
+  lecturer TEXT DEFAULT '',
+  cover TEXT DEFAULT '',
+  owner_id TEXT DEFAULT '',
+  visibility TEXT DEFAULT 'internal',
+  allow_member_share INT DEFAULT 1,
+  status TEXT DEFAULT 'active',
+  sort_mode TEXT DEFAULT 'manual',
+  auto INT DEFAULT 0,
+  sort INT DEFAULT 0,
+  created_at TEXT DEFAULT '',
+  updated_at TEXT DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_families_name ON families(name);
+CREATE INDEX IF NOT EXISTS idx_families_status ON families(status);
+
+-- 归属：一份文档最多属于一个专题（一对一）。
+-- 多对多的需求由「合集」(collection_docs) 与「标签」(docs.tags) 承担，
+-- 不在这里做 —— 否则「这份东西到底归档在哪」会没有唯一答案。
+ALTER TABLE docs ADD COLUMN IF NOT EXISTS family_id TEXT DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_docs_family_id ON docs(family_id);
+-- 专题内手动排序位。sort_mode='manual' 时按它排，否则按时间。
+ALTER TABLE docs ADD COLUMN IF NOT EXISTS family_seq INT DEFAULT 0;
+
+-- 分享绑 id：改名不再打断已发出的外链
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS family_id TEXT DEFAULT '';
+
 -- 智能体调用记录：谁在什么时候查了什么、读/传了哪份文档
 CREATE TABLE IF NOT EXISTS agent_calls (
   id TEXT PRIMARY KEY,
@@ -326,6 +364,46 @@ def init() -> None:
         pool = _get_pool()
         with pool.connection() as c:
             c.execute(SCHEMA)
+        _backfill_families()
+
+
+def _backfill_families() -> None:
+    """把存量 docs.family 字符串回填成 families 行。幂等。
+
+    为什么要回填而不是让代码兼容两种：专题页/分享/改名都只认 family_id，
+    留一半文档只有字符串会让它们从页面上消失。
+
+    auto=1 的判定：份数 <= 1 的一律标成自动归组（那三个伪专题
+    GB/T35273、CN202310123456.7、测试 就是这么来的），
+    管理员在专题页能一眼看到并解散。
+    """
+    try:
+        rows = q(f"SELECT family, COUNT(*) c FROM docs "
+                 f"WHERE COALESCE(family,'')<>'' AND {ALIVE} GROUP BY family")
+    except Exception:
+        return
+    for r in rows:
+        name = (r.get("family") or "").strip()
+        if not name:
+            continue
+        try:
+            hit = q1("SELECT id FROM families WHERE name=?", (name,))
+            if hit:
+                fid = hit["id"]
+            else:
+                fid = new_id()
+                auto = 1 if int(r.get("c") or 0) <= 1 else 0
+                ex("INSERT INTO families(id,name,kind,auto,created_at,updated_at) "
+                   "VALUES(?,?,?,?,?,?) ON CONFLICT(name) DO NOTHING",
+                   (fid, name, "misc", auto, now(), now()))
+                got = q1("SELECT id FROM families WHERE name=?", (name,))
+                fid = got["id"] if got else fid
+            ex("UPDATE docs SET family_id=? WHERE family=? AND COALESCE(family_id,'')=''",
+               (fid, name))
+            ex("UPDATE shares SET family_id=? WHERE family=? AND COALESCE(family_id,'')=''",
+               (fid, name))
+        except Exception:
+            continue
 
 
 def q(sql: str, args: Iterable[Any] = ()) -> list[dict]:

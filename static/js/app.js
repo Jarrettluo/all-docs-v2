@@ -29,6 +29,16 @@
     homeMonth: {},
     // 侧栏专题目录的搜索词
     famFilter: '',
+    // 专题页 / 总览页
+    topicId: '',
+    topicList: [],
+    topicFamily: null,
+    topicDocs: [],
+    // 侧栏专题高亮用：专题页没有 state.family（它不是筛选条件），
+    // 所以单独记一个 id
+    activeFamId: '',
+    // 我的页当前 tab：docs | shares | reading
+    meTab: 'docs',
     detailDoc: null
   };
 
@@ -301,7 +311,11 @@
           .then(function () { toast('已加入'); loadCollections(); });
         return;
       }
-      var label = act === 'family' ? '专题名' : act === 'batch' ? '批次名' : '标签（逗号分隔）';
+      if (act === 'family') {
+        openFamPicker(ids);
+        return;
+      }
+      var label = act === 'batch' ? '批次名' : '标签（逗号分隔）';
       var val = prompt(label);
       if (val == null || !val.trim()) return;
       post('/bulk', { ids: ids, action: act, value: val.trim() }).then(function () {
@@ -502,7 +516,12 @@
     var kindShort = shortLabels(
       ['全部'].concat(f.kinds.map(function (k) { return kindLabel(k.key); })));
 
-    var html = '<button data-kind="" class="' + (state.kind ? '' : 'on') + '" title="全部 / All">' +
+    // 「全部」的高亮不能只看 state.kind 为空 —— 专题页 / 专题总览页下 kind 也是空，
+    // 那样会出现「全部」和当前专题同时有选中背景，两处高亮互相打架。
+    // 专题页不是「类型筛选」态，所以它不该高亮任何类型项。
+    var inTopic = state.view === 'topic' || state.view === 'topics';
+    var html = '<button data-kind="" class="' +
+      ((!state.kind && !inTopic) ? 'on' : '') + '" title="全部 / All">' +
       '<span class="n-ini" aria-hidden="true">' + esc(kindShort[0]) + '</span>' +
       '<span class="n-dot"></span><span class="nav-text">全部</span>' +
       '<span class="n-count">' + total + '</span></button>';
@@ -548,8 +567,15 @@
     // （数据湖仓日报 / 数据湖仓实战 → 数据湖日 / 数据湖实）
     var famShort = shortLabels(shown.map(function (f) { return f.key; }));
     box.innerHTML = shown.map(function (f, fi) {
-      var on = state.family === f.key && !state.unfiled ? ' on' : '';
-      return '<button data-fam-pick="' + esc(f.key) + '" class="' + on.trim() +
+      // 选中态：在专题页时看 activeFamId，在检索筛选态时看 family 名字。
+      // 只判 family 会漏——专题页根本没设 state.family（它不是筛选）。
+      var on = (state.activeFamId && f.id === state.activeFamId) ||
+        (!state.activeFamId && state.family === f.key && !state.unfiled) ? ' on' : '';
+      // 带 id 就导航到专题页（现在专题是实体，有自己的页面）；
+      // 没 id（老接口回退）才退回「按名字筛选」的老行为。
+      return '<button data-fam-pick="' + esc(f.key) + '"' +
+        (f.id ? ' data-fam-id="' + esc(f.id) + '"' : '') +
+        ' class="' + on.trim() +
         '" title="' + esc(f.key) + '（' + f.count + ' 份）">' +
         '<span class="n-ini" aria-hidden="true">' + esc(famShort[fi]) + '</span>' +
         '<span class="n-name">' + esc(f.key) + '</span>' +
@@ -557,19 +583,29 @@
     }).join('');
   }
 
-  function pickFamily(key) {
+  function pickFamily(key, fid) {
+    if (window.matchMedia('(max-width: 860px)').matches) closeSidebar();
+    // 专题已实体化 → 优先去专题页（那才是「归档容器」的主场，
+    // 能看到简介/讲师/月份折叠/编辑入口，而不是一个干巴巴的筛选结果）
+    if (fid) {
+      topicMonth = '';
+      history.replaceState(null, '', PREFIX + '/?topic=' + fid);
+      showTopic(fid);
+      return;
+    }
+    state.activeFamId = '';
     state.family = key;
     state.unfiled = 0;
     state.kind = '';
     renderSidebar();
     doSearch();
-    if (window.matchMedia('(max-width: 860px)').matches) closeSidebar();
   }
 
   // ---------- 首页 ----------
   function loadHome() {
     showView('home');
     state.coll = '';
+    state.activeFamId = '';
     return Promise.all([api('/home'), loadCollections()]).then(function (res) {
       var h = res[0];
       state.stats = h.stats;
@@ -978,16 +1014,30 @@
     state.view = v;
     $('#viewHome').hidden = v !== 'home';
     $('#viewList').hidden = v !== 'list';
+    var vt = $('#viewTopics'); if (vt) vt.hidden = v !== 'topics';
+    var v1 = $('#viewTopic'); if (v1) v1.hidden = v !== 'topic';
+    var vm = $('#viewMe'); if (vm) vm.hidden = v !== 'me';
     $$('#tabbar button').forEach(function (b) {
       var act = b.getAttribute('data-act');
       b.classList.toggle('on', act === (v === 'home' ? 'home' : 'search'));
     });
+    // 专题页不是「检索」也不是「书架」——Tab 本来就没有第三项，
+    // 之前靠上面那行把它算成 search，结果底部高亮「检索」但页面是专题总览，
+    // 对不上。专题属于浏览路径的延伸，高亮「书架」更贴近用户心智。
+    if (v === 'topics' || v === 'topic' || v === 'me') {
+      $$('#tabbar button').forEach(function (b) {
+        b.classList.toggle('on', b.getAttribute('data-act') === 'home');
+      });
+    }
     window.scrollTo({ top: 0 });
   }
 
   function refresh() {
     // 切密度会整套重渲染；展开量记在 state.homeShown 里，不会缩回 4 份
     if (state.view === 'home') return loadHome();
+    if (state.view === 'topics') return showTopics();
+    if (state.view === 'topic') return showTopic(state.topicId);
+    if (state.view === 'me') return showMe();
     // 正在看某个合集时，切密度要重渲染合集，而不是掉回全量检索
     if (state.coll) return showCollection(state.coll);
     return doSearch(false);
@@ -1131,10 +1181,560 @@
       : '<div class="docs-grid">' + docs.map(docCard).join('') + '</div>';
   }
 
+  // ---------- 专题（总览 + 单专题）----------
+
+  var FAM_KINDS = [
+    { key: 'course', label: '课程' },
+    { key: 'seminar', label: '研讨' },
+    { key: 'series', label: '系列' },
+    { key: 'project', label: '项目' },
+    { key: 'misc', label: '其他' }
+  ];
+  function famKindLabel(k) {
+    var hit = FAM_KINDS.filter(function (x) { return x.key === k; })[0];
+    return hit ? hit.label : '其他';
+  }
+
+  // 总览：按类型分组，每组一行目录。
+  //
+  // 为什么不用卡片网格：书架已经是卡片了，专题页再来一堆卡片会分不清
+  // 「我在看内容还是在看目录」。目录行更适合扫读，也更能装下份数与时间。
+  function showTopics() {
+    showView('topics');
+    state.coll = '';
+    state.topicId = '';
+    state.activeFamId = '';
+    // 必须走 renderSidebar 而不是只重绘专题列表：
+    // 「全部」的高亮与否取决于当前视图（专题页不该高亮任何类型项），
+    // 只调 renderFamNav 的话类型区还是上一次的样式，两处高亮同时亮着。
+    renderSidebar();
+    var btnNew = $('#btnNewFam');
+    if (btnNew) setHidden(btnNew, !(me && can('manage')));
+    $('#topicsBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    return api('/families').then(function (r) {
+      state.topicList = r.items || [];
+      renderTopics(r.summary);
+    }).catch(function (e) {
+      $('#topicsBody').innerHTML = emptyHtml('专题加载失败', e.message);
+    });
+  }
+
+  function renderTopics(summary) {
+    var items = state.topicList || [];
+    $('#topicsMeta').textContent = items.length
+      ? items.length + ' 个专题 · ' + items.reduce(function (s, f) { return s + f.count; }, 0) + ' 份'
+      : '';
+
+    if (!items.length) {
+      $('#topicsBody').innerHTML = emptyHtml('还没有专题',
+        '专题用来归档一门课程、一次研讨会的材料。上传时选一个，或让管理员创建。');
+      return;
+    }
+
+    var html = '';
+    // 概览数字：只要总数、未归类、可疑 —— 多一个都是干扰
+    if (summary) {
+      var sum = '<div class="topics-sum">' +
+        '<div class="ts-item"><b class="ts-n">' + summary.total + '</b><span class="ts-l">个专题</span></div>' +
+        '<div class="ts-item"><b class="ts-n">' + summary.docs + '</b><span class="ts-l">份已归档</span></div>' +
+        '<div class="ts-item"><b class="ts-n">' + summary.unfiled + '</b><span class="ts-l">份未归类</span></div>' +
+        '</div>';
+      html += sum;
+    }
+
+    // 按类型分组（课程 / 研讨 / 系列 / 项目 / 其他）
+    FAM_KINDS.forEach(function (k) {
+      var group = items.filter(function (f) { return (f.kind || 'misc') === k.key; });
+      if (!group.length) return;
+      html += '<div class="topic-group"><div class="tg-head">' +
+        '<span class="tg-name">' + esc(k.label) + '</span>' +
+        '<span class="tg-n">' + group.length + '</span></div>' + group.map(function (f) {
+        return topicRow(f);
+      }).join('') + '</div>';
+    });
+
+    $('#topicsBody').innerHTML = html;
+  }
+
+  function topicRow(f) {
+    var meta = [];
+    meta.push('<span class="tr-count"><b>' + f.count + '</b> 份</span>');
+    if (f.latest) meta.push('<span>' + esc(fmtDate(f.latest)) + '</span>');
+    var suspect = f.auto && f.count <= 1;
+    return '<button class="topic-row' + (suspect ? ' is-suspect' : '') + '" data-topic="' + esc(f.id) + '">' +
+      '<span class="tr-main">' +
+      '<span class="tr-name">' + esc(f.name) +
+      (suspect ? ' <span class="tr-flag">待归类</span>' : '') + '</span>' +
+      (f.description ? '<span class="tr-desc">' + esc(f.description) + '</span>' : '') +
+      '</span>' +
+      '<span class="tr-side">' + meta.join('') + '</span>' +
+      '</button>';
+  }
+
+  var topicSort = 'old';
+  var topicMonth = '';
+
+  function showTopic(fid) {
+    if (!fid) return Promise.resolve();
+    showView('topic');
+    state.topicId = fid;
+    state.activeFamId = fid;
+    // 同上：类型区与专题区的高亮要一起重算，不能只刷一半
+    renderSidebar();
+    $('#topicTitle').textContent = '专题';
+    $('#topicMeta').textContent = '';
+    $('#topicDesc').hidden = true;
+    $('#topicBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    var qs = '?limit=200&sort=' + encodeURIComponent(topicSort || 'old') +
+      (topicMonth ? '&month=' + encodeURIComponent(topicMonth) : '');
+    return api('/families/' + fid + qs).then(function (r) {
+      renderTopic(r);
+    }).catch(function (e) {
+      $('#topicBody').innerHTML = emptyHtml('打不开这个专题', e.message);
+    });
+  }
+
+  function renderTopic(r) {
+    var f = r.family || {};
+    state.topicFamily = f;
+    document.title = f.name + ' · 全文档';
+    $('#topicTitle').textContent = f.name || '专题';
+    $('#topicMeta').textContent = (r.total || 0) + ' 份';
+
+    // 简介与讲师：有才显示，没有就不占位置（空行比没行更难看）
+    var descParts = [];
+    if (f.description) descParts.push(esc(f.description));
+    var facts = [];
+    if (f.lecturer) facts.push(f.lecturer);
+    facts.push(famKindLabel(f.kind));
+    if (f.updated_at) facts.push('更新于 ' + fmtDate(f.updated_at));
+    var descBox = $('#topicDesc');
+    if (descParts.length || facts.length) {
+      descBox.hidden = false;
+      descBox.innerHTML = descParts.join(' ') +
+        '<span class="topic-facts">' + facts.map(function (x) {
+          return '<span>' + esc(x) + '</span>';
+        }).join('') + '</span>';
+    } else {
+      descBox.hidden = true;
+    }
+
+    setHidden($('#btnTopicEdit'), !r.can_edit);
+
+    var html = '';
+    // 月份折叠：只在确实跨多个月的专题（日报类）出现
+    var months = r.months || [];
+    if (months.length > 2) {
+      html += '<div class="topic-months">' +
+        '<button class="tm-btn' + (topicMonth ? '' : ' on') + '" data-tmonth="">全部</button>' +
+        months.slice(0, 12).map(function (m) {
+          return '<button class="tm-btn' + (topicMonth === m.key ? ' on' : '') +
+            '" data-tmonth="' + esc(m.key) + '">' + esc(m.key.slice(2)) + ' · ' + m.count + '</button>';
+        }).join('') + '</div>';
+    }
+
+    var docs = r.docs || [];
+    state.topicDocs = docs;
+    if (!docs.length) {
+      html += emptyHtml('这个专题还是空的', '上传时在「归入专题」里选它，就能放进来。');
+    } else if (state.density === 'list') {
+      html += '<div class="topic-docs"><div class="doc-list">' +
+        docs.map(docCard).join('') + '</div></div>';
+    } else {
+      html += '<div class="topic-docs"><div class="docs-grid">' +
+        docs.map(docCard).join('') + '</div></div>';
+    }
+    $('#topicBody').innerHTML = html;
+  }
+
+  // 专题编辑抽屉：管理员专用。字段少、不折叠 —— 就这几项，藏起来反而难找。
+  function openFamEditor(fam) {
+    var isNew = !fam;
+    fam = fam || { kind: 'course', visibility: 'internal', allow_member_share: true };
+    var kinds = FAM_KINDS.map(function (k) {
+      return '<button type="button" data-fkind="' + k.key + '"' +
+        ((fam.kind || 'misc') === k.key ? ' class="on"' : '') + '>' + k.label + '</button>';
+    }).join('');
+
+    var wrap = document.createElement('div');
+    wrap.className = 'share-modal';
+    wrap.innerHTML =
+      '<div class="share-box">' +
+      '<div class="share-box-head"><h3>' + (isNew ? '新建专题' : '编辑专题') + '</h3>' +
+      '<button class="iconbtn" data-fclose="1" aria-label="关闭">×</button></div>' +
+      '<div class="fam-form">' +
+      '<label>名称<input id="fName" maxlength="60" value="' + esc(fam.name || '') + '" placeholder="如：工业视觉 2026 秋"></label>' +
+      '<label>类型<div class="fam-kinds" id="fKinds">' + kinds + '</div></label>' +
+      '<label>简介<textarea id="fDesc" maxlength="600" placeholder="选填，一句话说明这个专题收什么">' + esc(fam.description || '') + '</textarea></label>' +
+      '<label>讲师 / 主办<input id="fLect" maxlength="80" value="' + esc(fam.lecturer || '') + '" placeholder="选填"></label>' +
+      '<div class="frow"><input type="checkbox" id="fShare"' + (fam.allow_member_share ? ' checked' : '') + '>' +
+      '<label for="fShare" style="flex-direction:row;gap:7px;align-items:center">允许成员分享这个专题</label></div>' +
+      '</div>' +
+      '<div class="share-actions">' +
+      '<button class="btn primary sm" id="fSave">' + (isNew ? '创建' : '保存') + '</button>' +
+      '<button class="btn ghost sm" id="fCancel">取消</button>' +
+      '</div>' +
+      (isNew ? '' :
+        '<div class="fam-danger">' +
+        '<span class="fh">删除专题不会删文档，里面的文档会回到「未归类」。</span>' +
+        '<button class="btn ghost sm" id="fArchive">' + (fam.status === 'archived' ? '恢复' : '归档') + '</button>' +
+        '<button class="btn ghost sm danger" id="fDelete">删除专题</button>' +
+        '</div>') +
+      '</div>';
+    document.body.appendChild(wrap);
+
+    var pickedKind = fam.kind || 'misc';
+    function close() { wrap.remove(); }
+    wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+    $('[data-fclose]', wrap).addEventListener('click', close);
+    $('#fCancel', wrap).addEventListener('click', close);
+    $$('[data-fkind]', wrap).forEach(function (b) {
+      b.addEventListener('click', function () {
+        pickedKind = b.getAttribute('data-fkind');
+        $$('[data-fkind]', wrap).forEach(function (x) { x.classList.toggle('on', x === b); });
+      });
+    });
+
+    $('#fSave', wrap).addEventListener('click', function () {
+      var btn = this;
+      var name = $('#fName', wrap).value.trim();
+      if (!name) { toast('请填写专题名'); return; }
+      var payload = {
+        name: name, kind: pickedKind,
+        description: $('#fDesc', wrap).value.trim(),
+        lecturer: $('#fLect', wrap).value.trim(),
+        allow_member_share: $('#fShare', wrap).checked
+      };
+      btn.disabled = true; btn.textContent = '保存中…';
+      var p = isNew ? post('/families', payload) : post('/families/' + fam.id + '/update', payload);
+      p.then(function (r) {
+        toast(isNew ? '已创建' : '已保存');
+        close();
+        loadFacets();
+        if (isNew) { showTopic(r.id); history.replaceState(null, '', PREFIX + '/?topic=' + r.id); }
+        else showTopic(fam.id);
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = isNew ? '创建' : '保存';
+        toast('保存失败：' + e.message);
+      });
+    });
+
+    var delBtn = $('#fDelete', wrap);
+    if (delBtn) delBtn.addEventListener('click', function () {
+      if (!confirm('删除专题「' + fam.name + '」？\n文档不会被删除，只会回到「未归类」。')) return;
+      del('/families/' + fam.id).then(function () {
+        toast('已删除，文档回到未归类');
+        close(); loadFacets(); showTopics();
+      }).catch(function (e) { toast('删除失败：' + e.message); });
+    });
+    var arcBtn = $('#fArchive', wrap);
+    if (arcBtn) arcBtn.addEventListener('click', function () {
+      var next = fam.status === 'archived' ? 'active' : 'archived';
+      post('/families/' + fam.id + '/update', { status: next }).then(function () {
+        toast(next === 'archived' ? '已归档' : '已恢复');
+        close(); loadFacets(); showTopics();
+      }).catch(function (e) { toast('操作失败：' + e.message); });
+    });
+    setTimeout(function () { var n = $('#fName', wrap); if (n && isNew) n.focus(); }, 60);
+  }
+
+  // 批量「归入专题」：下拉选择器，不是自由输入。
+  //
+  // 为什么不能用 prompt：专题现在是实体，随便输一个名字会造出「文档的 family
+  // 叫 X，但没有专题叫 X」的孤儿（专题页看不到、侧栏也看不到）。
+  // 选择器从源头上就只能选到真实存在的专题。
+  function openFamPicker(ids) {
+    var fams = state.topicList && state.topicList.length
+      ? state.topicList
+      : ((state.facets && state.facets.families) || []).filter(function (f) { return f.id; });
+
+    var wrap = document.createElement('div');
+    wrap.className = 'share-modal';
+    wrap.innerHTML =
+      '<div class="share-box">' +
+      '<div class="share-box-head"><h3>把 ' + ids.length + ' 份归入专题</h3>' +
+      '<button class="iconbtn" data-pclose="1" aria-label="关闭">×</button></div>' +
+      '<div class="fam-form">' +
+      '<label>专题<select id="pFam">' +
+      '<option value="">取消归类（移到未归类）</option>' +
+      fams.map(function (f) {
+        return '<option value="' + esc(f.id) + '">' + esc(f.name || f.key) + '</option>';
+      }).join('') +
+      '</select></label>' +
+      (fams.length ? '' : '<p class="hint">还没有专题，先让管理员建一个。</p>') +
+      '</div>' +
+      '<div class="share-actions">' +
+      '<button class="btn primary sm" id="pGo">确定</button>' +
+      '<button class="btn ghost sm" data-pclose="1">取消</button></div></div>';
+    document.body.appendChild(wrap);
+
+    function close() { wrap.remove(); }
+    wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+    $$('[data-pclose]', wrap).forEach(function (b) { b.addEventListener('click', close); });
+
+    $('#pGo', wrap).addEventListener('click', function () {
+      var btn = this;
+      var fid = $('#pFam', wrap).value;
+      btn.disabled = true; btn.textContent = '处理中…';
+      post('/bulk', { ids: ids, action: 'family', value: fid }).then(function (r) {
+        toast('已处理 ' + (r.done || 0) + ' 份');
+        state.selected = {}; syncSelection();
+        close(); loadFacets(); refresh();
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = '确定';
+        toast('失败：' + e.message);
+      });
+    });
+  }
+
+  // 分享整个专题
+  function openFamShare(fam) {
+    var wrap = document.createElement('div');
+    wrap.className = 'share-modal';
+    wrap.innerHTML =
+      '<div class="share-box">' +
+      '<div class="share-box-head"><h3>分享专题「' + esc(fam.name) + '」</h3>' +
+      '<button class="iconbtn" data-sclose="1" aria-label="关闭">×</button></div>' +
+      '<p class="hint" style="margin:0 0 4px">拿到链接的人能看到这个专题下的全部 ' + fam.count + ' 份文档。</p>' +
+      '<div class="share-form">' +
+      '<label>有效期<select id="fshDays">' +
+      '<option value="0">永久有效</option><option value="1">1 天</option>' +
+      '<option value="7" selected>7 天</option><option value="30">30 天</option></select></label>' +
+      '<label>提取密码<input id="fshPw" placeholder="留空则无需密码" autocomplete="new-password"></label>' +
+      '</div>' +
+      '<div class="share-actions">' +
+      '<button class="btn primary sm" id="fshGo">生成链接</button>' +
+      '<button class="btn ghost sm" data-sclose="1">关闭</button></div>' +
+      '<div class="share-result" id="fshResult"></div></div>';
+    document.body.appendChild(wrap);
+    function close() { wrap.remove(); }
+    wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+    $$('[data-sclose]', wrap).forEach(function (b) { b.addEventListener('click', close); });
+
+    $('#fshGo', wrap).addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true; btn.textContent = '生成中…';
+      // doc_id 传专题里第一份（后端也会自己取，这里只是占位）
+      var first = (state.topicDocs && state.topicDocs[0]) || {};
+      post('/doc/' + (first.id || fam.id) + '/share', {
+        scope: 'family', family_id: fam.id, family: fam.name,
+        days: parseInt($('#fshDays', wrap).value, 10) || 0,
+        password: $('#fshPw', wrap).value.trim()
+      }).then(function (r) {
+        btn.disabled = false; btn.textContent = '生成链接';
+        var url = location.origin + PREFIX + '/s/' + r.token;
+        $('#fshResult', wrap).innerHTML =
+          '<div class="share-linkbox"><p class="d-label">分享链接</p>' +
+          '<div class="share-linkrow"><input id="fshUrl" readonly value="' + esc(url) + '">' +
+          '<button class="btn primary sm" id="fshCopy">复制</button></div>' +
+          '<p class="share-extra">' +
+          esc(($('#fshPw', wrap).value.trim() ? '密码：' + $('#fshPw', wrap).value.trim() + ' · ' : '') +
+            (r.expires_at ? '有效期至 ' + r.expires_at.slice(0, 10) : '永久有效')) +
+          '</p></div>';
+        $('#fshCopy', wrap).addEventListener('click', function () {
+          var i = $('#fshUrl', wrap); i.select(); i.setSelectionRange(0, 99999);
+          try { document.execCommand('copy'); toast('已复制'); }
+          catch (e) { toast('请手动复制'); }
+        });
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = '生成链接';
+        toast('生成失败：' + e.message);
+      });
+    });
+  }
+
+  // ---------- 我的 ----------
+  //
+  // 三个列表共用一个页面，用 segmented 切换：
+  //   ˙ 我上传的 —— owner_id 是我的（v1 迁移的 409 份无归属，管理员可一键认领）
+  //   ˙ 我的分享 —— 我发的外链，带访问次数与状态
+  //   ˙ 我读过的 —— 按阅读时间倒序，带进度条
+  //
+  // 为什么不用三个独立页面：这三个都是「回头看自己干过什么」，
+  // 切来切去看的是同一类信息，共享页头与统计更有用。
+  function showMe() {
+    showView('me');
+    state.coll = '';
+    state.activeFamId = '';
+    renderSidebar();
+    $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    return api('/me/overview').then(function (r) {
+      var s = r.stats || {};
+      state.meStats = r;
+      $('#meMeta').textContent = (r.user && r.user.display) || '';
+      $('#meSum').innerHTML = [
+        ['uploads', '份上传'],
+        ['reading', '篇读过'],
+        ['shares', '个分享'],
+        ['collections', '个合集']
+      ].map(function (x) {
+        return '<div class="me-stat"><b class="ms-n">' + (s[x[0]] || 0) +
+          '</b><span class="ms-l">' + x[1] + '</span></div>';
+      }).join('');
+
+      // 存量无归属文档的提示：只有管理员才看得到「认领」按钮
+      var btn = $('#btnClaimOrphan');
+      if (btn) {
+        var show = r.can_claim && r.orphan > 0;
+        setHidden(btn, !show);
+        btn.textContent = '认领 ' + r.orphan + ' 份存量文档';
+      }
+      return renderMeTab();
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  function renderMeTab() {
+    var tab = state.meTab || 'docs';
+    $$('#meTabs button').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-metab') === tab);
+    });
+    $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+
+    if (tab === 'shares') return renderMeShares();
+    if (tab === 'reading') return renderMeReading();
+    return renderMeDocs();
+  }
+
+  function renderMeDocs() {
+    return api('/me/docs?limit=100').then(function (r) {
+      var docs = r.docs || [];
+      if (!docs.length) {
+        var ov = state.meStats || {};
+        // 空列表分两种：真没传过，还是存量文档没归属
+        if (ov.orphan > 0 && ov.can_claim) {
+          $('#meBody').innerHTML =
+            '<div class="me-note">库里有 <b>' + ov.orphan + '</b> 份早期文档还没有归属人' +
+            '（从旧版迁过来的），所以这里看不到它们。' +
+            '<button class="btn primary sm" id="meClaim2">认领到我的名下</button></div>';
+          var b2 = $('#meClaim2');
+          if (b2) b2.addEventListener('click', doClaimOrphans);
+          return;
+        }
+        $('#meBody').innerHTML = emptyHtml('还没有上传过文档', '在右上角点「入库」传第一份。');
+        return;
+      }
+      $('#meBody').innerHTML = state.density === 'list'
+        ? '<div class="doc-list">' + docs.map(docCard).join('') + '</div>'
+        : '<div class="docs-grid">' + docs.map(docCard).join('') + '</div>';
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  function renderMeReading() {
+    return api('/me/reading?limit=100').then(function (r) {
+      var items = r.items || [];
+      if (!items.length) {
+        $('#meBody').innerHTML = emptyHtml('还没有阅读记录', '打开一份文档读几页，这里就会记下来。');
+        return;
+      }
+      $('#meBody').innerHTML = items.map(function (p) {
+        return '<button class="topic-row" data-doc="' + esc(p.doc_id) + '">' +
+          '<span class="tr-main">' +
+          '<span class="tr-name">' + esc(dt(p)) + '</span>' +
+          '<span class="tr-desc">读到 ' + (p.page || 1) + ' / ' +
+          (p.page_count || '?') + ' 页' +
+          (p.family_name ? ' · ' + esc(p.family_name) : '') + '</span></span>' +
+          '<span class="tr-side"><span class="tr-count"><b>' +
+          Math.round(p.pct || 0) + '%</b></span></span></button>';
+      }).join('');
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  function renderMeShares() {
+    return api('/me/shares?limit=100').then(function (r) {
+      var items = r.items || [];
+      if (!items.length) {
+        $('#meBody').innerHTML = emptyHtml('还没有分享过',
+          '在文档详情里点分享图标，就能生成对外链接。');
+        return;
+      }
+      $('#meBody').innerHTML = items.map(function (x) {
+        var stateText = x.expired ? '已过期'
+          : (x.max_downloads && x.downloads >= x.max_downloads ? '次数用完' : '有效');
+        var exp = x.permanent ? '永久' : (x.expires_at || '').slice(0, 10);
+        var url = location.origin + PREFIX + '/s/' + x.token;
+        return '<div class="me-share">' +
+          '<span class="ms-main"><span class="ms-title">' + esc(x.title || x.token) + '</span>' +
+          '<span class="ms-meta"><span>' + esc(exp) + '</span>' +
+          (x.has_password ? '<span>有密码</span>' : '') +
+          '<span>' + stateText + '</span>' +
+          '<span>' + (x.downloads || 0) + '/' + (x.max_downloads || '∞') + ' 次下载</span>' +
+          '</span></span>' +
+          '<span class="ms-side">' + (x.visits || 0) + ' 次看</span>' +
+          '<button class="icon-btn sm" data-mecopy="' + esc(url) + '" title="复制链接" aria-label="复制链接">' +
+          '<svg width="15" height="15" aria-hidden="true"><use href="#i-copy"/></svg></button>' +
+          '<button class="icon-btn sm danger" data-medel="' + esc(x.id) + '" title="撤销" aria-label="撤销">' +
+          '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
+          '</div>';
+      }).join('');
+      $$('[data-mecopy]', $('#meBody')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          try { navigator.clipboard.writeText(b.getAttribute('data-mecopy')); toast('已复制'); }
+          catch (e) { toast('请手动复制'); }
+        });
+      });
+      $$('[data-medel]', $('#meBody')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('撤销这个分享链接？拿到链接的人就再也打不开了。')) return;
+          del('/shares/' + b.getAttribute('data-medel')).then(function () {
+            toast('已撤销'); renderMeTab();
+          });
+        });
+      });
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  function doClaimOrphans() {
+    if (!confirm('把这批无归属的早期文档全部划到你名下？\n这会让它们出现在「我的上传」里，以后其他人就不能随便删改它们。')) return;
+    post('/me/claim-orphans', {}).then(function (r) {
+      toast('已认领 ' + (r.claimed || 0) + ' 份');
+      showMe();
+    }).catch(function (e) { toast('失败：' + e.message); });
+  }
+
   // ---------- 上传 ----------
   function initUpload() {
     var sheet = $('#uploadSheet');
-    function open() { sheet.hidden = false; }
+
+    // 上传面板的「归入专题」下拉：只列已有专题 + 未归类。
+    // 普通用户看不到「新建专题」入口 —— 这是垃圾专题（单篇的标准号/专利号/
+    // 测试文件各自变成一个专题）的根源。要新建专题，找管理员。
+    function fillFamilySelect() {
+      var sel = $('#upFamily');
+      if (!sel) return;
+      var keep = sel.value;
+      var fams = (state.topicList && state.topicList.length)
+        ? state.topicList
+        : ((state.facets && state.facets.families) || []);
+      var opts = ['<option value="">未归类（待分配）</option>'];
+      fams.forEach(function (f) {
+        var id = f.id || '';
+        if (!id) return;   // 老接口没 id 时不能选（选了也挂不上）
+        opts.push('<option value="' + esc(id) + '">' + esc(f.name || f.key) +
+          '（' + (f.count || 0) + ' 份）</option>');
+      });
+      sel.innerHTML = opts.join('');
+      if (keep && Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) {
+        sel.value = keep;
+      }
+    }
+
+    function open() {
+      sheet.hidden = false;
+      // 每次打开都拉一次最新专题列表：用户可能刚在另一个标签页里建过
+      fillFamilySelect();
+      api('/families').then(function (r) {
+        state.topicList = r.items || [];
+        fillFamilySelect();
+      }).catch(function () {});
+    }
     function close() { sheet.hidden = true; }
     uploadSheetOpen = open;   // 供全局拖拽调用
     $('#btnUpload').addEventListener('click', open);
@@ -1220,7 +1820,10 @@
       return new Promise(function (resolve, reject) {
         var fd = new FormData();
         fd.append('files', x.f);
-        fd.append('family', $('#upFamily').value.trim());
+        // 归入专题改成下拉选择，传的是 family_id（而不是自由文本）。
+        // 这样普通用户只能选已有专题，不会因为随手填个名字就冒出垃圾专题。
+        var sel = $('#upFamily');
+        if (sel && sel.value) fd.append('family_id', sel.value);
         fd.append('batch', $('#upBatch').value.trim());
         fd.append('tags', $('#upTags').value.trim());
         var xhr = new XMLHttpRequest();
@@ -1471,6 +2074,32 @@
         '<span class="sib-t">' + esc(s.title) + '</span></button>';
     }).join('');
 
+    // 「专题」不再是自由文本框 —— 只能从已有专题里选，或选择未归类。
+    //
+    // 原来这里是一个 input，随便敲什么名字都能存进 docs.family。
+    // 专题实体化之后那么干会造出孤儿（文档的 family 叫 X，但没有专题叫 X），
+    // 在专题页与侧栏都看不到。下拉从源头上就选不到不存在的专题。
+    var famOpts = ['<option value="">未归类</option>'];
+    var curFid = d.family_id || '';
+    var famList = (state.topicList && state.topicList.length)
+      ? state.topicList
+      : ((state.facets && state.facets.families) || []).filter(function (x) { return x.id; });
+    var matched = false;
+    famList.forEach(function (f) {
+      var sel = f.id === curFid ? ' selected' : '';
+      if (sel) matched = true;
+      famOpts.push('<option value="' + esc(f.id) + '"' + sel + '>' +
+        esc(f.name || f.key) + '</option>');
+    });
+    // 老数据兜底：文档有 family 名字但查不到对应实体（回填前的过渡态），
+    // 先把它显示出来、标成「待整理」，不让用户以为它被凭空改了
+    if (!matched && d.family) {
+      famOpts.splice(1, 0, '<option value="" selected>' + esc(d.family) +
+        '（待整理）</option>');
+    }
+    var famSelect = '<div class="d-field"><label>专题</label>' +
+      '<select id="d_family">' + famOpts.join('') + '</select></div>';
+
     var html = '<div class="sheet-head"><h2>文档详情</h2>' +
       '<button class="iconbtn" data-docclose="1" aria-label="关闭">' +
       '<svg width="18" height="18" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
@@ -1492,12 +2121,12 @@
       '<details class="d-more"><summary>更多信息与设置</summary>' +
       '<div class="d-grid">' +
       field('标题', 'title', d.title) +
-      field('专题', 'family', d.family) +
       field('批次', 'batch', d.batch) +
       field('编号', 'doc_no', d.doc_no) +
       field('年份', 'year', d.year) +
       field('发布方', 'publisher', d.publisher) +
       '</div>' +
+      famSelect +
       '<div class="d-field"><label>标签（逗号分隔）</label>' +
       '<input id="dTags" value="' + esc((d.tags || []).join(', ')) + '"></div>' +
       (sibs ? '<p class="d-label" style="margin-top:18px">同专题 ' + (d.siblings.length + 1) + ' 份</p>' + sibs : '') +
@@ -1520,10 +2149,12 @@
     loadVersions(d.id);
     $('#dSave').addEventListener('click', function () {
       var payload = {};
-      ['title', 'family', 'batch', 'doc_no', 'year', 'publisher'].forEach(function (f) {
+      ['title', 'batch', 'doc_no', 'year', 'publisher'].forEach(function (f) {
         var el = $('#d_' + f);
         if (el) payload[f] = el.value.trim();
       });
+      var famEl = $('#d_family');
+      if (famEl) payload.family_id = famEl.value;
       payload.tags = $('#dTags').value;
       post('/doc/' + d.id + '/update', payload).then(function () {
         toast('已保存'); loadFacets(); closeDoc(); refresh();
@@ -1981,6 +2612,54 @@
       state.family = '';
       renderSidebar(); doSearch(); closeSidebar();
     });
+
+    // ---- 专题 ----
+    // 侧栏「专题」标题不是一个可点的导航项（它下面就是专题列表），
+    // 所以总览入口放在侧栏底部的「专题总览」——见 index.html 里的 #btnTopics
+    var btnTopics = $('#btnTopics');
+    if (btnTopics) btnTopics.addEventListener('click', function () {
+      closeSidebar();
+      history.replaceState(null, '', PREFIX + '/');
+      showTopics();
+    });
+    var btnNewFam = $('#btnNewFam');
+    if (btnNewFam) btnNewFam.addEventListener('click', function () { openFamEditor(null); });
+    var btnTBack = $('#btnTopicBack');
+    if (btnTBack) btnTBack.addEventListener('click', function () {
+      state.topicId = '';
+      topicMonth = '';
+      history.replaceState(null, '', PREFIX + '/');
+      document.title = '全文档 · 课件与文档库';
+      showTopics();
+    });
+    var btnTEdit = $('#btnTopicEdit');
+    if (btnTEdit) btnTEdit.addEventListener('click', function () { openFamEditor(state.topicFamily); });
+    var btnTShare = $('#btnTopicShare');
+    if (btnTShare) btnTShare.addEventListener('click', function () {
+      if (!state.topicFamily) return;
+      openFamShare(state.topicFamily);
+    });
+
+    var tb = document.body;
+    tb.addEventListener('click', function (e) {
+      var row = e.target.closest('[data-topic]');
+      if (row) {
+        topicMonth = '';
+        // 专题内默认按时间正序（第01讲 → 第02讲），而不是首页那种最新优先。
+        // 首页是「最近发生了什么」，专题是「这门课的内容顺序」，
+        // 两者语义相反，用同一个排序会让讲义倒着排。
+        topicSort = 'old';
+        var id = row.getAttribute('data-topic');
+        history.replaceState(null, '', PREFIX + '/?topic=' + id);
+        showTopic(id);
+        return;
+      }
+      var mb = e.target.closest('[data-tmonth]');
+      if (mb) {
+        topicMonth = mb.getAttribute('data-tmonth') || '';
+        showTopic(state.topicId);
+      }
+    });
     $('#collist').addEventListener('click', function (e) {
       var d = e.target.closest('[data-coll-del]');
       if (d) {
@@ -2009,6 +2688,23 @@
         location.replace(PREFIX + '/login');
       }).catch(function () { location.replace(PREFIX + '/login'); });
     });
+
+    // ---- 我的 ----
+    var bme = $('#btnMe');
+    if (bme) bme.addEventListener('click', function () {
+      closeSidebar();
+      history.replaceState(null, '', PREFIX + '/');
+      showMe();
+    });
+    var meTabs = $('#meTabs');
+    if (meTabs) meTabs.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-metab]');
+      if (!b) return;
+      state.meTab = b.getAttribute('data-metab');
+      renderMeTab();
+    });
+    var claimBtn = $('#btnClaimOrphan');
+    if (claimBtn) claimBtn.addEventListener('click', doClaimOrphans);
 
     var modeSeg = $('#modeSeg');
     if (modeSeg) modeSeg.addEventListener('click', function (e) {
@@ -2179,7 +2875,7 @@
       }
       var fp = e.target.closest('[data-fam-pick]');
       if (fp) {
-        pickFamily(fp.getAttribute('data-fam-pick'));
+        pickFamily(fp.getAttribute('data-fam-pick'), fp.getAttribute('data-fam-id'));
         return;
       }
       var gm = e.target.closest('[data-gmore]');
@@ -2367,7 +3063,12 @@
       return loadCollections();
     }).then(function () {
       var p;
-      if (state.q || state.kind || state.family || state.batch ||
+      // 专题深链：/?topic=<id> 直接进专题页。
+      // 用 id 而不是名字 —— 改名后旧链接仍然能用。
+      var deepTopic = new URLSearchParams(location.search).get('topic') || '';
+      if (deepTopic) {
+        p = showTopic(deepTopic);
+      } else if (state.q || state.kind || state.family || state.batch ||
           state.year || state.tag || state.unfiled) {
         p = doSearch(false);
       } else if (restore && restore.coll) {
