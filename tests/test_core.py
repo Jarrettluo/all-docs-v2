@@ -288,6 +288,29 @@ def test_upload(adm, u1):
     else:
         bad(f"重复检测异常：{f2}")
 
+    # 解析状态批量查询（上传进度轮询用）
+    time.sleep(3)
+    st, j, _, _ = call(f"/api/doc-status?ids={id1}", cookie=u1)
+    items = (j.get("data") or {}).get("items") or []
+    if items and items[0]["id"] == id1:
+        ok(f"doc-status 返回状态（{items[0]['status']}，done={items[0]['done']}）")
+    else:
+        bad(f"doc-status 异常：{items}")
+
+    # 别人的文档不该被看到
+    st, j, _, _ = call(f"/api/doc-status?ids={id1}", cookie=None)
+    if st == 401:
+        ok("doc-status 需要登录")
+    else:
+        bad(f"未登录也能查状态：{st}")
+
+    # 空 ids 不报错
+    st, j, _, _ = call("/api/doc-status", cookie=u1)
+    if st == 200 and (j.get("data") or {}).get("items") == []:
+        ok("空 ids 返回空列表")
+    else:
+        bad(f"空 ids 异常 {st}")
+
 
 # ══════════════════════════════════════════════════════════════
 # 4. 检索

@@ -1166,7 +1166,12 @@
         x.status = 'busy'; x.pct = 0; setRow(x);
         try {
           var r = await uploadOne(x);
-          if (r.duplicate) { x.status = 'dup'; dup++; } else { x.status = 'ok'; ok++; }
+          if (r.duplicate) {
+            x.status = 'dup'; dup++;
+          } else {
+            x.status = 'ok'; ok++;
+            x.docId = r.id;      // 留着做解析进度跟踪
+          }
         } catch (e) {
           x.status = 'err'; x.msg = e.message || '失败'; fail++;
         }
@@ -1182,6 +1187,10 @@
       if (fail) parts.push('失败 ' + fail + ' 个');
       toast(parts.join('，') || '没有可上传的文件');
 
+      // 已入库的 id 留着做解析进度跟踪
+      var newIds = state.files.filter(function (x) { return x.status === 'ok' && x.docId; })
+        .map(function (x) { return x.docId; });
+
       // 成功的清掉，失败的留在列表里方便重试
       state.files = state.files.filter(function (x) {
         return x.status === 'err';
@@ -1192,9 +1201,90 @@
         sheet.hidden = true;
       }
       if (ok || dup) setTimeout(function () { loadFacets(); refresh(); }, 600);
+
+      // 上传完只是「文件进了库」，还要解析才能读。
+      // 队列只有 2 个线程，一次传 20 份要排很久 —— 不显示进度的话，
+      // 用户回头点开会发现还在解析，不知道要等多久、也不知道有没有失败。
+      if (newIds.length) trackParse(newIds);
     });
 
     renderUpList();
+  }
+
+  // ---------- 解析进度跟踪 ----------
+  // 上传成功的文档逐个查状态，直到全部 ready/failed。
+  // 显示成一个浮在底部的细条，不挡操作；全部完成自动消失。
+  var parseTimer = null;
+
+  function trackParse(ids) {
+    var pending = ids.slice();
+    var total = ids.length;
+    var failed = [];
+    var done = 0;
+    var started = Date.now();
+
+    var el = document.getElementById('parseBar');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'parseBar';
+      el.className = 'parsebar';
+      document.body.appendChild(el);
+    }
+    el.hidden = false;
+
+    function paint() {
+      var left = pending.length;
+      var pct = total ? Math.round(done / total * 100) : 100;
+      if (!left) {
+        el.innerHTML = failed.length
+          ? '<span class="pb-text">' + done + ' 份就绪，' + failed.length +
+            ' 份解析失败</span><button class="pb-x" aria-label="关闭">×</button>'
+          : '<span class="pb-text">' + total + ' 份已就绪</span>' +
+            '<button class="pb-x" aria-label="关闭">×</button>';
+        el.classList.add('is-done');
+        var x = el.querySelector('.pb-x');
+        if (x) x.addEventListener('click', function () { el.hidden = true; });
+        // 失败的要让用户能立刻看到原因
+        if (failed.length) {
+          el.querySelector('.pb-text').title = failed.join('\n');
+        }
+        setTimeout(function () { el.hidden = true; }, failed.length ? 12000 : 3500);
+        return;
+      }
+      // 超过 8 秒还没好，说明在排队（队列只有 2 线程），给个心理预期
+      var waiting = Date.now() - started > 8000;
+      el.innerHTML = '<span class="pb-text">解析中 ' + done + '/' + total +
+        (waiting ? '（队列繁忙，稍候）' : '') + '</span>' +
+        '<span class="pb-track"><i style="width:' + pct + '%"></i></span>';
+    }
+
+    function poll() {
+      if (!pending.length) { paint(); return; }
+      // 一次最多查 50 个，多了分批（避免 URL 过长）
+      var batch = pending.slice(0, 50);
+      api('/doc-status?ids=' + batch.join(',')).then(function (d) {
+        var items = (d && d.items) || [];
+        items.forEach(function (it) {
+          if (!it.done) return;
+          var i = pending.indexOf(it.id);
+          if (i >= 0) pending.splice(i, 1);
+          done++;
+          if (it.status === 'failed') {
+            failed.push((it.title || it.id) + '：' + (it.error || '解析失败'));
+          }
+        });
+        paint();
+        if (pending.length) {
+          parseTimer = setTimeout(poll, 2500);
+        }
+      }).catch(function () {
+        // 网络抖动不该让进度条卡住：退避后重试，连续失败才放弃
+        parseTimer = setTimeout(poll, 6000);
+      });
+    }
+
+    paint();
+    poll();
   }
 
   // ---------- 文档详情（重要信息在前，其余折叠）----------

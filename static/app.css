@@ -1580,3 +1580,37 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   font-size: 11.5px; color: var(--ink-4); margin: 9px 0 0;
 }
 .agent-foot .linkbtn { font-size: 11.5px; }
+
+/* ---------- 解析进度条 ----------
+   上传完只是「文件进了库」，还要解析才能读。队列只有 2 线程，
+   一次传 20 份要排很久 —— 不显示进度的话用户不知道要等多久。
+   固定在底部、不拦截点击（pointer-events 不设 none，因为完成态要能点×） */
+.parsebar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: 76px; z-index: 60;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 9px 14px;
+  background: var(--paper); border: 1px solid var(--line-2);
+  border-radius: 999px;
+  box-shadow: 0 6px 22px rgb(0 0 0 / 12%);
+  font-size: 12.5px; color: var(--ink-2);
+}
+.parsebar[hidden] { display: none; }
+.pb-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-track {
+  width: 76px; height: 3px; flex: 0 0 auto;
+  background: var(--paper-3); border-radius: 2px; overflow: hidden;
+}
+.pb-track i {
+  display: block; height: 100%; width: 0;
+  background: var(--cinnabar); transition: width .3s;
+}
+.parsebar.is-done { color: var(--ink); }
+.parsebar.is-done .pb-text { color: var(--jade); }
+.pb-x {
+  border: 0; background: none; cursor: pointer;
+  font-size: 15px; line-height: 1; color: var(--ink-4);
+  padding: 0 0 0 2px;
+}
+.pb-x:hover { color: var(--ink); }

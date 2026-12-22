@@ -893,6 +893,48 @@ def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
                 "docs": [db.row_to_doc(r) for r in rows]})
 
 
+@app.get("/api/doc-status")
+def doc_status(request: Request, ids: str = ""):
+    """批量查解析状态（供上传后轮询）。
+
+    为什么单独开一个：上传完只是「文件进了库」，还要解析才能读。
+    解析队列只有 2 个线程，一次传 20 份要排很久，用户传完就走，
+    回头点开发现还在解析 —— 不知道要等多久也不知道有没有失败。
+
+    前端传完立刻开始轮询这个接口，把「解析中 3/20」显示出来，
+    全部 ready/failed 就停。只回必要字段，几十个 id 也就几 KB，
+    比反复请求 /api/docs（带全部元数据 + 分组）轻得多。
+    """
+    if not ids:
+        return out({"items": []})
+    idlist = [i.strip() for i in ids.split(",") if i.strip()][:200]
+    if not idlist:
+        return out({"items": []})
+    me_row = _current_user(request) or {}
+    ph = ",".join(["?"] * len(idlist))
+    rows = db.q(
+        f"SELECT id, status, error, page_count, title, owner_id FROM docs "
+        f"WHERE id IN ({ph}) AND {db.ALIVE}", idlist)
+
+    can_manage = users.has_perm(me_row, "manage")
+    uid = me_row.get("id") or ""
+    items = []
+    for r in rows:
+        # 归属不是自己的文档不该暴露状态（标题也不给）
+        if not can_manage and (r.get("owner_id") or "") not in ("", uid):
+            continue
+        items.append({
+            "id": r["id"],
+            "title": r["title"],
+            "status": r["status"] or "",
+            "error": (r.get("error") or "")[:200],
+            "pages": r.get("page_count") or 0,
+            # 进度条用：pending/parsing 都算「没准备好」
+            "done": (r["status"] or "") in ("ready", "failed"),
+        })
+    return out({"items": items})
+
+
 @app.get("/api/facets")
 def facets():
     return out(searcher.facets())
