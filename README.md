@@ -357,6 +357,39 @@ python3 import.py ~/标准文件/ --family "国家标准" --batch "2026版"
 python3 import.py ~/课件/ --dry-run                    # 只看会导入什么
 ```
 
+### 定时任务（备份 · 巡检 · 缓存清理）
+
+三个单元都在 `deploy/` 里，装法一致：
+
+```bash
+sudo cp deploy/alldocs-{backup,health,cachegc}.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now alldocs-backup.timer alldocs-health.timer alldocs-cachegc.timer
+```
+
+| 单元 | 频率 | 做什么 |
+|---|---|---|
+| `alldocs-backup` | 每天 03:50 | `pg_dump -Fc` + 对象存储清单，保留 14 天 |
+| `alldocs-health` | 每 5 分钟 | 依赖连通性、单元状态、磁盘、备份新鲜度、缓存体积 |
+| `alldocs-cachegc` | 每周日 04:30 | 清孤儿缓存；preview 超 2GB 或 30 天按时间裁 |
+
+**备份脚本的几个关键点**（都是踩出来的）：
+
+- 备份后必须 `pg_restore --list` 校验，并确认 `docs/pages/chunks/users/collections/shares`
+  六张表的数据段都在。否则会出现「文件生成成功但内容是空的」这种最危险的假成功。
+- **不要写 `pg_restore ... | grep -q`**：`grep -q` 命中即退出，上游收到 `SIGPIPE(141)`，
+  在 `pipefail` 下整条管道判为失败 —— 校验会永远不通过。
+- 只备份数据库，不备份原始文件：原件在对象存储里有冗余，几十 GB 每天打包不现实。
+  但会记一份对象清单（`objects-*.txt`），用于核对「库里记录的文件是否还在」。
+
+**健康巡检为什么查「备份新鲜度」**：定时器可能因为各种原因静默失效（单元被 mask、
+`Persistent=true` 但机器一直没开机）。只看「上次备份是否失败」发现不了，
+查「26 小时内有没有新备份」才兜得住。
+
+**缓存为什么要清**：每上传一份 Office 文档，`cache/preview/` 里就多一份 PDF 转换产物，
+永不删除。409 份文档已经 300MB+，几千份会直接占满磁盘。清理分主次：`preview/` 可重建
+（按大小/时间裁）、`thumbs/` 小且重建贵（只清孤儿）、`files/` 删了要从对象存储重拉（只清孤儿）。
+
 ---
 
 ## 🔧 反向代理（nginx）

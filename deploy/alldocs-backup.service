@@ -1,0 +1,11 @@
+[Unit]
+Description=All Docs V2 daily backup (PostgreSQL + object list)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /home/ubuntu/github/all-docs-v2/scripts/backup.sh
+StandardOutput=append:/var/log/alldocs-backup.log
+StandardError=append:/var/log/alldocs-backup.log
+TimeoutStartSec=900

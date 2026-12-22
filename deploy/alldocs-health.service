@@ -1,0 +1,9 @@
+[Unit]
+Description=All Docs V2 health check
+After=alldocs-v2.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /home/ubuntu/github/all-docs-v2/scripts/healthcheck.sh
+StandardOutput=journal
+StandardError=journal

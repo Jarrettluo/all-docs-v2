@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily All Docs V2 backup
+
+[Timer]
+# 每天 3:50（避开 city-loop 的 3:30 和 carpool 的 3:40）
+OnCalendar=*-*-* 03:50:00
+Persistent=true
+RandomizedDelaySec=180
+
+[Install]
+WantedBy=timers.target

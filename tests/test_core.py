@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""all-docs-v2 回归测试。
+
+为什么要有：之前所有验证脚本都写在 /tmp，跑完就没了。
+改一次代码要重新手写一遍测试，等于没有回归保护。
+这个文件可以反复跑：`python3 tests/test_core.py`
+
+覆盖范围（按功能域分组）：
+  1. 认证与权限（注册/登录/权限位/归属）
+  2. 用户隔离（阅读记录/合集/进度）
+  3. 上传（正常/魔数校验/重复文件）
+  4. 检索（精确/模糊/分页/分组/摘要）
+  5. 分享（创建/口令/访问限制）
+  6. 系统（健康检查/限流）
+
+前置：需要一个已启动的实例，用环境变量指定：
+  TEST_BASE=http://127.0.0.1:7040
+实例可用 tests/run.sh 起一个隔离环境。
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = os.environ.get("TEST_BASE", "http://127.0.0.1:7040").rstrip("/")
+PW = "Test1234!"
+
+PASS = 0
+FAIL = 0
+SKIP = 0
+FAILED: list[str] = []
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_op = urllib.request.build_opener(NoRedirect)
+
+
+def call(path, method="GET", body=None, cookie="", headers=None):
+    url = path if path.startswith("http") else BASE + path
+    data = None
+    h = dict(headers or {})
+    if body is not None:
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        if not isinstance(body, bytes):
+            h.setdefault("Content-Type", "application/json")
+    if cookie:
+        h["Cookie"] = cookie
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    try:
+        with _op.open(req) as r:
+            c, hd, st = r.read(), r.headers, r.status
+    except urllib.error.HTTPError as e:
+        c, hd, st = e.read(), e.headers, e.code
+    sess = ""
+    for part in (hd.get("Set-Cookie") or "").split(";"):
+        part = part.strip()
+        if part.startswith("ad_session="):
+            sess = part
+    try:
+        j = json.loads(c.decode())
+    except Exception:
+        j = {"raw": c[:200].decode("utf-8", "replace")}
+    return st, j, sess, hd
+
+
+def ok(m):
+    global PASS
+    PASS += 1
+    print(f"  [OK]   {m}")
+
+
+def bad(m):
+    global FAIL
+    FAIL += 1
+    FAILED.append(m)
+    print(f"  [FAIL] {m}")
+
+
+def skip(m):
+    global SKIP
+    SKIP += 1
+    print(f"  [SKIP] {m}")
+
+
+def msg(j):
+    return str(j.get("msg") or j.get("detail") or "")
+
+
+def section(t):
+    print()
+    print("=" * 74)
+    print(t)
+    print("=" * 74)
+
+
+def upload(name, content: bytes, cookie, family="", ctype="text/plain"):
+    b = "----t" + str(int(time.time() * 1e6))
+    body = (
+        f"--{b}\r\n"
+        f'Content-Disposition: form-data; name="files"; filename="{name}"\r\n'
+        f"Content-Type: {ctype}\r\n\r\n"
+    ).encode() + content + (
+        f"\r\n--{b}\r\n"
+        f'Content-Disposition: form-data; name="family"\r\n\r\n{family}\r\n'
+        f"--{b}--\r\n"
+    ).encode()
+    return call("/api/upload", "POST", body, cookie,
+                headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+
+
+# ══════════════════════════════════════════════════════════════
+# 1. 认证与权限
+# ══════════════════════════════════════════════════════════════
+def test_auth():
+    section("1. 认证与权限")
+
+    st, j, adm, _ = call("/api/register", "POST", {"username": "13700000001", "password": PW})
+    if st != 200:
+        bad(f"首个用户注册失败 {st} {msg(j)}")
+        return None, None, None
+    ok("首个注册用户创建成功")
+
+    st, j, _, _ = call("/api/me", cookie=adm)
+    me = j.get("data") or {}
+    if me.get("role") == "admin":
+        ok("首个用户自动成为管理员")
+    else:
+        bad(f"首个用户角色是 {me.get('role')}，不是 admin")
+
+    st, j, u1, _ = call("/api/register", "POST", {"username": "13700000002", "password": PW})
+    st, j, u2, _ = call("/api/register", "POST", {"username": "13700000003", "password": PW})
+    if u1 and u2:
+        ok("另两个用户创建成功")
+    else:
+        bad("创建普通用户失败")
+        return adm, None, None
+
+    st, j, _, _ = call("/api/me", cookie=u1)
+    me1 = j.get("data") or {}
+    if me1.get("role") == "user":
+        ok("后续用户默认 role=user")
+    else:
+        bad(f"后续用户角色是 {me1.get('role')}")
+
+    # 未登录访问 API → 401
+    st, _, _, _ = call("/api/docs")
+    if st == 401:
+        ok("未登录访问 API 返回 401")
+    else:
+        bad(f"未登录访问返回 {st}")
+
+    # 错误密码 → 401
+    st, j, _, _ = call("/api/login", "POST", {"username": "13700000002", "password": "wrong"})
+    if st in (401, 403):
+        ok("错误密码被拒")
+    else:
+        bad(f"错误密码返回 {st}")
+
+    # 正确密码 → 200
+    st, j, _, _ = call("/api/login", "POST", {"username": "13700000002", "password": PW})
+    if st == 200:
+        ok("正确密码登录成功")
+    else:
+        bad(f"正确密码登录失败 {st} {msg(j)}")
+
+    return adm, u1, u2
+
+
+# ══════════════════════════════════════════════════════════════
+# 2. 用户隔离
+# ══════════════════════════════════════════════════════════════
+def test_isolation(adm, u1, u2):
+    section("2. 用户隔离（阅读记录 / 合集 / 归属）")
+
+    st, j, _, _ = upload("B文档.txt", "B 的文档，用来测试隔离。".encode(), u1, "测试")
+    db_id = (j.get("data") or {}).get("files", [{}])[0].get("id", "")
+    st, j, _, _ = upload("C文档.txt", "C 的文档。".encode(), u2, "测试")
+    dc_id = (j.get("data") or {}).get("files", [{}])[0].get("id", "")
+    if db_id and dc_id:
+        ok("两份文档上传成功")
+    else:
+        bad("上传失败")
+        return
+    time.sleep(3)
+
+    # 阅读进度隔离
+    call(f"/api/doc/{db_id}/progress", "POST", {"page": 5, "pct": 0.5}, u1)
+    call(f"/api/doc/{dc_id}/progress", "POST", {"page": 2, "pct": 0.2}, u2)
+    time.sleep(0.4)
+
+    st, j, _, _ = call("/api/home", cookie=u1)
+    titles = [x.get("title") for x in ((j.get("data") or {}).get("progress") or [])]
+    if len(titles) == 1 and "B文档" in str(titles[0]):
+        ok("首页最近阅读只显示本人记录")
+    else:
+        bad(f"最近阅读串了：{titles}")
+
+    # 同一文档两人进度独立
+    call(f"/api/doc/{db_id}/progress", "POST", {"page": 3, "pct": 0.3}, u2)
+    time.sleep(0.3)
+    st, j, _, _ = call(f"/api/doc/{db_id}", cookie=u1)
+    pa = ((j.get("data") or {}).get("progress") or {}).get("page")
+    st, j, _, _ = call(f"/api/doc/{db_id}", cookie=u2)
+    pb = ((j.get("data") or {}).get("progress") or {}).get("page")
+    if pa == 5 and pb == 3:
+        ok("同一文档两人进度互不覆盖")
+    else:
+        bad(f"进度串了：A={pa} B={pb}")
+
+    # 合集隔离
+    st, j, _, _ = call("/api/collections", "POST", {"name": "B的收藏"}, u1)
+    cb = (j.get("data") or {}).get("id", "")
+    st, j, _, _ = call("/api/collections", "POST", {"name": "C的收藏"}, u2)
+    cc = (j.get("data") or {}).get("id", "")
+
+    st, j, _, _ = call("/api/collections", cookie=u1)
+    names = [x.get("name") for x in ((j.get("data") or {}).get("items") or [])]
+    if names == ["B的收藏"]:
+        ok("合集列表按用户隔离")
+    else:
+        bad(f"看到了别人的合集：{names}")
+
+    st, j, _, _ = call(f"/api/collections/{cb}", "DELETE", cookie=u2)
+    if st == 403:
+        ok("不能删别人的合集（403）")
+    else:
+        bad(f"竟能删别人的合集 {st}")
+
+    # 归属校验
+    st, j, _, _ = call(f"/api/doc/{db_id}/update", "POST", {"title": "C偷改"}, u2)
+    if st == 403:
+        ok("不能改别人的文档（403）")
+    else:
+        bad(f"竟能改别人的文档 {st}")
+
+    st, j, _, _ = call(f"/api/doc/{db_id}/share", "POST", {"days": 1}, u2)
+    if st == 403:
+        ok("不能分享别人的文档（403）")
+    else:
+        bad(f"竟能分享别人的文档 {st}")
+
+    st, j, _, _ = call(f"/api/doc/{db_id}/update", "POST", {"note": "管理员备注"}, adm)
+    if st == 200:
+        ok("管理员可越过归属限制")
+    else:
+        bad(f"管理员也改不了 {st} {msg(j)}")
+
+
+# ══════════════════════════════════════════════════════════════
+# 3. 上传校验
+# ══════════════════════════════════════════════════════════════
+def test_upload(adm, u1):
+    section("3. 上传（魔数校验 / 重复检测）")
+
+    st, j, _, _ = upload("假的.pdf", "这不是PDF".encode(), u1)
+    files = (j.get("data") or {}).get("files") or []
+    if files and files[0].get("error"):
+        ok("假 PDF 被魔数校验拒绝")
+    else:
+        bad(f"假 PDF 竟然通过：{files}")
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    st, j, _, _ = upload("真的.png", png, u1, ctype="image/png")
+    files = (j.get("data") or {}).get("files") or []
+    if files and not files[0].get("error"):
+        ok("真 PNG 通过")
+    else:
+        bad(f"真 PNG 被误拒：{files}")
+
+    # 重复文件：同样的内容再传一次应返回 duplicate
+    content = "重复检测专用内容 abcdefg".encode()
+    st, j, _, _ = upload("dup1.txt", content, u1)
+    id1 = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    st, j, _, _ = upload("dup2.txt", content, u1)
+    f2 = ((j.get("data") or {}).get("files") or [{}])[0]
+    if f2.get("duplicate") and f2.get("id") == id1:
+        ok("重复文件被识别（返回同一 id，不重复入库）")
+    else:
+        bad(f"重复检测异常：{f2}")
+
+
+# ══════════════════════════════════════════════════════════════
+# 4. 检索
+# ══════════════════════════════════════════════════════════════
+def test_search(adm):
+    section("4. 检索（精确 / 分页 / 分组 / 摘要）")
+
+    st, j, _, _ = call("/api/search?limit=2&offset=0&group=", cookie=adm)
+    d0 = j.get("data") or {}
+    st, j, _, _ = call("/api/search?limit=2&offset=2&group=", cookie=adm)
+    d1 = j.get("data") or {}
+    ids0 = {x["id"] for x in (d0.get("docs") or [])}
+    ids1 = {x["id"] for x in (d1.get("docs") or [])}
+    if ids0 and ids1 and not (ids0 & ids1):
+        ok("分页两页无重复")
+    elif not ids1:
+        skip("文档不足 2 页，跳过分页测试")
+    else:
+        bad(f"分页重复：{ids0 & ids1}")
+
+    total = d0.get("total") or 0
+    st, j, _, _ = call("/api/search?limit=500&group=", cookie=adm)
+    real = len((j.get("data") or {}).get("docs") or [])
+    if total == real:
+        ok(f"total 计数准确（{total}）")
+    else:
+        bad(f"total={total} 与实际 {real} 不符")
+
+    st, j, _, _ = call("/api/search?limit=2&offset=0&group=family", cookie=adm)
+    gs = (j.get("data") or {}).get("groups") or []
+    gsum = sum(g.get("count") or 0 for g in gs)
+    if not gs:
+        skip("无分组数据")
+    elif gsum == total:
+        ok(f"分组计数合计 = 总数（{gsum}）")
+    else:
+        bad(f"分组合计 {gsum} != {total}")
+
+    # 检索态摘要（翻页后也有）
+    st, j, _, _ = call("/api/search?q=%E6%96%87%E6%A1%A3&limit=1&offset=0", cookie=adm)
+    dd = j.get("data") or {}
+    docs = dd.get("docs") or []
+    if docs:
+        if docs[0].get("snippet"):
+            ok("检索结果有高亮摘要")
+        else:
+            bad("检索结果没有摘要")
+    else:
+        skip("检索无命中，跳过摘要测试")
+
+    # 无结果时返回空而非报错
+    st, j, _, _ = call("/api/search?q=zzzzzznotexist999", cookie=adm)
+    if st == 200 and (j.get("data") or {}).get("total") == 0:
+        ok("无结果时正常返回空列表")
+    else:
+        bad(f"无结果处理异常 {st}")
+
+
+# ══════════════════════════════════════════════════════════════
+# 5. 分享
+# ══════════════════════════════════════════════════════════════
+def test_share(adm, u1):
+    section("5. 分享（创建 / 口令 / 访问）")
+
+    st, j, _, _ = upload("分享测试.txt", "分享用文档内容。".encode(), u1)
+    did = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    time.sleep(2)
+
+    st, j, _, _ = call(f"/api/doc/{did}/share", "POST",
+                       {"days": 1, "password": "pass1234"}, u1)
+    if st != 200:
+        bad(f"创建分享失败 {st} {msg(j)}")
+        return
+    tok = (j.get("data") or {}).get("token", "")
+    ok(f"带口令分享创建成功")
+
+    # 错误口令
+    st, j, _, _ = call(f"/api/s/{tok}/verify", "POST", {"password": "wrong"})
+    if st == 403:
+        ok("错误分享口令被拒")
+    else:
+        bad(f"错误口令返回 {st}")
+
+    # 正确口令
+    st, j, _, _ = call(f"/api/s/{tok}/verify", "POST", {"password": "pass1234"})
+    if st == 200 and (j.get("data") or {}).get("download"):
+        ok("正确口令返回下载直链")
+    else:
+        bad(f"正确口令失败 {st} {msg(j)}")
+
+    # 不存在的 token
+    st, j, _, _ = call("/api/s/nonexistenttoken/verify", "POST", {"password": "x"})
+    if st in (404, 410):
+        ok("不存在的分享返回 404/410")
+    else:
+        bad(f"不存在的分享返回 {st}")
+
+
+# ══════════════════════════════════════════════════════════════
+# 6. 系统
+# ══════════════════════════════════════════════════════════════
+def test_system(adm):
+    section("6. 系统（健康检查 / 限流）")
+
+    st, j, _, _ = call("/healthz")
+    d = j if isinstance(j, dict) else {}
+    if st == 200 and d.get("ok"):
+        ok("/healthz 正常")
+    else:
+        bad(f"/healthz 异常 {st} {d}")
+
+    if (d.get("db") or {}).get("ok"):
+        ok("healthz 数据库连通")
+    else:
+        bad("healthz 数据库异常")
+
+    if (d.get("storage") or {}).get("ok"):
+        ok("healthz 对象存储连通")
+    else:
+        bad("healthz 对象存储异常")
+
+    # 限流：分享口令端点 20/分钟
+    got_429 = False
+    for _ in range(25):
+        st, _, _, hd = call("/api/s/t/verify", "POST", {"password": "x"})
+        if st == 429:
+            got_429 = True
+            break
+    if got_429:
+        ok("限流生效（429）")
+    else:
+        bad("限流没生效")
+
+
+def main():
+    print(f"测试目标：{BASE}")
+    print(f"时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+
+    adm, u1, u2 = test_auth()
+    if not adm:
+        print("\n认证失败，无法继续")
+        return 1
+
+    test_isolation(adm, u1, u2)
+    test_upload(adm, u1)
+    test_search(adm)
+    test_share(adm, u1)
+    test_system(adm)
+
+    print()
+    print("=" * 74)
+    print(f"结果：{PASS} 通过 / {FAIL} 失败 / {SKIP} 跳过")
+    if FAILED:
+        print("\n失败项：")
+        for f in FAILED:
+            print(f"  - {f}")
+    print("=" * 74)
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

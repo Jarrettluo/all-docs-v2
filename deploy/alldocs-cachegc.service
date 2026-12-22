@@ -1,0 +1,12 @@
+[Unit]
+Description=All Docs V2 cache cleanup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/github/all-docs-v2
+Environment=VAULT_CACHE=/home/ubuntu/all-docs-v2/cache
+Environment=PYTHONPATH=/home/ubuntu/github/all-docs-v2
+ExecStart=/usr/bin/python3 -m app.cachegc
+StandardOutput=append:/var/log/alldocs-cachegc.log
+StandardError=append:/var/log/alldocs-cachegc.log
+TimeoutStartSec=600
