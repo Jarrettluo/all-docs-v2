@@ -52,6 +52,33 @@ exports.run = async function (s, R, ctx) {
       `实际 ${rows} 行/卡片`);
   }
 
+  // 专题分页：列表里「编辑」是 button、「打开」是 a —— 两者高度必须一致
+  // （<a> 默认 inline，height 不生效 → 之前一高一矮、基线也不齐）
+  await s.page.evaluate(() => {
+    const b = document.querySelector('.adm-tab[data-tab="families"]');
+    if (b) b.click();
+  });
+  await s.wait(1600);
+  const famBtns = await s.page.evaluate(() => {
+    const cells = Array.from(document.querySelectorAll('#famRows .col-act .adm-btn'));
+    return cells.map(el => {
+      const r = el.getBoundingClientRect();
+      return { tag: el.tagName, h: Math.round(r.height), top: Math.round(r.top) };
+    });
+  });
+  if (famBtns.length >= 2) {
+    const heights = famBtns.map(b => b.h);
+    const sameH = new Set(heights).size === 1;
+    await s.checkWithShot(sameH, '专题列表操作按钮高度一致',
+      JSON.stringify(heights));
+    // 同一行里两个按钮的 top 相同 = 垂直居中对齐
+    const row0 = famBtns.slice(0, 2).map(b => b.top);
+    await s.checkWithShot(row0[0] === row0[1], '同一行按钮对齐',
+      JSON.stringify(row0));
+  } else {
+    await s.R.ok('专题列表无操作按钮（跳过对齐检查）');
+  }
+
   // 文档分页：筛选生效
   await s.page.evaluate(() => {
     const b = document.querySelector('.adm-tab[data-tab="docs"]');

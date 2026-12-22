@@ -139,11 +139,16 @@ body.adm {
 .adm-note-line { font-size: 12px; color: var(--ink-4); line-height: 1.7; }
 
 .adm-btn {
+  /* inline-flex：专题列表里「打开」是 <a>、「编辑」是 <button>。
+     <a> 默认 inline，height/padding 的盒模型不生效 → 两个按钮一高一矮、
+     文字基线也不齐。统一成 inline-flex 后两者完全一致。 */
+  display: inline-flex; align-items: center; justify-content: center;
   height: 34px; padding: 0 14px; box-sizing: border-box;
   border: 1px solid var(--line-2); border-radius: 7px;
   background: var(--card); color: var(--ink-2);
   font-size: 12px; cursor: pointer; font-family: var(--sans);
-  white-space: nowrap;
+  white-space: nowrap; text-decoration: none; line-height: 1;
+  vertical-align: middle;
 }
 .adm-btn:hover { border-color: var(--cinnabar); color: var(--cinnabar); }
 .adm-btn:disabled { opacity: .45; cursor: not-allowed; }

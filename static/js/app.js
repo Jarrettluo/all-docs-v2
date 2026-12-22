@@ -1741,7 +1741,7 @@
   function meRoute() {
     var rel = location.pathname;
     if (PREFIX && rel.indexOf(PREFIX) === 0) rel = rel.slice(PREFIX.length);
-    var m = rel.match(/^\/me(?:\/(docs|shares|reading|account))?\/?$/);
+    var m = rel.match(/^\/me(?:\/(docs|shares|reading|account|collections))?\/?$/);
     if (!m) return null;
     return m[1] || '';
   }
@@ -1795,6 +1795,10 @@
       row({ href: PREFIX + '/me/docs', icon: 'folder', t: '我上传的', n: s.uploads || 0 }),
       row({ href: PREFIX + '/me/shares', icon: 'share', t: '我的分享', n: s.shares || 0 }),
       row({ href: PREFIX + '/me/reading', icon: 'read', t: '我读过的', n: s.reading || 0 }),
+      // 合集只在家首页侧栏有入口，手机上得先开侧栏抽屉才找得到；
+      // 「我的」里补一行，四个统计数字里「合集」也就有了落点。
+      row({ href: PREFIX + '/me/collections', icon: 'bookmark', t: '我的合集',
+            n: s.collections || 0 }),
     ].join('');
 
     var acct = [
@@ -1828,6 +1832,7 @@
     docs: { title: '我上传的', render: renderMeDocs },
     shares: { title: '我的分享', render: renderMeShares },
     reading: { title: '我读过的', render: renderMeReading },
+    collections: { title: '我的合集', render: renderMeCollections },
     account: { title: '账号设置', render: renderMeAccount }
   };
 
@@ -1939,6 +1944,45 @@
           del('/shares/' + b.getAttribute('data-medel')).then(function () {
             toast('已撤销'); renderMeShares();
           });
+        });
+      });
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  // 我的合集：一行一个（名称 + 份数 + 最近几份的名字），点进去是合集视图
+  function renderMeCollections() {
+    return api('/collections').then(function (r) {
+      var items = r.items || [];
+      state.collections = items;
+      $('#meSubMeta').textContent = items.length + ' 个';
+      if (!items.length) {
+        $('#meBody').innerHTML = emptyHtml('还没有合集',
+          '在文档详情里点书签图标，就能把它收藏进合集。');
+        return;
+      }
+      $('#meBody').innerHTML = items.map(function (c) {
+        var docs = c.docs || [];
+        var names = docs.slice(0, 3).map(function (d) {
+          return esc(d.title || d.name || '');
+        }).join('、');
+        var more = docs.length > 3 ? ' 等 ' + docs.length + ' 份' : '';
+        return '<button class="topic-row" data-mecoll="' + esc(c.id) + '">' +
+          '<span class="tr-main">' +
+          '<span class="tr-name">' + esc(c.name) + '</span>' +
+          '<span class="tr-desc">' +
+          (docs.length ? names + more : '还是空的') + '</span></span>' +
+          '<span class="tr-side"><span class="tr-count"><b>' +
+          docs.length + '</b> 份</span></span></button>';
+      }).join('');
+      $$('[data-mecoll]', $('#meBody')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          // 合集视图在主页里（不是子页）：跳回根路径再切过去，
+          // 直接调 showCollection 会让地址栏停在 /me/collections。
+          var cid = b.getAttribute('data-mecoll');
+          try { sessionStorage.setItem('ad-open-coll', cid); } catch (e) {}
+          location.href = PREFIX + '/';
         });
       });
     }).catch(function (e) {
@@ -3268,8 +3312,17 @@
       //   5) 默认书架
       var mr = meRoute();
       var deepTopic = new URLSearchParams(location.search).get('topic') || '';
+      // 从 /me/collections 点进来：「我的」里没有合集视图，得跳回主页再看，
+      // 用一次性 sessionStorage 把目标合集带过去（用完即删）。
+      var openColl = '';
+      try {
+        openColl = sessionStorage.getItem('ad-open-coll') || '';
+        if (openColl) sessionStorage.removeItem('ad-open-coll');
+      } catch (e) {}
       if (mr !== null) {
         p = mr === '' ? showMeHub() : showMeSub(mr);
+      } else if (openColl) {
+        p = Promise.resolve(showCollection(openColl));
       } else if (deepTopic) {
         p = showTopic(deepTopic);
       } else if (state.q || state.kind || state.family || state.batch ||

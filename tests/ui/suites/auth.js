@@ -208,6 +208,29 @@ exports.runMeRoutes = async function (s, R, ctx) {
   await s.checkWithShot(backOk && backTo === '/me', '子页返回箭头回到 /me',
     `实际 ${backTo}`);
 
+  // 「我的」里有合集入口（此前只有侧栏有，手机得开抽屉才找得到）
+  await s.goto('/me');
+  await s.until('#meMenu .me-row', 10000);
+  await s.wait(800);
+  const collRow = await s.page.evaluate(() => {
+    const a = Array.from(document.querySelectorAll('#meMenu .me-row'))
+      .find(x => /我的合集/.test(x.textContent));
+    return a ? a.getAttribute('href') : null;
+  });
+  await s.checkWithShot(!!collRow && /\/me\/collections$/.test(collRow || ''),
+    '「我的」有合集入口', `href=${collRow}`);
+  await s.goto('/me/collections');
+  await s.wait(1600);
+  const collPage = await s.page.evaluate(() => ({
+    p: location.pathname,
+    title: (document.getElementById('meSubTitle') || {}).textContent,
+    sub: !document.getElementById('viewMeSub').hidden,
+  }));
+  await s.checkWithShot(collPage.p === '/me/collections' && collPage.sub,
+    '/me/collections 是独立子页', JSON.stringify(collPage));
+  await s.checkWithShot((collPage.title || '').includes('合集'),
+    '合集子页标题正确', `实际 ${collPage.title}`);
+
   // 账号设置是独立页面（不再是抽屉）
   await s.goto('/me/account');
   await s.wait(1400);
