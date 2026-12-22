@@ -111,12 +111,13 @@ exports.run = async function (s, R, ctx) {
   const s6 = new Session(await ctx.newPage(), ctx.base, R);
   R.progress('U2 · 登录管理员');
   await s6.login(ctx.cred.adm.user, PW);
-  R.progress('U2 · 打开书架');
-  await s6.goto('/');
-  await s6.wait(1200);
-  R.progress('U2 · 等侧栏退出按钮');
+  R.progress('U2 · 打开「我的」');
+  // 退出登录已从侧栏底部搬到「我的」页（侧栏是导航区，不放账号入口）
+  await s6.goto('/me');
+  await s6.wait(1400);
+  R.progress('U2 · 等退出按钮');
   const hasSidebar = await s6.until('#btnLogout', 8000);
-  R.progress('U2 · 侧栏按钮 ' + (hasSidebar ? '已出现' : '未出现'));
+  R.progress('U2 · 退出按钮 ' + (hasSidebar ? '已出现' : '未出现'));
   if (hasSidebar) {
     R.progress('U2 · 点击退出');
     // 两个坑叠加：
@@ -145,4 +146,79 @@ exports.run = async function (s, R, ctx) {
   } else {
     await s6.checkWithShot(false, '找到退出登录按钮');
   }
+};
+
+/* 「我的」是一组真实页面（/me 与 /me/docs|shares|reading|account）：
+   刷新后必须停在原地 —— 此前是页内 tab，一刷新就掉回书架。 */
+exports.runMeRoutes = async function (s, R, ctx) {
+  R.section('U2b. 我的 · 真实路由');
+
+  await s.goto('/me');
+  await s.until('#meMenu .me-row', 10000);
+  await s.wait(600);
+  const onHub = await s.page.evaluate(() => location.pathname);
+  await s.checkWithShot(onHub === '/me', '进入 /me 个人中心', `实际 ${onHub}`);
+
+  // 刷新仍在 /me（关键：不能掉回书架）
+  await s.reload();
+  await s.wait(1200);
+  const afterReload = await s.page.evaluate(() => ({
+    p: location.pathname,
+    hub: !document.getElementById('viewMe').hidden,
+    rows: document.querySelectorAll('#meMenu .me-row').length,
+  }));
+  await s.checkWithShot(afterReload.p === '/me' && afterReload.hub,
+    '刷新后仍停在「我的」', JSON.stringify(afterReload));
+  await s.checkWithShot(afterReload.rows >= 3, '「我的」菜单有入口',
+    `实际 ${afterReload.rows} 行`);
+
+  // 点进子页（用真实链接，不是 JS 切 tab）
+  await s.page.evaluate(() => {
+    const a = Array.from(document.querySelectorAll('#meMenu .me-row'))
+      .find(x => /我上传的/.test(x.textContent));
+    if (a) a.click();
+  });
+  await s.wait(1500);
+  const sub = await s.page.evaluate(() => ({
+    p: location.pathname,
+    title: (document.getElementById('meSubTitle') || {}).textContent,
+    sub: !document.getElementById('viewMeSub').hidden,
+  }));
+  await s.checkWithShot(sub.p === '/me/docs' && sub.sub,
+    '点「我上传的」进入 /me/docs 子页', JSON.stringify(sub));
+  await s.checkWithShot((sub.title || '').includes('我上传的'),
+    '子页标题正确', `实际 ${sub.title}`);
+
+  // 子页刷新仍在子页
+  await s.reload();
+  await s.wait(1200);
+  const subReload = await s.page.evaluate(() => location.pathname);
+  await s.checkWithShot(subReload === '/me/docs',
+    '子页刷新仍在子页', `实际 ${subReload}`);
+
+  // 返回箭头统一回 /me
+  const backOk = await s.page.evaluate(() => {
+    const b = document.getElementById('btnMeBack');
+    if (!b) return false;
+    b.click();
+    return true;
+  });
+  await s.wait(1500);
+  const backTo = await s.page.evaluate(() => location.pathname);
+  await s.checkWithShot(backOk && backTo === '/me', '子页返回箭头回到 /me',
+    `实际 ${backTo}`);
+
+  // 账号设置是独立页面（不再是抽屉）
+  await s.goto('/me/account');
+  await s.wait(1400);
+  const acct = await s.page.evaluate(() => ({
+    p: location.pathname,
+    facts: document.querySelectorAll('#meBody .acct-facts dt').length,
+    pw: !!document.getElementById('acctOld'),
+    noSheet: document.getElementById('acctSheet') === null,
+  }));
+  await s.checkWithShot(acct.p === '/me/account' && acct.facts >= 4,
+    '账号设置是独立页面，含账号信息', JSON.stringify(acct));
+  await s.checkWithShot(acct.pw, '账号页有修改密码表单');
+  await s.checkWithShot(acct.noSheet, '账号设置不再是抽屉');
 };

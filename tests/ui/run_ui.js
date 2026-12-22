@@ -242,6 +242,15 @@ async function main() {
             () => rej(new Error(`用例集超时（>${SUITE_TIMEOUT / 1000}s，可能卡在某个等待上）`)),
             SUITE_TIMEOUT)),
         ]);
+        // 用例集可以额外导出一个补充段（auth 的「我的」路由用例独立成段，
+        // 但复用同一个会话与页面，免得再登录一次）
+        if (typeof suite.runMeRoutes === 'function') {
+          await Promise.race([
+            suite.runMeRoutes(sess, R, ctx),
+            new Promise((_, rej) => setTimeout(
+              () => rej(new Error('我的路由用例超时')), SUITE_TIMEOUT)),
+          ]);
+        }
       } catch (e) {
         R.section(label);
         R.bad(`用例集 ${mod} 中断`,

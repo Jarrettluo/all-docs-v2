@@ -476,7 +476,12 @@ def me(request: Request):
     row = _current_user(request)
     if not row:
         raise HTTPException(401, "未登录")
-    return out(users.public_view(row))
+    d = users.public_view(row)
+    # 权限名（view/download/upload…）要给人看的中文标签。
+    # 只返回 key 的话，账号页会显示「view、download、upload」——
+    # 中英混排还看不懂。标签表本来就有一份，直接带上不用前端再抄一遍。
+    d["perm_labels"] = users.PERM_LABEL
+    return out(d)
 
 
 # ---------------- 我的 ----------------
@@ -1333,6 +1338,18 @@ def offline_page(request: Request):
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index(request: Request):
+    return _page("index.html", request)
+
+
+@app.api_route("/me", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@app.api_route("/me/{sub}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def me_page(request: Request, sub: str = ""):
+    """「我的」是个中心页，子页共用同一份 HTML，由前端按路径分发。
+
+    为什么不做成单页里的一个 tab：刷新就得回到主页、分享/后退都丢上下文。
+    用真实路径（/me、/me/docs、/me/account …）后，刷新任意一页都停在原地，
+    浏览器后退也自然。
+    """
     return _page("index.html", request)
 
 

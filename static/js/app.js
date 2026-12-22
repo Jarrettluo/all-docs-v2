@@ -37,8 +37,6 @@
     // 侧栏专题高亮用：专题页没有 state.family（它不是筛选条件），
     // 所以单独记一个 id
     activeFamId: '',
-    // 我的页当前 tab：docs | shares | reading
-    meTab: 'docs',
     detailDoc: null
   };
 
@@ -519,7 +517,8 @@
     // 「全部」的高亮不能只看 state.kind 为空 —— 专题页 / 专题总览页下 kind 也是空，
     // 那样会出现「全部」和当前专题同时有选中背景，两处高亮互相打架。
     // 专题页不是「类型筛选」态，所以它不该高亮任何类型项。
-    var inTopic = state.view === 'topic' || state.view === 'topics';
+    var inTopic = state.view === 'topic' || state.view === 'topics'
+      || state.view === 'me' || state.view === 'meSub';
     var html = '<button data-kind="" class="' +
       ((!state.kind && !inTopic) ? 'on' : '') + '" title="全部 / All">' +
       '<span class="n-ini" aria-hidden="true">' + esc(kindShort[0]) + '</span>' +
@@ -1017,11 +1016,13 @@
     var vt = $('#viewTopics'); if (vt) vt.hidden = v !== 'topics';
     var v1 = $('#viewTopic'); if (v1) v1.hidden = v !== 'topic';
     var vm = $('#viewMe'); if (vm) vm.hidden = v !== 'me';
+    var vms = $('#viewMeSub'); if (vms) vms.hidden = v !== 'meSub';
     // 底栏高亮：书架 / 检索 / 入库（入库是个抽屉，不是页面）/ 我的
     // 专题页与专题总览属于浏览路径的延伸，高亮「书架」；
     // 我的页现在有独立的第四项，不再冒充书架。
     var tabFor = v === 'list' ? 'search'
-      : (v === 'me' ? 'me' : (v === 'upload' ? 'upload' : 'home'));
+      : ((v === 'me' || v === 'meSub') ? 'me'
+        : (v === 'upload' ? 'upload' : 'home'));
     $$('#tabbar button').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-act') === tabFor);
     });
@@ -1033,7 +1034,8 @@
     if (state.view === 'home') return loadHome();
     if (state.view === 'topics') return showTopics();
     if (state.view === 'topic') return showTopic(state.topicId);
-    if (state.view === 'me') return showMe();
+    if (state.view === 'me') return showMeHub();
+    if (state.view === 'meSub') return showMeSub(meRoute() !== null ? meRoute() : 'docs');
     // 正在看某个合集时，切密度要重渲染合集，而不是掉回全量检索
     if (state.coll) return showCollection(state.coll);
     return doSearch(false);
@@ -1577,65 +1579,143 @@
 
   // ---------- 我的 ----------
   //
-  // 三个列表共用一个页面，用 segmented 切换：
-  //   ˙ 我上传的 —— owner_id 是我的（v1 迁移的 409 份无归属，管理员可一键认领）
-  //   ˙ 我的分享 —— 我发的外链，带访问次数与状态
-  //   ˙ 我读过的 —— 按阅读时间倒序，带进度条
+  // ---------- 我的 ----------
   //
-  // 为什么不用三个独立页面：这三个都是「回头看自己干过什么」，
-  // 切来切去看的是同一类信息，共享页头与统计更有用。
-  function showMe() {
+  // 路由（真实路径，不是页内 tab）：
+  //   /me            → 个人中心：头像 / 统计 / 入口目录
+  //   /me/docs       → 我上传的
+  //   /me/shares     → 我的分享
+  //   /me/reading    → 我读过的
+  //   /me/account    → 账号设置（账号信息 + 改密码）
+  //
+  // 为什么用真实路径而不是页内 tab：
+  //   ① 刷新后还在原地（此前一刷新就掉回书架）
+  //   ② 浏览器后退/前进符合直觉
+  //   ③ 每个子页都有返回箭头，统一回到 /me
+  //
+  // 子页是 <a href> 直接跳的（本项目是 MPA，全站都这么走），
+  // 由 boot() 读 location.pathname 决定渲染哪个子页。
+
+  function meRoute() {
+    var rel = location.pathname;
+    if (PREFIX && rel.indexOf(PREFIX) === 0) rel = rel.slice(PREFIX.length);
+    var m = rel.match(/^\/me(?:\/(docs|shares|reading|account))?\/?$/);
+    if (!m) return null;
+    return m[1] || '';
+  }
+
+  // 个人中心
+  function showMeHub() {
     showView('me');
     state.coll = '';
     state.activeFamId = '';
     renderSidebar();
-    $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    document.title = '我的 · 全文档';
+    var body = $('#meMenu');
+    if (body) body.innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
     return api('/me/overview').then(function (r) {
-      var s = r.stats || {};
       state.meStats = r;
-      $('#meMeta').textContent = (r.user && r.user.display) || '';
+      var s = r.stats || {};
+      var u = r.user || {};
+      var disp = u.display || u.nickname || u.username || '';
+      $('#meName').textContent = disp;
+      $('#meRole').textContent = u.role_label || '';
+      $('#meAvatar').textContent = (disp || '我').slice(0, 1);
       $('#meSum').innerHTML = [
-        ['uploads', '份上传'],
-        ['reading', '篇读过'],
-        ['shares', '个分享'],
-        ['collections', '个合集']
+        ['uploads', '上传'],
+        ['reading', '读过'],
+        ['shares', '分享'],
+        ['collections', '合集']
       ].map(function (x) {
         return '<div class="me-stat"><b class="ms-n">' + (s[x[0]] || 0) +
           '</b><span class="ms-l">' + x[1] + '</span></div>';
       }).join('');
-
-      // 存量无归属文档的提示：只有管理员才看得到「认领」按钮
-      var btn = $('#btnClaimOrphan');
-      if (btn) {
-        var show = r.can_claim && r.orphan > 0;
-        setHidden(btn, !show);
-        btn.textContent = '认领 ' + r.orphan + ' 份存量文档';
-      }
-      return renderMeTab();
+      renderMeMenu(r);
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meMenu').innerHTML = emptyHtml('加载失败', e.message);
     });
   }
 
-  function renderMeTab() {
-    var tab = state.meTab || 'docs';
-    $$('#meTabs button').forEach(function (b) {
-      b.classList.toggle('on', b.getAttribute('data-metab') === tab);
-    });
-    $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+  function renderMeMenu(ov) {
+    var s = ov.stats || {};
+    function row(x) {
+      var icon = '<svg width="18" height="18" aria-hidden="true"><use href="#i-' +
+        x.icon + '"/></svg>';
+      var sub = x.sub ? '<span class="mm-sub">' + esc(x.sub) + '</span>'
+        : (x.n != null ? '<span class="mm-n">' + x.n + '</span>' : '');
+      var arrow = x.arrow === false ? '' :
+        '<svg class="mm-arrow" width="15" height="15" aria-hidden="true"><use href="#i-chevron-right"/></svg>';
+      return '<a class="me-row" href="' + x.href + '">' + icon +
+        '<span class="mr-t">' + esc(x.t) + '</span>' + sub + arrow + '</a>';
+    }
 
-    if (tab === 'shares') return renderMeShares();
-    if (tab === 'reading') return renderMeReading();
-    return renderMeDocs();
+    var list = [
+      row({ href: PREFIX + '/me/docs', icon: 'folder', t: '我上传的', n: s.uploads || 0 }),
+      row({ href: PREFIX + '/me/shares', icon: 'share', t: '我的分享', n: s.shares || 0 }),
+      row({ href: PREFIX + '/me/reading', icon: 'read', t: '我读过的', n: s.reading || 0 }),
+    ].join('');
+
+    var acct = [
+      row({ href: PREFIX + '/me/account', icon: 'user', t: '账号设置',
+            sub: (me && (me.display || me.username)) || '' }),
+    ];
+    if (can('manage')) {
+      acct.push(row({ href: PREFIX + '/admin', icon: 'shield', t: '系统管理',
+                      sub: '用户 · 审计 · 回收站' }));
+    }
+    // 退出不是导航，是动作 —— 单独一个按钮，别混在链接里
+    acct.push('<button class="me-row me-row-danger" id="btnLogout">' +
+      '<svg width="18" height="18" aria-hidden="true"><use href="#i-logout"/></svg>' +
+      '<span class="mr-t">退出登录</span></button>');
+
+    $('#meMenu').innerHTML =
+      '<p class="me-sec">内容</p>' + list +
+      '<p class="me-sec">账号</p>' + acct.join('');
+
+    var lo = $('#btnLogout');
+    if (lo) lo.addEventListener('click', function () {
+      if (!confirm('退出登录？')) return;
+      post('/logout').then(function () {
+        location.replace(PREFIX + '/login');
+      }).catch(function () { location.replace(PREFIX + '/login'); });
+    });
+  }
+
+  // 子页：返回箭头 + 标题 + 内容
+  var ME_SUB = {
+    docs: { title: '我上传的', render: renderMeDocs },
+    shares: { title: '我的分享', render: renderMeShares },
+    reading: { title: '我读过的', render: renderMeReading },
+    account: { title: '账号设置', render: renderMeAccount }
+  };
+
+  function showMeSub(sub) {
+    var mb = $('#meBody');
+    if (mb) mb.className = (sub === 'account') ? 'me-narrow' : '';
+    var conf = ME_SUB[sub] || ME_SUB.docs;
+    showView('meSub');
+    state.coll = '';
+    state.activeFamId = '';
+    renderSidebar();
+    document.title = conf.title + ' · 全文档';
+    $('#meSubTitle').textContent = conf.title;
+    $('#meSubMeta').textContent = '';
+    $('#btnMeBack').setAttribute('href', PREFIX + '/me');
+    $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    return conf.render();
   }
 
   function renderMeDocs() {
+    $('#meSubMeta').textContent = '';
     return api('/me/docs?limit=100').then(function (r) {
       var docs = r.docs || [];
+      $('#meSubMeta').textContent = (r.total || docs.length) + ' 份';
+      // 存量无归属的提示（仅管理员）
+      var btn = $('#btnClaimOrphan');
+      var ov = state.meStats || {};
+      if (btn) setHidden(btn, !(ov.can_claim && ov.orphan > 0));
       if (!docs.length) {
-        var ov = state.meStats || {};
-        // 空列表分两种：真没传过，还是存量文档没归属
-        if (ov.orphan > 0 && ov.can_claim) {
+        if (ov.can_claim && ov.orphan > 0) {
           $('#meBody').innerHTML =
             '<div class="me-note">库里有 <b>' + ov.orphan + '</b> 份早期文档还没有归属人' +
             '（从旧版迁过来的），所以这里看不到它们。' +
@@ -1658,6 +1738,7 @@
   function renderMeReading() {
     return api('/me/reading?limit=100').then(function (r) {
       var items = r.items || [];
+      $('#meSubMeta').textContent = (r.total || items.length) + ' 篇';
       if (!items.length) {
         $('#meBody').innerHTML = emptyHtml('还没有阅读记录', '打开一份文档读几页，这里就会记下来。');
         return;
@@ -1680,6 +1761,7 @@
   function renderMeShares() {
     return api('/me/shares?limit=100').then(function (r) {
       var items = r.items || [];
+      $('#meSubMeta').textContent = items.length + ' 个';
       if (!items.length) {
         $('#meBody').innerHTML = emptyHtml('还没有分享过',
           '在文档详情里点分享图标，就能生成对外链接。');
@@ -1714,8 +1796,44 @@
         b.addEventListener('click', function () {
           if (!confirm('撤销这个分享链接？拿到链接的人就再也打不开了。')) return;
           del('/shares/' + b.getAttribute('data-medel')).then(function () {
-            toast('已撤销'); renderMeTab();
+            toast('已撤销'); renderMeShares();
           });
+        });
+      });
+    }).catch(function (e) {
+      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+    });
+  }
+
+  // 账号设置页：账号信息 + 修改密码
+  function renderMeAccount() {
+    return api('/me').then(function (u) {
+      var labels = u.perm_labels || {};
+      $('#meBody').innerHTML =
+        '<dl class="acct-facts">' +
+        '<dt>用户名</dt><dd>' + esc(u.username || '') + '</dd>' +
+        '<dt>昵称</dt><dd>' + esc(u.nickname || '—') + '</dd>' +
+        '<dt>角色</dt><dd>' + esc(u.role_label || '') + '</dd>' +
+        '<dt>权限</dt><dd>' + esc((u.perms || []).map(function (p) {
+          return labels[p] || p;
+        }).join('、')) + '</dd>' +
+        '<dt>上次登录</dt><dd>' + esc(u.last_login || '—') + '</dd>' +
+        '</dl>' +
+        '<div class="acct-pw">' + ACCT_PW_HTML + '</div>';
+
+      $('#btnPwSave').addEventListener('click', function () {
+        var oldPw = $('#acctOld').value;
+        var a = $('#acctNew').value, b = $('#acctNew2').value;
+        var errBox = $('#acctErr');
+        if (!oldPw) { errBox.textContent = '请输入当前密码'; return; }
+        if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
+        if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
+        errBox.textContent = '';
+        post('/me/password', { old: oldPw, new: a }).then(function () {
+          toast('密码已更新');
+          $('#acctOld').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
+        }).catch(function (e) {
+          errBox.textContent = e.message || '修改失败';
         });
       });
     }).catch(function (e) {
@@ -1727,7 +1845,7 @@
     if (!confirm('把这批无归属的早期文档全部划到你名下？\n这会让它们出现在「我的上传」里，以后其他人就不能随便删改它们。')) return;
     post('/me/claim-orphans', {}).then(function (r) {
       toast('已认领 ' + (r.claimed || 0) + ' 份');
-      showMe();
+      renderMeDocs();
     }).catch(function (e) { toast('失败：' + e.message); });
   }
 
@@ -2477,9 +2595,6 @@
   }
 
   function applyMe() {
-    // 账号信息不再放侧栏底部，改成「我的」页里的账号区显示
-    var acct = $('#meAcctUser');
-    if (acct) acct.textContent = me ? (me.display || me.nickname || me.username || '') : '';
     // 入口按能力显隐
     var up = $('#btnUpload');
     if (up) setHidden(up, !can('upload'));
@@ -2501,7 +2616,7 @@
   // autocomplete="new-password" 也挡不住（实测），只能让字段首屏不存在。
   var ACCT_PW_HTML =
     '<h3 class="acct-h3">修改密码</h3>' +
-    '<label class="acct-field"><span>原密码</span>' +
+    '<label class="acct-field"><span>当前密码</span>' +
       '<input type="password" id="acctOld" autocomplete="current-password" placeholder="当前密码"></label>' +
     '<label class="acct-field"><span>新密码</span>' +
       '<input type="password" id="acctNew" autocomplete="new-password" placeholder="至少 6 位"></label>' +
@@ -2510,74 +2625,9 @@
     '<p class="acct-err" id="acctErr"></p>' +
     '<button class="btn primary" id="btnPwSave">保存新密码</button>';
 
-  function initAccount() {
-    var sheet = $('#acctSheet');
-    if (!sheet) return;
-
-    // 注入密码表单并绑定（只在第一次打开时做一次）
-    var pwReady = false;
-    function ensurePwForm() {
-      if (pwReady) return;
-      var box = $('#acctPwBox');
-      if (!box) return;
-      box.innerHTML = ACCT_PW_HTML;
-      pwReady = true;
-
-      $('#btnPwSave').addEventListener('click', function () {
-        var oldPw = $('#acctOld').value;
-        var a = $('#acctNew').value, b = $('#acctNew2').value;
-        var errBox = $('#acctErr');
-        if (!oldPw) { errBox.textContent = '请输入原密码'; return; }
-        if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
-        if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
-        errBox.textContent = '';
-        post('/me/password', { old: oldPw, new: a }).then(function () {
-          toast('密码已更新');
-          close();
-        }).catch(function (e) {
-          errBox.textContent = e.message || '修改失败';
-        });
-      });
-    }
-
-    function open() {
-      ensurePwForm();
-      // 手机端：侧栏是覆盖式抽屉，抽屉叠上去会互相压住，
-      // 而且侧栏的 body.side-drawer-open 会锁滚动 → 抽屉里滚不动。
-      // 所以点开就先把侧栏收起来。（桌面端侧栏常驻，closeSidebar 无副作用）
-      closeSidebar();
-      var facts = $('#acctFacts');
-      if (me) {
-        var labels = (window.__PERM_LABEL || {});
-        facts.innerHTML =
-          '<dt>用户名</dt><dd>' + esc(me.username) + '</dd>' +
-          '<dt>角色</dt><dd>' + esc(me.role_label || '') + '</dd>' +
-          '<dt>权限</dt><dd>' + esc((me.perms || []).map(function (p) {
-            return labels[p] || p;
-          }).join('、')) + '</dd>' +
-          '<dt>上次登录</dt><dd>' + esc(me.last_login || '—') + '</dd>';
-      }
-      $('#acctErr').textContent = '';
-      $('#acctOld').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
-      sheet.hidden = false;
-    }
-    function close() {
-      sheet.hidden = true;
-      // 关掉就把口令清掉，别留在 DOM 里
-      ['acctOld', 'acctNew', 'acctNew2'].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) el.value = '';
-      });
-    }
-
-    var btn = $('#btnAccount');
-    if (btn) btn.addEventListener('click', open);
-    $$('[data-close]', sheet).forEach(function (el) { el.addEventListener('click', close); });
-    sheet.addEventListener('click', function (e) {
-      if (e.target === this || e.target.classList.contains('sheet-backdrop')) close();
-    });
-
-  }
+  // 账号设置已经搬到 /me/account 页面（renderMeAccount 用上面的 ACCT_PW_HTML）。
+  // 这里不再有抽屉 —— 抽屉的问题是要点开才知道里面有什么，
+  // 而且手机上是盖在页面上的第三层。
 
   // ---------- 事件 ----------
   function bind() {
@@ -2707,30 +2757,20 @@
       post('/collections', { name: name }).then(function () { loadCollections(); toast('已创建'); });
     });
 
-    var lo = $('#btnLogout');
-    if (lo) lo.addEventListener('click', function () {
-      if (!confirm('退出登录？')) return;
-      post('/logout').then(function () {
-        location.replace(PREFIX + '/login');
-      }).catch(function () { location.replace(PREFIX + '/login'); });
-    });
-
     // ---- 我的 ----
+    // 走真实导航（不是 history.replaceState）：
+    // 这样刷新后还停在 /me，浏览器后退也正常。
     var bme = $('#btnMe');
     if (bme) bme.addEventListener('click', function () {
       closeSidebar();
-      history.replaceState(null, '', PREFIX + '/');
-      showMe();
-    });
-    var meTabs = $('#meTabs');
-    if (meTabs) meTabs.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-metab]');
-      if (!b) return;
-      state.meTab = b.getAttribute('data-metab');
-      renderMeTab();
+      location.href = PREFIX + '/me';
     });
     var claimBtn = $('#btnClaimOrphan');
     if (claimBtn) claimBtn.addEventListener('click', doClaimOrphans);
+    var meBack = $('#btnMeBack');
+    if (meBack) meBack.addEventListener('click', function () {
+      location.href = PREFIX + '/me';
+    });
 
     var modeSeg = $('#modeSeg');
     if (modeSeg) modeSeg.addEventListener('click', function (e) {
@@ -2946,7 +2986,7 @@
       if (act === 'home') loadHome();
       if (act === 'search') { showView('list'); $('#q').focus(); doSearch(); }
       if (act === 'upload') $('#uploadSheet').hidden = false;
-      if (act === 'me') showMe();
+      if (act === 'me') { location.href = PREFIX + '/me'; }
     });
   }
 
@@ -3010,7 +3050,6 @@
     initTheme();
     initUpload();
     initAgent();
-    initAccount();
     loadMe();
     bind();
 
@@ -3090,10 +3129,18 @@
       return loadCollections();
     }).then(function () {
       var p;
-      // 专题深链：/?topic=<id> 直接进专题页。
-      // 用 id 而不是名字 —— 改名后旧链接仍然能用。
+      // 路由优先级：
+      //   1) /me 与 /me/<sub> —— 「我的」是真实路径，刷新任意一页都停在原地
+      //      （此前一刷新就掉回书架）
+      //   2) ?topic=<id> —— 专题深链（用 id 不用名字，改名后旧链接仍可用）
+      //   3) 检索/筛选条件
+      //   4) 返回时的合集上下文
+      //   5) 默认书架
+      var mr = meRoute();
       var deepTopic = new URLSearchParams(location.search).get('topic') || '';
-      if (deepTopic) {
+      if (mr !== null) {
+        p = mr === '' ? showMeHub() : showMeSub(mr);
+      } else if (deepTopic) {
         p = showTopic(deepTopic);
       } else if (state.q || state.kind || state.family || state.batch ||
           state.year || state.tag || state.unfiled) {

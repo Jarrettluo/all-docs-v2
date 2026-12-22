@@ -1861,28 +1861,11 @@ body.slim-side .side-all { display: none; }
 }
 
 /* ==========================================================================
-   我的
+   我的 · 分享行 / 提示条
    ==========================================================================
-   取向与专题页一致：这是「目录」不是「内容」。
-   统计用大号衬线数字 + 小号标签，不加图标、不加色块 ——
-   四五个数字一眼扫完，比一排彩色卡片安静得多。 */
+   分享行与专题目录行同构（一行一件事），只是多一列访问次数。
+   .me-sum /.me-row 等定义在文件末尾「我的 · 个人中心」那一节。 */
 
-.me-sum {
-  /* 等分而不是靠左堆：四个数字挤在左边、右边一片空，
-     上面还拉着一条满宽的分割线，看着像没排完版。 */
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px; padding: 22px 0 20px; border-bottom: 1px solid var(--line);
-}
-.me-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ms-n {
-  font-family: var(--serif); font-size: 24px; font-weight: 700;
-  line-height: 1.2; letter-spacing: .01em;
-}
-.ms-l { font-size: 11.5px; color: var(--ink-4); letter-spacing: .02em; }
-
-.me-tabs { padding: 18px 0 4px; }
-
-/* 分享行：与专题目录行同构，但多一列访问次数 */
 .me-share {
   display: flex; align-items: center; gap: 12px;
   padding: 13px 2px; border-bottom: 1px solid var(--line);
@@ -1912,9 +1895,6 @@ body.slim-side .side-all { display: none; }
 .me-note b { color: var(--ink); font-family: var(--mono); }
 
 @media (max-width: 860px) {
-  .me-sum { gap: 20px; padding: 16px 0 14px; }
-  .ms-n { font-size: 20px; }
-  .ms-l { font-size: 11px; }
   .ms-title { font-size: 14px; }
 }
 
@@ -1922,46 +1902,132 @@ body.slim-side .side-all { display: none; }
 .topic-more { display: flex; justify-content: center; padding: 22px 0 8px; }
 
 /* ==========================================================================
-   我的 · 账号区
+   我的 · 个人中心
    ==========================================================================
-   原来这四项（我的 / 账号设置 / 系统管理 / 退出登录）堆在侧栏底部，
-   侧栏是导航区，个人设置和账号信息不该占在那里 —— 手机端更是得
-   先开抽屉才看得到。现在统一收进「我的」页的账号区，
-   底部 tabbar 第四项直接进。 */
+   原来「我的」是一个页内 tab + 底部账号区，问题是：
+     · 刷新就掉回书架（没有真实路径）
+     · 账号设置是个抽屉，点开才知道里面有什么
+     · 手机上要开侧栏抽屉才能找到入口
+   现在是一组真实页面：
+     /me            个人中心（头像 / 统计 / 菜单）
+     /me/docs|shares|reading|account  四个子页，顶部返回箭头统一回 /me */
 
 .only-desktop { display: inline-flex; }
 
-.me-account {
-  margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line);
-  display: flex; flex-direction: column;
+/* 「我的」整组页面跟书架/专题一样铺满主区，不再单独限宽。
+   限宽 720 试过两版（左对齐、居中）都不对：
+   左对齐 → 右边一半死白；居中 → 因为左边有侧栏，整块看着偏右。
+   干脆满宽 —— 目录行本来就是「左标题右计数」的通栏结构，
+   和专题页的目录行是同一种排版，看着统一。 */
+
+/* ---------- 页头 ---------- */
+.me-hero {
+  display: flex; align-items: center; gap: 16px;
+  padding: 34px 0 22px;
 }
+.me-avatar {
+  width: 56px; height: 56px; flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--cinnabar-wash); color: var(--cinnabar);
+  display: grid; place-items: center;
+  font-family: var(--serif); font-size: 22px; font-weight: 700;
+  border: 1px solid color-mix(in srgb, var(--cinnabar) 22%, transparent);
+}
+.me-id { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.me-name {
+  font-family: var(--serif); font-size: 24px; font-weight: 700; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.me-role { margin: 0; font-size: 12px; color: var(--ink-4); letter-spacing: .02em; }
+
+/* ---------- 统计 ---------- */
+.me-sum {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px; padding: 0 0 22px; border-bottom: 1px solid var(--line);
+}
+.me-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ms-n {
+  font-family: var(--serif); font-size: 24px; font-weight: 700;
+  line-height: 1.2; letter-spacing: .01em;
+}
+.ms-l { font-size: 11.5px; color: var(--ink-4); letter-spacing: .02em; }
+
+/* ---------- 菜单（目录行，带箭头） ---------- */
+.me-menu { padding: 6px 0 0; }
 .me-sec {
   font-size: 11px; letter-spacing: .1em; color: var(--ink-4);
-  margin: 0 0 9px;
+  margin: 22px 0 4px;
 }
+.me-menu .me-sec:first-child { margin-top: 16px; }
 .me-row {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 12px 2px; border: 0; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; padding: 14px 2px; border: 0; border-bottom: 1px solid var(--line);
   background: none; text-align: left; color: var(--ink-2);
-  font: inherit; font-size: 13.5px; cursor: pointer; text-decoration: none;
+  font: inherit; font-size: 14px; cursor: pointer; text-decoration: none;
   transition: color .15s;
 }
 .me-row:last-child { border-bottom: 0; }
 .me-row:hover { color: var(--cinnabar); }
-.me-row svg { flex: 0 0 auto; color: var(--ink-4); }
-.me-row:hover svg { color: var(--cinnabar); }
+.me-row > svg:first-child { flex: 0 0 auto; color: var(--ink-4); }
+.me-row:hover > svg:first-child { color: var(--cinnabar); }
 .mr-t { flex: 0 0 auto; }
-.mr-sub {
+.mm-sub, .mm-n {
   margin-left: auto; font-size: 11.5px; color: var(--ink-4);
-  font-family: var(--mono); overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; max-width: 50%; text-align: right;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 55%; text-align: right;
 }
+.mm-n { font-family: var(--mono); font-size: 12px; }
+.mm-arrow { flex: 0 0 auto; color: var(--ink-4); opacity: .55; }
+.me-row:hover .mm-arrow { color: var(--cinnabar); opacity: 1; }
+.me-menu .mm-arrow { margin-left: auto; }
+/* 有 sub/n 时箭头不需要再推右边 */
+.mm-sub + .mm-arrow, .mm-n + .mm-arrow { margin-left: 4px; }
+
 .me-row-danger { color: var(--ink-3); }
 .me-row-danger:hover { color: var(--cinnabar); }
 
-/* 手机端：账号区贴到屏幕底，别跟着长列表一起滚走 */
+/* ---------- 子页内容 ---------- */
+/* 子页标题区沿用专题页的 .topic-head / .topic-titlebar 样式，不再重复定义 */
+#viewMeSub .topic-head { padding-top: 28px; }
+#viewMeSub .topic-titlebar h1 { font-size: 26px; }
+#meBody { padding-top: 4px; }
+
+/* 账号设置页：信息卡 + 密码表单
+   信息原来是裸的 dl（标签灰、值黑、行距紧），看着像调试输出；
+   套一张 card 之后与其他页面（管理页的 .adm-box）风格一致。 */
+.acct-facts {
+  display: grid; grid-template-columns: auto 1fr; gap: 10px 16px;
+  margin: 0; padding: 16px 18px;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-size: 13px;
+}
+.acct-facts dt { color: var(--ink-4); font-size: 12px; }
+.acct-facts dd { margin: 0; color: var(--ink); min-width: 0;
+  overflow-wrap: anywhere; }
+.acct-pw {
+  margin-top: 22px; padding: 18px;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.acct-pw .acct-h3 { margin-bottom: 14px; }
+.acct-pw .acct-field { margin-bottom: 12px; }
+.acct-pw .btn { height: 38px; padding: 0 18px; margin-top: 4px; width: 100%; }
+.acct-pw .acct-err { margin: 0 0 6px; }
+
 @media (max-width: 860px) {
   .only-desktop { display: none; }
-  .me-account { margin-top: 24px; padding-bottom: 8px; }
-  .me-row { padding: 13px 2px; min-height: 44px; }
+  .me-hero { padding: 20px 0 18px; gap: 13px; }
+  .me-avatar { width: 46px; height: 46px; font-size: 18px; }
+  .me-name { font-size: 20px; }
+  .me-sum { gap: 20px; padding-bottom: 18px; }
+  .ms-n { font-size: 20px; }
+  .ms-l { font-size: 11px; }
+  .me-row { padding: 15px 2px; min-height: 48px; font-size: 14px; }
+  #viewMeSub .topic-titlebar h1 { font-size: 22px; }
+  .acct-facts { padding: 14px 15px; gap: 9px 13px; }
+  .acct-pw { padding: 15px; }
 }
+
+/* 账号设置页收窄：表单不该拉满 720px，看着像个空白页面 */
+#meBody.me-narrow { max-width: 460px; }
