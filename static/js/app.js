@@ -1017,18 +1017,14 @@
     var vt = $('#viewTopics'); if (vt) vt.hidden = v !== 'topics';
     var v1 = $('#viewTopic'); if (v1) v1.hidden = v !== 'topic';
     var vm = $('#viewMe'); if (vm) vm.hidden = v !== 'me';
+    // 底栏高亮：书架 / 检索 / 入库（入库是个抽屉，不是页面）/ 我的
+    // 专题页与专题总览属于浏览路径的延伸，高亮「书架」；
+    // 我的页现在有独立的第四项，不再冒充书架。
+    var tabFor = v === 'list' ? 'search'
+      : (v === 'me' ? 'me' : (v === 'upload' ? 'upload' : 'home'));
     $$('#tabbar button').forEach(function (b) {
-      var act = b.getAttribute('data-act');
-      b.classList.toggle('on', act === (v === 'home' ? 'home' : 'search'));
+      b.classList.toggle('on', b.getAttribute('data-act') === tabFor);
     });
-    // 专题页不是「检索」也不是「书架」——Tab 本来就没有第三项，
-    // 之前靠上面那行把它算成 search，结果底部高亮「检索」但页面是专题总览，
-    // 对不上。专题属于浏览路径的延伸，高亮「书架」更贴近用户心智。
-    if (v === 'topics' || v === 'topic' || v === 'me') {
-      $$('#tabbar button').forEach(function (b) {
-        b.classList.toggle('on', b.getAttribute('data-act') === 'home');
-      });
-    }
     window.scrollTo({ top: 0 });
   }
 
@@ -2481,17 +2477,9 @@
   }
 
   function applyMe() {
-    var box = $('#sideUser');
-    if (box) {
-      if (me) {
-        box.hidden = false;
-        // 有昵称就显示昵称，没有则显示账号
-        $('#sideUserName').textContent = me.display || me.nickname || me.username || '';
-        $('#sideUserRole').textContent = me.role_label || '';
-      } else {
-        box.hidden = true;
-      }
-    }
+    // 账号信息不再放侧栏底部，改成「我的」页里的账号区显示
+    var acct = $('#meAcctUser');
+    if (acct) acct.textContent = me ? (me.display || me.nickname || me.username || '') : '';
     // 入口按能力显隐
     var up = $('#btnUpload');
     if (up) setHidden(up, !can('upload'));
@@ -2958,6 +2946,7 @@
       if (act === 'home') loadHome();
       if (act === 'search') { showView('list'); $('#q').focus(); doSearch(); }
       if (act === 'upload') $('#uploadSheet').hidden = false;
+      if (act === 'me') showMe();
     });
   }
 

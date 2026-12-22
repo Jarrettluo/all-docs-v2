@@ -89,6 +89,10 @@
       <button class="icon-btn" id="btnAgent" title="接入 AI / Agent" aria-label="接入 AI">
         <svg width="19" height="19" aria-hidden="true"><use href="#i-spark"/></svg>
       </button>
+      <!-- 我的：桌面端入口（手机端在底部 tabbar 第四项） -->
+      <button class="icon-btn only-desktop" id="btnMe" title="我的" aria-label="我的">
+        <svg width="19" height="19" aria-hidden="true"><use href="#i-user"/></svg>
+      </button>
       <button class="icon-btn only-mobile" id="btnMenu" title="菜单 / Menu" aria-label="菜单">
         <svg width="20" height="20" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
@@ -124,28 +128,6 @@
         <button class="side-all" id="btnNewColl" title="新建合集 / New collection" aria-label="新建合集">新建</button>
       </p>
       <ul class="collist" id="collist"></ul>
-    </div>
-    <div class="side-foot">
-      <div class="side-user" id="sideUser" hidden>
-        <span class="side-user-name" id="sideUserName"></span>
-        <span class="side-user-role" id="sideUserRole"></span>
-      </div>
-      <button class="side-action" id="btnMe" title="我的">
-        <svg width="16" height="16" aria-hidden="true"><use href="#i-bookmark"/></svg>
-        <span>我的</span>
-      </button>
-      <button class="side-action" id="btnAccount" title="账号设置">
-        <svg width="16" height="16" aria-hidden="true"><use href="#i-user"/></svg>
-        <span>账号设置</span>
-      </button>
-      <a class="side-action" id="btnAdmin" href="__PREFIX__/admin" title="系统管理" hidden>
-        <svg width="16" height="16" aria-hidden="true"><use href="#i-shield"/></svg>
-        <span>系统管理</span>
-      </a>
-      <button class="side-action" id="btnLogout" title="退出登录 / Sign out">
-        <svg width="16" height="16" aria-hidden="true"><use href="#i-logout"/></svg>
-        <span>退出登录</span>
-      </button>
     </div>
   </aside>
 
@@ -183,6 +165,26 @@
         </div>
       </div>
       <div id="meBody"></div>
+      <!-- 账号区：账号设置 / 系统管理 / 退出登录。
+           从侧栏底部搬过来的 —— 侧栏是导航区，不该堆账号入口；
+           这些是「关于我自己」的事，跟「我的上传/分享/阅读」同属一类。 -->
+      <div class="me-account" id="meAccount">
+        <p class="me-sec">账号</p>
+        <button class="me-row" id="btnAccount">
+          <svg width="17" height="17" aria-hidden="true"><use href="#i-user"/></svg>
+          <span class="mr-t">账号设置</span>
+          <span class="mr-sub" id="meAcctUser"></span>
+        </button>
+        <a class="me-row" id="btnAdmin" href="__PREFIX__/admin" hidden>
+          <svg width="17" height="17" aria-hidden="true"><use href="#i-shield"/></svg>
+          <span class="mr-t">系统管理</span>
+          <span class="mr-sub">用户 · 审计 · 回收站</span>
+        </a>
+        <button class="me-row me-row-danger" id="btnLogout">
+          <svg width="17" height="17" aria-hidden="true"><use href="#i-logout"/></svg>
+          <span class="mr-t">退出登录</span>
+        </button>
+      </div>
     </section>
 
     <!-- 专题总览视图 -->
@@ -291,6 +293,7 @@
   <button data-act="home" class="on" aria-label="书架"><svg width="21" height="21" aria-hidden="true"><use href="#i-home"/></svg><span>书架</span></button>
   <button data-act="search" aria-label="检索"><svg width="21" height="21" aria-hidden="true"><use href="#i-search"/></svg><span>检索</span></button>
   <button data-act="upload" aria-label="入库"><svg width="21" height="21" aria-hidden="true"><use href="#i-upload"/></svg><span>入库</span></button>
+  <button data-act="me" aria-label="我的"><svg width="21" height="21" aria-hidden="true"><use href="#i-user"/></svg><span>我的</span></button>
 </nav>
 
 <!-- 上传抽屉 -->
