@@ -443,6 +443,124 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
     return {"id": doc_id, "duplicate": False, "title": title, "size": size}
 
 
+# ---------------- 版本历史 ----------------
+
+VERSION_KEEP = int(os.environ.get("VERSION_KEEP", "10"))
+
+
+def archive_current(doc_id: str, note: str = "") -> str:
+    """把文档当前的文件归档成一个版本，返回版本 id。
+
+    调用时机：替换文档内容之前。归档只记文件本身的副本，
+    pages/chunks 不复制 —— 一整本书的页面文本可能有几十万字，
+    存十几份纯浪费；需要看旧版全文时重新解析那一份即可。
+    """
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        return ""
+    stored = row.get("stored") or ""
+    if not stored:
+        return ""
+
+    vid = db.new_id()
+    # 对象存储里复制一份：旧文件会被新上传覆盖掉同一个 key 吗？
+    # 不会 —— 每次上传的 stored 是「新 doc_id + 扩展名」，
+    # 但替换场景要沿用原 doc_id，所以这里必须先复制旧文件到版本 key。
+    old_key = object_key(stored)
+    ver_key = f"versions/{doc_id}/{vid}.{row.get('ext') or 'bin'}"
+    try:
+        store.copy(old_key, ver_key)
+    except Exception:
+        # 存储层没有 copy 就退化成「下载再上传」（大文件慢但可用）
+        try:
+            tmp = tempfile.mkstemp(dir=FILES_DIR, suffix=".ver")[1]
+            store.download_to(old_key, tmp)
+            store.put_file(tmp, ver_key, row.get("mime") or "application/octet-stream")
+            os.unlink(tmp)
+        except Exception:
+            return ""
+
+    db.ex(
+        "INSERT INTO doc_versions(id,doc_id,stored,ext,mime,size,sha256,page_count,"
+        "char_count,title,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (vid, doc_id, ver_key, row.get("ext") or "", row.get("mime") or "",
+         row.get("size") or 0, row.get("sha256") or "",
+         row.get("page_count") or 0, row.get("char_count") or 0,
+         row.get("title") or "", note[:200], db.now()))
+
+    # 只留最近 N 个版本，更早的连对象存储一起删
+    old = db.q("SELECT id, stored FROM doc_versions WHERE doc_id=? "
+               "ORDER BY created_at DESC OFFSET ?", (doc_id, VERSION_KEEP))
+    for o in old:
+        try:
+            store.delete(o["stored"])
+        except Exception:
+            pass
+        db.ex("DELETE FROM doc_versions WHERE id=?", (o["id"],))
+    return vid
+
+
+def list_versions(doc_id: str) -> list[dict]:
+    rows = db.q("SELECT * FROM doc_versions WHERE doc_id=? ORDER BY created_at DESC",
+                (doc_id,))
+    out_items = []
+    for i, r in enumerate(rows):
+        d = dict(r)
+        # 最新那份标出来（就是当前内容，不是历史）
+        d["current"] = (i == 0 and False)
+        out_items.append(d)
+    return out_items
+
+
+def restore_version(doc_id: str, vid: str) -> bool:
+    """回滚到某个历史版本。
+
+    回滚前先把当前内容归档 —— 否则「回滚」本身变成不可逆操作，
+    试错了就找不回来。
+    """
+    ver = db.q1("SELECT * FROM doc_versions WHERE id=? AND doc_id=?", (vid, doc_id))
+    if not ver:
+        return False
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        return False
+
+    archive_current(doc_id, note="回滚前自动备份")
+
+    # 把版本文件复制回正式位置。沿用原 doc_id 的 stored 命名，
+    # 这样阅读器/下载/预览全都不用改。
+    new_stored = f"{doc_id}.{ver.get('ext') or 'bin'}"
+    try:
+        store.copy(ver["stored"], object_key(new_stored))
+    except Exception:
+        try:
+            tmp = tempfile.mkstemp(dir=FILES_DIR, suffix=".res")[1]
+            store.download_to(ver["stored"], tmp)
+            store.put_file(tmp, object_key(new_stored),
+                           ver.get("mime") or "application/octet-stream")
+            os.unlink(tmp)
+        except Exception:
+            return False
+
+    # 本地缓存要换掉，否则还会读到旧内容
+    for p in (os.path.join(FILES_DIR, row.get("stored") or ""),
+              os.path.join(FILES_DIR, new_stored),
+              os.path.join(PREVIEW_DIR, f"{doc_id}.pdf")):
+        try:
+            if os.path.exists(p):
+                os.unlink(p)
+        except OSError:
+            pass
+
+    db.ex(
+        "UPDATE docs SET stored=?, ext=?, mime=?, size=?, sha256=?, status='pending', "
+        "error='', updated_at=? WHERE id=?",
+        (new_stored, ver.get("ext") or "", ver.get("mime") or "",
+         ver.get("size") or 0, ver.get("sha256") or "", db.now(), doc_id))
+    submit_parse(doc_id)
+    return True
+
+
 def save_local_path(path: str, extra: dict | None = None) -> dict:
     with open(path, "rb") as f:
         return save_upload(os.path.basename(path), f, extra)

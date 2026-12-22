@@ -33,6 +33,60 @@ def _terms(q: str) -> list[str]:
     return list(dict.fromkeys(t for t in terms if t))
 
 
+def _parse_query(q: str) -> tuple[list[str], list[str], str]:
+    """拆出「短语」「排除词」「普通词」。
+
+    支持的语法（跟主流搜索一致，不用教就会）：
+      "数据 仓库"   引号 = 短语，必须连在一起出现
+      -废弃          减号 = 排除，含这个词的文档不要
+      其余           普通词，全部都要有（AND）
+
+    为什么要这个：现在只能输一堆词做 AND，用户想找「数据仓库」
+    这个完整概念时，会被「数据」「仓库」分开命中的无关文档淹没；
+    想排掉某个专题又没办法，只能翻页找。
+
+    返回 (短语列表, 排除词列表, 剩下的普通查询串)。
+    """
+    q = q or ""
+    phrases = [p.strip() for p in re.findall(r'"([^"]*)"', q) if p.strip()]
+    rest = re.sub(r'"[^"]*"', " ", q)
+    # 减号只认「前面是开头或空白」的，避免把 GB-2024 这种当成排除
+    excludes = [e.strip() for e in re.findall(r"(?:^|\s)-([^\s-]\S*)", rest) if e.strip()]
+    rest = re.sub(r"(?:^|\s)-[^\s-]\S*", " ", rest)
+    return phrases, excludes, " ".join(rest.split())
+
+
+def _filter_by_phrases(doc_ids: list[str], phrases: list[str],
+                       excludes: list[str]) -> list[str]:
+    """按短语与排除词筛 doc_id。
+
+    短语用 ILIKE 子串匹配而不是 tsquery 短语查询：
+    中文经 jieba 分词后词边界不可靠，`phraseto_tsquery` 对中文
+    基本不工作；而用户写引号时期望的就是「这几个字连在一起」，
+    子串匹配语义完全对得上。
+    """
+    if not doc_ids:
+        return []
+    kept = list(doc_ids)
+    ph = ",".join(["%s"] * len(kept))
+
+    for phrase in phrases:
+        rows = db.q(f"SELECT DISTINCT doc_id FROM chunks WHERE doc_id IN ({ph}) "
+                    "AND text ILIKE %s", kept + [f"%{phrase}%"])
+        kept = [r["doc_id"] for r in rows]
+        if not kept:
+            return []
+
+    if excludes:
+        conds = " OR ".join(["text ILIKE %s"] * len(excludes))
+        rows = db.q(f"SELECT DISTINCT doc_id FROM chunks WHERE doc_id IN ({ph}) "
+                    f"AND ({conds})", kept + [f"%{e}%" for e in excludes])
+        drop = {r["doc_id"] for r in rows}
+        kept = [d for d in kept if d not in drop]
+
+    return kept
+
+
 def _tsquery_exact(q: str) -> str:
     """精确模式：整词 AND，中文用分词结果拼 tsquery。"""
     words: list[str] = []
@@ -134,17 +188,37 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
            group: str = "family", sort: str = "new", mode: str = "exact",
            limit: int = 60, offset: int = 0) -> dict:
     q = (q or "").strip()
-    terms = _terms(q)
+    phrases, excludes, plain = _parse_query(q)
+    # 引号短语与 -排除 见 _parse_query 的说明。
+    # 高亮词只取「要找的」（普通词 + 短语），不含排除词 ——
+    # 把用户不想看到的东西标黄是反直觉的。
+    terms = _terms(plain) + [p for ph in phrases for p in _terms(ph)]
+    terms = list(dict.fromkeys(terms))
     fuzzy = (mode == "fuzzy")
 
     doc_hits: dict[str, dict[str, Any]] = {}
-    if q:
+    if plain:
         if fuzzy:
-            doc_hits = _hits_fuzzy(q)
+            doc_hits = _hits_fuzzy(plain)
         else:
-            doc_hits = _hits_exact(q)
+            doc_hits = _hits_exact(plain)
             if not doc_hits:          # 精确无结果 → 自动降级模糊，保证有召回
-                doc_hits = _hits_fuzzy(q)
+                doc_hits = _hits_fuzzy(plain)
+    elif phrases or excludes:
+        # 只写了短语/排除词（如 `"数据仓库"` 或 `-废弃`）：
+        # 先取全部存活文档做候选，再交给短语过滤。
+        # 这种情况不能用普通检索 —— plain 是空的，搜出来会是全库。
+        try:
+            base_ids = [r["id"] for r in db.q(
+                f"SELECT id FROM docs WHERE {db.ALIVE}")]
+        except Exception:
+            base_ids = []
+        doc_hits = {i: {"pages": {}, "score": 0.0, "tier": 0} for i in base_ids}
+
+    if doc_hits and (phrases or excludes):
+        # 短语/排除只能在 chunk 文本上判，先筛 id 再继续
+        keep = set(_filter_by_phrases(list(doc_hits.keys()), phrases, excludes))
+        doc_hits = {k: v for k, v in doc_hits.items() if k in keep}
 
     # 过滤条件
     where, args = [], []

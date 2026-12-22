@@ -250,6 +250,24 @@ def delete(key: str) -> None:
         pass
 
 
+def copy(src_key: str, dst_key: str) -> None:
+    """桶内复制（服务端复制，不走本地带宽）。
+
+    版本历史要把旧文件留一份。如果「下载到本地再上传」，
+    一本 300MB 的书就要来回搬 600MB；S3 的 CopyObject 由服务端做，
+    快得多也不占出口带宽。
+
+    MinIO / AWS S3 都支持，但 Key 里如果有特殊字符要 URL 编码
+    放在 CopySource 里（这里拼的是 URL 形式，不是纯 key）。
+    """
+    from urllib.parse import quote
+
+    src = f"{bucket()}/{key_for(src_key)}"
+    # CopySource 必须是 URL 编码的 path，中文/空格不转义会 400
+    safe = "/".join(quote(seg) for seg in src.split("/"))
+    client().copy_object(Bucket=bucket(), Key=key_for(dst_key), CopySource=safe)
+
+
 def presign_get(key: str, expires: int = 900, filename: str | None = None,
                 content_type: str | None = None, inline: bool = False) -> str:
     """生成下载/预览直链（浏览器直连对象存储，不占服务器带宽）。"""

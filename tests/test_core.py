@@ -619,6 +619,165 @@ def test_batch5(adm, u1):
 
 
 # ══════════════════════════════════════════════════════════════
+# 5d. 搜索高级语法 / 版本历史 / PWA
+# ══════════════════════════════════════════════════════════════
+def test_batch6(adm, u1, u2_global=None):
+    section("5d. 搜索语法 / 版本历史 / PWA")
+
+    # ---------- 搜索高级语法 ----------
+    # 造两份：一份含完整短语「量子纠缠通信」，一份只有「量子」「通信」分散出现
+    st, j, _, _ = upload("短语命中.txt",
+                         "本文讨论量子纠缠通信的实验进展。".encode(), u1, "语法测试")
+    hit_id = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    st, j, _, _ = upload("分散词.txt",
+                         "量子力学基础。通信原理导论。两份内容互不相干。".encode(),
+                         u1, "语法测试")
+    loose_id = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    time.sleep(3)
+    if not (hit_id and loose_id):
+        bad("语法测试文档上传失败")
+        return
+    ok("两份对照文档已上传")
+
+    # 普通检索：两个词分开命中，两份都该出现
+    st, j, _, _ = call("/api/search?q=%E9%87%8F%E5%AD%90%20%E9%80%9A%E4%BF%A1&limit=50",
+                       cookie=u1)
+    ids = [x["id"] for x in ((j.get("data") or {}).get("docs") or [])]
+    both = hit_id in ids and loose_id in ids
+    if both:
+        ok("普通检索：两份都命中（词分散也算）")
+    else:
+        bad(f"普通检索异常：命中 {len(ids)} 份，含分散词={loose_id in ids}")
+
+    # 引号短语：只有连在一起出现的那份才该命中
+    st, j, _, _ = call(
+        "/api/search?q=%22%E9%87%8F%E5%AD%90%E7%BA%A0%E7%BC%A0%E9%80%9A%E4%BF%A1%22&limit=50",
+        cookie=u1)
+    d = j.get("data") or {}
+    ids = [x["id"] for x in (d.get("docs") or [])]
+    if hit_id in ids and loose_id not in ids:
+        ok(f"短语检索：只命中含完整短语的 1 份（total={d.get('total')}）")
+    else:
+        bad(f"短语检索异常：命中 {ids}，期望只有 {hit_id[:8]}")
+
+    # 排除词：-通信 应排掉两份（都含「通信」）
+    st, j, _, _ = call(
+        "/api/search?q=%E9%87%8F%E5%AD%90%20-%E9%80%9A%E4%BF%A1&limit=50", cookie=u1)
+    ids = [x["id"] for x in ((j.get("data") or {}).get("docs") or [])]
+    if hit_id not in ids and loose_id not in ids:
+        ok("排除词生效（含「通信」的都被排掉）")
+    else:
+        bad(f"排除词失效：仍有 {len(ids)} 份")
+
+    # ---------- 版本历史 ----------
+    st, j, _, _ = upload("要替换的.txt", "第一版内容：初始文字。".encode(), u1, "版本测试")
+    vid_doc = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    time.sleep(3)
+    if not vid_doc:
+        bad("版本测试文档上传失败")
+    else:
+        ok("版本测试文档已上传")
+
+        # 初始没有版本
+        st, j, _, _ = call(f"/api/doc/{vid_doc}/versions", cookie=u1)
+        if (j.get("data") or {}).get("total") == 0:
+            ok("新文档没有历史版本")
+        else:
+            bad(f"新文档竟有版本：{j.get('data')}")
+
+        # 替换内容
+        boundary = "----rep" + str(int(time.time()))
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="files"; filename="第二版.txt"\r\n'
+            "Content-Type: text/plain\r\n\r\n"
+            "第二版内容：完全换了一段文字。".encode()
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+        st, j, _, _ = call(f"/api/doc/{vid_doc}/replace", "POST", body, u1,
+                           headers={"Content-Type":
+                                    f"multipart/form-data; boundary={boundary}"})
+        if st == 200 and (j.get("data") or {}).get("replaced"):
+            ok("替换成功，旧版已归档")
+        else:
+            bad(f"替换失败 {st} {msg(j)}")
+
+        time.sleep(4)
+        st, j, _, _ = call(f"/api/doc/{vid_doc}/versions", cookie=u1)
+        items = (j.get("data") or {}).get("items") or []
+        if len(items) == 1:
+            ok(f"有 1 个历史版本（{items[0]['size']} 字节）")
+        else:
+            bad(f"版本数异常：{len(items)}")
+
+        # 替换后 id 不变、进度不断
+        st, j, _, _ = call(f"/api/doc/{vid_doc}", cookie=u1)
+        if st == 200:
+            ok("替换后 id 不变，文档仍可打开")
+        else:
+            bad(f"替换后打不开 {st}")
+
+        # 回滚
+        if items:
+            v0 = items[0]["id"]
+            st, j, _, _ = call(f"/api/doc/{vid_doc}/versions/{v0}/restore",
+                               "POST", {}, u1)
+            if st == 200 and (j.get("data") or {}).get("restored"):
+                ok("回滚成功")
+            else:
+                bad(f"回滚失败 {st} {msg(j)}")
+            time.sleep(4)
+
+            # 回滚前会自动备份当前内容 → 现在应该有 2 个版本
+            st, j, _, _ = call(f"/api/doc/{vid_doc}/versions", cookie=u1)
+            n = len((j.get("data") or {}).get("items") or [])
+            if n >= 2:
+                ok(f"回滚前自动备份了当前内容（现 {n} 个版本）")
+            else:
+                bad(f"回滚没有备份当前内容（只有 {n} 个版本）")
+
+        # 别人的文档不给看版本
+        st, j, _, _ = call(f"/api/doc/{vid_doc}/versions", cookie=u2_global)
+        if (j.get("data") or {}).get("total") == 0:
+            ok("别人的历史版本不给看")
+        else:
+            bad(f"别人能看到版本：{j.get('data')}")
+
+        # 普通用户不能回滚别人的
+        if items:
+            st, j, _, _ = call(f"/api/doc/{vid_doc}/versions/{items[0]['id']}/restore",
+                               "POST", {}, u2_global)
+            if st == 403:
+                ok("不能回滚别人的文档（403）")
+            else:
+                bad(f"能回滚别人的文档 {st}")
+
+    # ---------- PWA ----------
+    st, j, _, hd = call("/manifest.webmanifest")
+    if st == 200 and "manifest" in (hd.get("Content-Type") or ""):
+        ok("manifest 可访问且无需登录")
+    else:
+        bad(f"manifest 异常 {st} {hd.get('Content-Type') if hd else ''}")
+
+    st, j, _, hd = call("/sw.js")
+    ctype = (hd.get("Content-Type") or "") if hd else ""
+    if st == 200 and "javascript" in ctype:
+        ok("sw.js 可访问（application/javascript）")
+        if "no-store" in (hd.get("Cache-Control") or ""):
+            ok("sw.js 不缓存（改了版本号能立刻生效）")
+        else:
+            bad("sw.js 被缓存了")
+    else:
+        bad(f"sw.js 异常 {st} {ctype}")
+
+    st, j, _, _ = call("/offline")
+    if st == 200:
+        ok("离线兜底页可访问")
+    else:
+        bad(f"离线页异常 {st}")
+
+
+# ══════════════════════════════════════════════════════════════
 # 6. 系统
 # ══════════════════════════════════════════════════════════════
 def test_system(adm):
@@ -669,6 +828,7 @@ def main():
     test_share(adm, u1)
     test_trash(adm, u1, u2)
     test_batch5(adm, u1)
+    test_batch6(adm, u1, u2)
     test_system(adm)
 
     print()

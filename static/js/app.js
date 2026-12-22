@@ -1314,6 +1314,53 @@
   }
   function closeDoc() { $('#docSheet').hidden = true; }
 
+  function loadVersions(docId) {
+    var box = $('#dVer');
+    if (!box) return;
+    api('/doc/' + docId + '/versions').then(function (d) {
+      var items = d.items || [];
+      if (!items.length) { box.innerHTML = ''; return; }
+      box.innerHTML =
+        '<p class="d-label" style="margin-top:18px">历史版本 ' + items.length +
+          ' 个<span class="d-ver-hint">最多保留 ' + d.keep + ' 个</span></p>' +
+        items.map(function (v) {
+          return '<div class="d-ver-row">' +
+            '<span class="dv-time">' + esc(fmtDate(v.created_at)) + '</span>' +
+            '<span class="dv-size">' + fmtSize(v.size) + ' · ' + (v.page_count || 0) + ' 页</span>' +
+            '<span class="dv-note">' + esc(v.note || '') + '</span>' +
+            '<button class="btn ghost sm" data-vres="' + esc(v.id) + '">回滚</button>' +
+            '</div>';
+        }).join('');
+      $$('[data-vres]', box).forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('回滚到这个版本？\n当前内容会先自动归档，回滚后需要重新解析。')) return;
+          post('/doc/' + docId + '/versions/' + b.getAttribute('data-vres') + '/restore', {})
+            .then(function () {
+              toast('已回滚，正在重新解析');
+              closeDoc();
+              setTimeout(function () { loadFacets(); refresh(); }, 1500);
+            }).catch(function (e) { toast(e.message); });
+        });
+      });
+    }).catch(function () { box.innerHTML = ''; });
+  }
+
+  // 替换内容：保留 id / 归属 / 合集 / 进度 / 分享，只换文件。
+  // 「删了重传」会换 id，合集成员、阅读进度、分享链接全断。
+  function replaceDoc(docId, file) {
+    var fd = new FormData();
+    fd.append('files', file);
+    toast('正在替换…');
+    fetch(PREFIX + '/api/doc/' + docId + '/replace', {
+      method: 'POST', body: fd, credentials: 'same-origin'
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.code !== 0) throw new Error(j.msg || '替换失败');
+      toast('已替换，旧版已归档');
+      closeDoc();
+      setTimeout(function () { loadFacets(); refresh(); }, 1500);
+    }).catch(function (e) { toast(e.message || '替换失败'); });
+  }
+
   function renderDetail(d) {
     state.detailDoc = d;
     var cover = d.thumb
@@ -1373,8 +1420,12 @@
       '<div class="d-field"><label>标签（逗号分隔）</label>' +
       '<input id="dTags" value="' + esc((d.tags || []).join(', ')) + '"></div>' +
       (sibs ? '<p class="d-label" style="margin-top:18px">同专题 ' + (d.siblings.length + 1) + ' 份</p>' + sibs : '') +
+      '<div class="d-ver" id="dVer"></div>' +
       '<div class="d-more-actions">' +
       '<button class="btn primary sm" id="dSave">保存</button>' +
+      '<button class="icon-btn" id="dReplace" title="替换文件（保留阅读进度与分享）" aria-label="替换文件">' +
+      '<svg width="17" height="17" aria-hidden="true"><use href="#i-upload"/></svg></button>' +
+      '<input type="file" id="dReplaceFile" hidden>' +
       '<button class="icon-btn" id="dReparse" title="重新解析 / Reparse" aria-label="重新解析">' +
       '<svg width="17" height="17" aria-hidden="true"><use href="#i-refresh"/></svg></button>' +
       '<button class="icon-btn danger" id="dDelete" title="删除 / Delete" aria-label="删除">' +
@@ -1385,6 +1436,7 @@
     $('#docSheetBody').scrollTop = 0;
 
     $('[data-docclose]').addEventListener('click', closeDoc);
+    loadVersions(d.id);
     $('#dSave').addEventListener('click', function () {
       var payload = {};
       ['title', 'family', 'batch', 'doc_no', 'year', 'publisher'].forEach(function (f) {
@@ -1395,6 +1447,13 @@
       post('/doc/' + d.id + '/update', payload).then(function () {
         toast('已保存'); loadFacets(); closeDoc(); refresh();
       });
+    });
+    $('#dReplace').addEventListener('click', function () { $('#dReplaceFile').click(); });
+    $('#dReplaceFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (!confirm('用《' + f.name + '》替换当前内容？\n当前版本会自动归档，可随时回滚。')) return;
+      replaceDoc(d.id, f);
     });
     $('#dReparse').addEventListener('click', function () {
       post('/doc/' + d.id + '/reparse', {}).then(function () { toast('已重新排队解析'); });

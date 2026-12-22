@@ -54,6 +54,8 @@ PUBLIC_EXACT = {
     "/login", "/api/login", "/api/logout", "/api/auth/state",
     "/register", "/api/register", "/api/register_state",
     "/favicon.ico", "/robots.txt", "/healthz",
+    # PWA：未登录也要能装到主屏幕，manifest 与 sw 必须公开
+    "/manifest.webmanifest", "/sw.js", "/offline",
     # 连通性探针：不需要登录/Key，用来区分"网络到不了"和"鉴权失败"
     "/api/agent/ping",
 }
@@ -317,13 +319,30 @@ def _asset_ver(name: str) -> str:
         return "0"
 
 
+# PWA 注入：所有页面统一加 manifest 与 Service Worker 注册。
+#
+# 为什么放这里而不是每个 html 各写一遍：漏一个页面就少一个可安装入口，
+# 而且以后新增页面也不会忘。注册脚本内联进 HTML（CSP 里
+# script-src 'self' 不允许内联 script）—— 所以改成从 /static/js/pwa.js 加载。
+_PWA_HEAD = (
+    '<link rel="manifest" href="__PREFIX__/manifest.webmanifest">\n'
+    '<link rel="apple-touch-icon" href="__PREFIX__/static/icon-192.png">\n'
+    '<meta name="apple-mobile-web-app-capable" content="yes">\n'
+    '<meta name="apple-mobile-web-app-title" content="全文档">\n'
+    '<script src="__PREFIX__/static/js/pwa.js" defer></script>\n'
+)
+
+
 def _page(filename: str, request: Request) -> HTMLResponse:
     html = open(os.path.join(STATIC_DIR, filename), encoding="utf-8").read()
     html = html.replace("__PREFIX__", req_prefix(request))
+    if "</head>" in html:
+        html = html.replace("</head>", _PWA_HEAD.replace("__PREFIX__", req_prefix(request))
+                            + "</head>", 1)
     # 给 css/js 加版本号，改版后浏览器一定拿新文件
     for asset in ("static/app.css", "static/reader.css", "static/admin.css",
                   "static/js/app.js", "static/js/reader.js", "static/js/login.js",
-                  "static/js/register.js", "static/js/admin.js"):
+                  "static/js/register.js", "static/js/admin.js", "static/js/pwa.js"):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     # HTML 不缓存：避免旧页面配合新脚本导致空白
@@ -641,6 +660,133 @@ async def admin_doc_patch(doc_id: str, request: Request):
               target_name=str(body.get("title") or row.get("title") or ""),
               ip=_client_ip(request), detail="管理端改: " + ",".join(changed))
     return out(db.row_to_doc(db.doc_by_id(doc_id)))
+
+
+@app.get("/api/doc/{doc_id}/versions")
+def doc_versions(doc_id: str, request: Request):
+    """版本列表。
+
+    权限：本人上传的或管理员能看全部版本；其他人只给「有更新」这一事实，
+    不给旧版本内容 —— 旧版本可能含已修正的错误内容，不该随便给。
+    """
+    me_row = _require(request, "view")
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    owner = (row.get("owner_id") or "").strip()
+    can_see = (not owner) or owner == (me_row.get("id") or "") \
+        or users.has_perm(me_row, "manage")
+    if not can_see:
+        return out({"items": [], "keep": service.VERSION_KEEP, "total": 0})
+
+    items = service.list_versions(doc_id)
+    return out({"items": items, "keep": service.VERSION_KEEP, "total": len(items)})
+
+
+@app.post("/api/doc/{doc_id}/versions/{vid}/restore")
+def doc_version_restore(doc_id: str, vid: str, request: Request):
+    """回滚到某个历史版本。
+
+    回滚前会把当前内容也归档一份 —— 否则「回滚」本身
+    变成不可逆操作，试错了就找不回来。
+    """
+    me_row = _require(request, "upload")
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row)
+
+    ver = db.q1("SELECT title FROM doc_versions WHERE id=? AND doc_id=?", (vid, doc_id))
+    ok = service.restore_version(doc_id, vid)
+    if not ok:
+        raise HTTPException(400, "回滚失败（版本不存在或存储不可用）")
+    audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
+              target_name=row.get("title") or "", ip=_client_ip(request),
+              detail=f"回滚到版本 {vid[:8]}（{ver.get('title') if ver else ''}）")
+    return out({"restored": True})
+
+
+@app.post("/api/doc/{doc_id}/replace")
+async def doc_replace(doc_id: str, request: Request,
+                      files: list[UploadFile] = File(default=[])):
+    """替换文档内容（保留 id、归属、合集、进度、分享）。
+
+    为什么不「删了重传」：删了重传会换 id，合集成员、阅读进度、
+    已有分享链接全断。而实际场景常是「这份标准更新了，换一版」——
+    同一个位置的东西，只是内容变了。
+    """
+    me_row = _require(request, "upload")
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row)
+    f = (files or [None])[0]
+    if not f:
+        raise HTTPException(400, "没有选择文件")
+
+    # 先归档当前内容 —— 这一步失败就不该继续替换
+    vid = service.archive_current(doc_id, note="替换前自动备份")
+    if not vid:
+        raise HTTPException(400, "无法备份当前版本，已取消替换")
+
+    name = f.filename or "未命名"
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in parser.KIND_BY_EXT:
+        raise HTTPException(400, f"不支持的文件类型 .{ext or '(无扩展名)'}")
+
+    import tempfile as _tf
+    fd, tmp = _tf.mkstemp(dir=service.FILES_DIR, suffix=".rep")
+    size = 0
+    h = hashlib.sha256()
+    try:
+        # 变量不能叫 out —— 会遮蔽模块级的 out() 响应函数，
+        # 末尾 return out({...}) 就变成调用文件对象了
+        # （报 TypeError: '_io.BufferedWriter' object is not callable）
+        with os.fdopen(fd, "wb") as dst:
+            while True:
+                chunk = f.file.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > service.MAX_UPLOAD_BYTES:
+                    raise HTTPException(400, "文件超过大小上限")
+                h.update(chunk)
+                dst.write(chunk)
+        digest = h.hexdigest()
+
+        new_stored = f"{doc_id}.{ext}"
+        mime = parser.MIME_BY_EXT.get(ext, "application/octet-stream")
+        store.put_file(tmp, service.object_key(new_stored), mime)
+        # 本地缓存换新
+        cache = os.path.join(service.FILES_DIR, new_stored)
+        try:
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+        # 旧的预览缓存要清掉（内容变了）
+        for p in (os.path.join(service.PREVIEW_DIR, f"{doc_id}.pdf"),):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except OSError:
+                pass
+
+        db.ex(
+            "UPDATE docs SET stored=?, ext=?, mime=?, size=?, sha256=?, "
+            "status='pending', error='', updated_at=? WHERE id=?",
+            (new_stored, ext, mime, size, digest, db.now(), doc_id))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    service.submit_parse(doc_id)
+    audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
+              target_name=row.get("title") or "", ip=_client_ip(request),
+              detail=f"替换内容（{name}，{size} 字节），旧版已归档")
+    return out({"replaced": True, "version": vid, "size": size})
 
 
 @app.get("/api/admin/doc/{doc_id}/history")
@@ -982,6 +1128,50 @@ def swagger_ui():
     from fastapi.openapi.docs import get_swagger_ui_html
     return get_swagger_ui_html(openapi_url="./openapi.json",
                                title="全文档 · 接口文档")
+
+
+@app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"])
+def manifest(request: Request):
+    """PWA manifest。
+
+    必须从站点根提供（不能只放 /static/ 下）：manifest 里的 scope
+    决定了 Service Worker 能控制哪些页面，放在 /static/ 就只能控制
+    静态资源，页面导航拦不到，离线打开会白屏。
+    路径里的 __PREFIX__ 按反代前缀替换，子路径部署也能用。
+    """
+    raw = open(os.path.join(STATIC_DIR, "manifest.webmanifest"),
+               encoding="utf-8").read()
+    body = raw.replace("__PREFIX__", req_prefix(request))
+    return Response(content=body, media_type="application/manifest+json",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@app.api_route("/sw.js", methods=["GET", "HEAD"])
+def service_worker(request: Request):
+    """Service Worker 也必须从站点根提供 —— scope 不能超出脚本所在目录。"""
+    raw = open(os.path.join(STATIC_DIR, "sw.js"), encoding="utf-8").read()
+    body = raw.replace("__PREFIX__", req_prefix(request))
+    return Response(
+        content=body, media_type="application/javascript",
+        headers={
+            # SW 自身绝不能被缓存，否则改了版本号用户也拿不到新的
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": req_prefix(request) + "/",
+        })
+
+
+@app.api_route("/offline", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def offline_page(request: Request):
+    """离线兜底页（Service Worker 在导航失败时回落到这里）。
+
+    样式全部内联：断网时 app.css 可能也没缓存成功，
+    这时还去引用外部样式表只会让页面变成裸 HTML。
+    """
+    raw = open(os.path.join(STATIC_DIR, "offline.html"), encoding="utf-8").read()
+    body = raw.replace("__PREFIX__", req_prefix(request))
+    resp = HTMLResponse(body)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)

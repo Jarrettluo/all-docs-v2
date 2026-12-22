@@ -1614,3 +1614,17 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   padding: 0 0 0 2px;
 }
 .pb-x:hover { color: var(--ink); }
+
+/* ---------- 版本历史 ---------- */
+.d-ver-hint { font-size: 11px; color: var(--ink-4); font-weight: 400; margin-left: 6px; }
+.d-ver-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0; border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.d-ver-row:last-child { border-bottom: 0; }
+.dv-time { font-family: var(--mono); color: var(--ink-3); flex: 0 0 auto; }
+.dv-size { color: var(--ink-4); flex: 0 0 auto; }
+.dv-note { color: var(--ink-4); flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-ver-row .btn { flex: 0 0 auto; }

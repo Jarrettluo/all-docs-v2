@@ -144,6 +144,26 @@ ALTER TABLE progress ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id);
 CREATE INDEX IF NOT EXISTS idx_collections_user ON collections(user_id);
 
+-- 版本历史：同一份文档被替换时，旧版本留在这里。
+-- 为什么不复用 docs 表：一个版本不是「一份文档」——不该出现在书架、
+-- 不该被检索命中、不该有独立分享；混在 docs 里要靠一堆标记位区分，
+-- 早晚出错。单独一张表最省心。
+CREATE TABLE IF NOT EXISTS doc_versions (
+  id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  stored TEXT DEFAULT '',
+  ext TEXT DEFAULT '',
+  mime TEXT DEFAULT '',
+  size BIGINT DEFAULT 0,
+  sha256 TEXT DEFAULT '',
+  page_count INT DEFAULT 0,
+  char_count INT DEFAULT 0,
+  title TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_docver_doc ON doc_versions(doc_id, created_at DESC);
+
 -- 回收站：软删除标记。空串 = 正常，有时间 = 在回收站里。
 -- 为什么软删：delete_doc 原来是 DELETE FROM docs + 删对象存储文件，
 -- 误删就永久消失，连备份都得整库恢复。主流文档系统都有回收站。
