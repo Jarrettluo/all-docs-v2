@@ -25,7 +25,7 @@ body.adm {
 .adm-brand {
   display: flex; align-items: center; gap: 7px;
   color: var(--cinnabar); text-decoration: none;
-  font-family: var(--serif); font-weight: 700; font-size: 15.5px;
+  font-family: var(--serif); font-weight: 700; font-size: 16px;
 }
 .adm-brand span { color: var(--ink); }
 .adm-sep { color: var(--ink-4); }
@@ -39,7 +39,7 @@ body.adm {
 .adm-me { font-size: 12px; color: var(--ink-4); }
 .adm-back {
   display: inline-flex; align-items: center; gap: 4px;
-  font-size: 12.5px; color: var(--ink-3); text-decoration: none;
+  font-size: 12px; color: var(--ink-3); text-decoration: none;
   border: 1px solid var(--line-2); border-radius: 7px;
   padding: 5px 11px; white-space: nowrap;
 }
@@ -57,7 +57,7 @@ body.adm {
 .adm-tabs::-webkit-scrollbar { height: 0; }
 .adm-tab {
   border: 0; background: transparent; cursor: pointer;
-  padding: 12px 14px 11px; font-size: 13.5px;
+  padding: 12px 14px 11px; font-size: 14px;
   color: var(--ink-3); white-space: nowrap;
   border-bottom: 2px solid transparent;
   font-family: var(--sans);
@@ -87,9 +87,9 @@ body.adm {
   border-radius: var(--r-md); padding: 15px 16px;
   box-shadow: var(--shadow-sm);
 }
-.adm-card-k { font-size: 11.5px; color: var(--ink-4); margin: 0 0 6px; }
+.adm-card-k { font-size: 12px; color: var(--ink-4); margin: 0 0 6px; }
 .adm-card-v {
-  font-size: 24px; font-weight: 700; color: var(--ink);
+  font-size: 22px; font-weight: 700; color: var(--ink);
   font-family: var(--serif); line-height: 1.15;
 }
 .adm-card-v small { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 3px; }
@@ -102,14 +102,14 @@ body.adm {
   box-shadow: var(--shadow-sm); min-width: 0;
 }
 .adm-h2 {
-  font-size: 13.5px; font-weight: 600; margin: 0 0 12px;
+  font-size: 14px; font-weight: 600; margin: 0 0 12px;
   font-family: var(--sans); color: var(--ink-2);
 }
 .adm-hint-inline { font-size: 11px; font-weight: 400; color: var(--ink-4); margin-left: 6px; }
 
 /* 条形图：不用第三方图表库，纯 div 宽度百分比，够用且零依赖 */
 .adm-bars { display: flex; flex-direction: column; gap: 9px; }
-.adm-bar-row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+.adm-bar-row { display: flex; align-items: center; gap: 9px; font-size: 12px; }
 .adm-bar-name { width: 84px; flex: 0 0 auto; color: var(--ink-2); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .adm-bar-track {
@@ -119,7 +119,7 @@ body.adm {
 .adm-bar-fill { height: 100%; background: var(--cinnabar); border-radius: 4px; }
 .adm-bar-fill.jade { background: var(--jade); }
 .adm-bar-num { width: 56px; text-align: right; flex: 0 0 auto;
-  color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; }
+  color: var(--ink-3); font-family: var(--mono); font-size: 12px; }
 
 /* ---------------- 工具栏 ---------------- */
 .adm-toolbar {
@@ -142,7 +142,7 @@ body.adm {
   height: 34px; padding: 0 14px; box-sizing: border-box;
   border: 1px solid var(--line-2); border-radius: 7px;
   background: var(--card); color: var(--ink-2);
-  font-size: 12.5px; cursor: pointer; font-family: var(--sans);
+  font-size: 12px; cursor: pointer; font-family: var(--sans);
   white-space: nowrap;
 }
 .adm-btn:hover { border-color: var(--cinnabar); color: var(--cinnabar); }
@@ -151,7 +151,7 @@ body.adm {
 .adm-btn.primary:hover { background: color-mix(in srgb, var(--cinnabar) 88%, #000); color: #fff; }
 .adm-btn.danger { color: var(--cinnabar); border-color: transparent; }
 .adm-btn.danger:hover { background: var(--cinnabar-wash); }
-.adm-btn.sm { height: 27px; padding: 0 10px; font-size: 11.5px; border-radius: 6px; }
+.adm-btn.sm { height: 27px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 
 /* ---------------- 表格 ---------------- */
 .adm-table-wrap {
@@ -167,7 +167,7 @@ body.adm {
   vertical-align: middle;
 }
 .adm-table th {
-  font-size: 11.5px; font-weight: 600; color: var(--ink-4);
+  font-size: 12px; font-weight: 600; color: var(--ink-4);
   background: var(--paper-2); position: sticky; top: 0; z-index: 1;
   white-space: nowrap;
 }
@@ -220,7 +220,7 @@ body.adm {
 /* 「自动」小标签：标出随提示词自动派生的令牌 */
 .adm-tag-auto {
   display: inline-block; margin-left: 6px;
-  font-size: 10.5px; color: var(--ink-4);
+  font-size: 11px; color: var(--ink-4);
   border: 1px solid var(--line-2); border-radius: 4px;
   padding: 0 4px; line-height: 15px; vertical-align: 1px;
 }
@@ -245,7 +245,7 @@ body.adm {
 }
 .adm-pager {
   display: flex; align-items: center; gap: 12px;
-  justify-content: center; font-size: 12.5px; color: var(--ink-4);
+  justify-content: center; font-size: 12px; color: var(--ink-4);
   padding-top: 2px;
 }
 
@@ -260,11 +260,11 @@ body.adm {
 }
 .adm-usercard.off { opacity: .62; }
 .adm-userhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.adm-username { font-size: 14.5px; font-weight: 600; color: var(--ink); }
-.adm-useracct { font-size: 11.5px; color: var(--ink-4); font-family: var(--mono); }
-.adm-userself { font-size: 10px; color: var(--cinnabar); border: 1px solid currentColor;
+.adm-username { font-size: 14px; font-weight: 600; color: var(--ink); }
+.adm-useracct { font-size: 12px; color: var(--ink-4); font-family: var(--mono); }
+.adm-userself { font-size: 11px; color: var(--cinnabar); border: 1px solid currentColor;
   border-radius: 3px; padding: 0 4px; }
-.adm-usermeta { font-size: 11.5px; color: var(--ink-4); margin-top: 6px;
+.adm-usermeta { font-size: 12px; color: var(--ink-4); margin-top: 6px;
   font-family: var(--mono); line-height: 1.6; }
 .adm-userperms { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .adm-perm {
@@ -303,7 +303,7 @@ body.adm {
   display: flex; align-items: center; justify-content: space-between;
   padding: 15px 20px; border-bottom: 1px solid var(--line); flex: 0 0 auto;
 }
-.adm-drawer-head h2 { font-size: 15.5px; font-weight: 600; margin: 0; font-family: var(--sans); }
+.adm-drawer-head h2 { font-size: 16px; font-weight: 600; margin: 0; font-family: var(--sans); }
 .adm-iconbtn {
   border: 0; background: transparent; color: var(--ink-3);
   width: 32px; height: 32px; border-radius: 7px; cursor: pointer;
@@ -338,11 +338,11 @@ body.adm {
   border-radius: 8px; padding: 12px 13px; margin: 10px 0 14px;
 }
 .adm-token-val {
-  font-family: var(--mono); font-size: 12.5px; color: var(--ink);
+  font-family: var(--mono); font-size: 12px; color: var(--ink);
   word-break: break-all; line-height: 1.7;
 }
 .adm-token-warn {
-  font-size: 11.5px; color: #b3261e; margin-top: 8px; line-height: 1.6;
+  font-size: 12px; color: #b3261e; margin-top: 8px; line-height: 1.6;
 }
 [data-theme="dark"] .adm-token-warn { color: #e08379; }
 
@@ -350,10 +350,10 @@ body.adm {
 .adm-hist { display: flex; flex-direction: column; gap: 0; }
 .adm-hist-item {
   display: flex; gap: 10px; padding: 9px 0;
-  border-bottom: 1px solid var(--line); font-size: 12.5px;
+  border-bottom: 1px solid var(--line); font-size: 12px;
 }
 .adm-hist-item:last-child { border-bottom: 0; }
-.adm-hist-time { color: var(--ink-4); font-family: var(--mono); font-size: 11.5px;
+.adm-hist-time { color: var(--ink-4); font-family: var(--mono); font-size: 12px;
   width: 132px; flex: 0 0 auto; }
 .adm-hist-who { color: var(--ink-2); width: 92px; flex: 0 0 auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -376,8 +376,8 @@ body.adm {
   .adm-top-in { padding: 0 13px; height: 52px; gap: 7px; }
   .adm-brand span { display: none; }      /* 手机只留图标，把空间让给标题 */
   .adm-me { display: none; }
-  .adm-tabs { padding: 0 8px; top: 52px; }
-  .adm-tab { padding: 11px 11px 10px; font-size: 13px; }
+  .adm-tabs { padding: 0 6px; gap: 0; top: 52px; flex-wrap: wrap; }
+  .adm-tab { padding: 10px 7px 9px; font-size: 12px; }
   .adm-main { padding: 13px 12px 60px; }
 
   /* 手机上输入框必须 16px，否则 iOS 聚焦会放大整页 */
@@ -400,7 +400,7 @@ body.adm {
 
   /* 表格在手机上改成「卡片式行」，规则统一放在文件末尾的
      「手机端整页详情」那一段里，这里只留高度与字号 */
-  .adm-table { font-size: 12.5px; }
+  .adm-table { font-size: 12px; }
   .adm-grow { max-height: calc(100dvh - 210px); }
 
   .adm-drawer { width: 100%; }
@@ -411,7 +411,12 @@ body.adm {
 }
 
 @media (max-width: 420px) {
-  .adm-cards { grid-template-columns: 1fr; }
+  /* 这里原来写 .adm-cards { grid-template-columns: 1fr } —— 把 820 断点的
+     两列覆盖成单列，390 屏上 8 张卡各占一行、光统计区就要滚 800px。
+     窄屏只把卡片压紧，列数不降。 */
+  .adm-cards { gap: 8px; }
+  .adm-card { padding: 10px 11px; }
+  .adm-card-v { font-size: 18px; }
   .adm-sep { display: none; }
   .adm-title { font-size: 14px; }
 }
@@ -437,13 +442,13 @@ body.adm {
   display: inline-flex; align-items: center; gap: 4px;
   border: 1px solid var(--line-2); border-radius: 8px;
   background: var(--card); color: var(--ink-2);
-  padding: 7px 12px 7px 8px; font-size: 13.5px; cursor: pointer;
+  padding: 7px 12px 7px 8px; font-size: 14px; cursor: pointer;
   font-family: var(--sans); flex: 0 0 auto;
 }
 .adm-back-btn:hover { border-color: var(--cinnabar); color: var(--cinnabar); }
 .adm-back-btn:active { background: var(--cinnabar-wash); }
 .adm-detail-title {
-  font-size: 14.5px; font-weight: 600; color: var(--ink);
+  font-size: 14px; font-weight: 600; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 
@@ -458,12 +463,12 @@ body.adm {
 }
 .adm-kv dt { font-size: 12px; color: var(--ink-4); }
 .adm-kv dd {
-  margin: 0; font-size: 13.5px; color: var(--ink); line-height: 1.65;
+  margin: 0; font-size: 14px; color: var(--ink); line-height: 1.65;
   word-break: break-word;
 }
 .adm-kv dd.mono { font-family: var(--mono); font-size: 12px; }
 .adm-detail-sec {
-  margin-top: 14px; font-size: 12.5px; font-weight: 600;
+  margin-top: 14px; font-size: 12px; font-weight: 600;
   color: var(--ink-3); padding: 0 2px 8px;
 }
 .adm-detail-acts {
@@ -554,10 +559,10 @@ body.adm {
     flex: 1 1 auto;
     min-width: 0 !important;
     max-width: none !important;
-    font-size: 13.5px;
+    font-size: 14px;
   }
   .adm-table tbody td.col-time {
-    flex: 0 0 auto; width: auto !important; font-size: 11.5px; color: var(--ink-4);
+    flex: 0 0 auto; width: auto !important; font-size: 12px; color: var(--ink-4);
     font-family: var(--mono);
   }
   .adm-table tbody td.col-status { flex: 0 0 auto; width: auto !important; }
@@ -567,7 +572,7 @@ body.adm {
   .adm-table tbody td.col-act {
     flex: 0 0 auto; width: auto !important; white-space: nowrap;
   }
-  .adm-table tbody td.col-act .adm-btn { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .adm-table tbody td.col-act .adm-btn { height: 26px; padding: 0 9px; font-size: 12px; }
 
   /* 空态那一行要铺满。
      注意必须把 padding 和 white-space 加回来 —— 上面 `.adm-table tbody td`

@@ -2347,7 +2347,7 @@ def families_list(request: Request, kind: str = "", q: str = "",
     me_row = _current_user(request) or {}
     admin = users.has_perm(me_row, "manage")
     items = families.list_all(include_archived=bool(archived), kind=kind, admin=admin, q=q)
-    return out({"items": items, "summary": families.summary() if admin else None})
+    return out({"items": items, "summary": families.summary(admin=admin) if admin else None})
 
 
 @app.get("/api/families/{fid}")

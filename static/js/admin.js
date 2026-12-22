@@ -471,10 +471,17 @@
 
   function loadStats() {
     api('/admin/stats').then(function (d) {
+      // 空间量级：小于 1 MB 时不能再显示「0 MB」（854 B → 0 MB 看着像坏了）
+      var b = Number(d.bytes || 0);
+      var sizeVal, sizeUnit;
+      if (b < 1048576) { sizeVal = Math.max(0, Math.round(b / 1024)); sizeUnit = 'KB'; }
+      else if (b < 1073741824) { sizeVal = (b / 1048576).toFixed(1); sizeUnit = 'MB'; }
+      else { sizeVal = (b / 1073741824).toFixed(2); sizeUnit = 'GB'; }
+      if (b < 1024) { sizeVal = b; sizeUnit = 'B'; }
+
       var cards = [
         ['文档总数', d.docs, '', '文件 ' + d.docs + ' 份'],
-        ['占用空间', d.mb >= 1024 ? (d.mb / 1024).toFixed(2) : d.mb,
-          d.mb >= 1024 ? 'GB' : 'MB', '合计 ' + fmtSize(d.bytes)],
+        ['占用空间', sizeVal, sizeUnit, '合计 ' + fmtSize(d.bytes)],
         ['专题数', d.families, '', '按文件夹自动归组'],
         ['总页数', d.pages, '', d.chars + ' 字符'],
         ['OCR 文档', d.ocr_docs, '', '扫描件识别的'],

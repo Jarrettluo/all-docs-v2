@@ -347,9 +347,14 @@ def unfiled_count() -> int:
     return int(r["c"]) if r else 0
 
 
-def summary() -> dict:
-    """总览用：各类型份数 + 可疑的自动专题。"""
-    rows = list_all()
+def summary(admin: bool = False) -> dict:
+    """总览用：各类型份数 + 可疑的自动专题。
+
+    admin 必须和列表用同一个口径：列表按 manage 身份多看见 admin_only 的专题，
+    汇总却按普通用户口径算，就会出现「标题写 6 个专题、下面写 5 个专题」——
+    同一屏两组数字打架。
+    """
+    rows = list_all(admin=admin)
     by_kind: dict[str, int] = {}
     for f in rows:
         by_kind[f["kind"]] = by_kind.get(f["kind"], 0) + 1
