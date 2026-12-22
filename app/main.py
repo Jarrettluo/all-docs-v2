@@ -16,8 +16,8 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
-from . import (agent, audit, auth, db, parse as parser, search as searcher,
-               service, share, store, timeutil, tokens, users)
+from . import (agent, audit, auth, db, parse as parser, ratelimit,
+               search as searcher, service, share, store, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -174,6 +174,15 @@ def _required_perm(method: str, path: str) -> str | None:
 @app.middleware("http")
 async def auth_and_headers(request: Request, call_next):
     path = request.url.path
+
+    # ---- 限流 ----
+    # 放在认证之前：未登录的洪水同样要挡，否则打满进程就没法登录了。
+    allowed, _left, wait = ratelimit.check(request)
+    if not allowed:
+        return JSONResponse(
+            {"code": 429, "msg": f"请求太频繁，请 {wait} 秒后再试", "data": None},
+            status_code=429, headers={"Retry-After": str(wait)})
+
     if not _is_public(path) and not _is_html_raw(path) and not _authed(request):
         # API 返回 401，页面跳登录
         if path.startswith("/api/"):
@@ -912,6 +921,8 @@ def doc_detail(doc_id: str, request: Request):
 def doc_delete(doc_id: str, request: Request):
     me_row = _require(request, "delete")
     row = db.doc_by_id(doc_id)
+    if row:
+        _own_doc(row, me_row)
     ok = service.delete_doc(doc_id)
     if ok and row:
         audit.log(audit.DELETE, user_row=me_row, target_type="doc", target_id=doc_id,
@@ -926,6 +937,7 @@ def doc_update(doc_id: str, request: Request, payload: dict = Body(...)):
     row = db.doc_by_id(doc_id)
     if not row:
         raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row)
     fields = ["title", "kind", "family", "batch", "doc_no", "year", "publisher", "note"]
     sets, args = [], []
     for f in fields:
@@ -1378,6 +1390,24 @@ def collection_create(request: Request, payload: dict = Body(...)):
 
 
 @app.post("/api/collections/{cid}/docs")
+def _own_doc(row: dict, me_row: dict) -> None:
+    """文档归属校验：只能改/删/分享自己上传的（管理员除外）。
+
+    为什么要有：权限位是全局的（有 delete 权限 = 能删所有文档）。
+    团队库里读共享是对的，但「删别人的东西」不该只靠权限位。
+    没有 owner_id 的老文档（v1 迁移来的）视为公共，管理员之外
+    普通用户也能操作 —— 否则这批文档谁也管不了。
+    """
+    owner = (row.get("owner_id") or "").strip()
+    if not owner:
+        return                      # 无归属 = 公共文档，放行
+    if owner == (me_row.get("id") or ""):
+        return
+    if users.has_perm(me_row, "manage"):
+        return
+    raise HTTPException(403, "只能操作自己上传的文档")
+
+
 def _own_collection(cid: str, request: Request) -> dict:
     """校验合集属于当前用户（管理员可操作全部）。"""
     me_row = _current_user(request) or {}
@@ -1890,6 +1920,9 @@ def share_create(doc_id: str, request: Request, payload: dict = Body(default={})
       scope=family       分享整个专题 —— 一个系列的文档都能被看到
     """
     me_row = _require(request, "share")
+    _row = db.doc_by_id(doc_id)
+    if _row:
+        _own_doc(_row, me_row)
     scope = str(payload.get("scope") or "doc").strip()
     try:
         r = share.create(

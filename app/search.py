@@ -168,16 +168,44 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         where.append("id IN (" + ",".join(["%s"] * len(ids)) + ")")
         args.extend(ids)
 
-    sql = "SELECT * FROM docs"
+    # ---- 取数与分页 ----
+    #
+    # 旧实现：无论浏览还是检索，一律 `SELECT * FROM docs` 把全部匹配行
+    # 拉进内存，再 `docs[offset:offset+limit]` 切片。400 份文档时无感，
+    # 涨到几万份时单次浏览要拉几十 MB、几百毫秒 —— 分页本该由数据库做。
+    #
+    # 现在分三种情况：
+    #   1) 检索态：doc_hits 已把 id 限定在上千条命中内，仍需全量算相关度
+    #   2) 浏览 + 要分组：分组计数改用 SQL GROUP BY（精确且便宜），
+    #      文档样本只取前 MAX_SCAN 份，避免把整表读进内存
+    #   3) 浏览 + 不分组：直接 LIMIT/OFFSET 下推
+    base_sql = "SELECT * FROM docs"
     if where:
-        sql += " WHERE " + " AND ".join(where)
-    # 浏览态按 sort 排序（检索态在下面按相关度重排）
-    if not q:
-        order = {"new": "created_at DESC", "old": "created_at ASC",
-                 "title": "title ASC", "pages": "page_count DESC",
-                 "size": "size DESC"}.get(sort, "created_at DESC")
-        sql += f" ORDER BY {order}"
-    rows = db.q(sql, args)
+        base_sql += " WHERE " + " AND ".join(where)
+
+    MAX_SCAN = 2000
+    GROUPABLE = group in ("family", "batch", "kind", "year")
+
+    # 总数用 COUNT(*) 子查询：比取回所有行快一到两个数量级
+    try:
+        total = int((db.q1(f"SELECT COUNT(*) AS c FROM ({base_sql}) t", args) or {}).get("c") or 0)
+    except Exception:
+        total = 0
+
+    order = {"new": "created_at DESC", "old": "created_at ASC",
+             "title": "title ASC", "pages": "page_count DESC",
+             "size": "size DESC"}.get(sort, "created_at DESC")
+
+    if q:
+        # 检索态要全量重排（相关度在 Python 侧算）
+        rows = db.q(base_sql, args)
+    elif GROUPABLE:
+        # 分组要看全量分布，但设上限防止内存爆掉
+        rows = db.q(f"{base_sql} ORDER BY {order} LIMIT %s", args + [MAX_SCAN])
+    else:
+        # 纯浏览：分页交给数据库
+        rows = db.q(f"{base_sql} ORDER BY {order} LIMIT %s OFFSET %s",
+                    args + [limit, offset])
 
     docs = []
     for r in rows:
@@ -188,22 +216,29 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         d["score"] = (hit["score"] if hit else 0)
         docs.append(d)
 
-    # 摘要：批量取页文本
-    #
-    # 旧实现是「每份文档的每个命中页各查一次」：40 份 × 6 页 = 240 次往返。
-    # 现在看着不慢是因为库里只有几百份文档，命中页少；
-    # 一旦文档涨到几千份，检索会明显变卡（典型 N+1）。
-    # 改成一次 IN 查询把需要的页全取回来，再在内存里做高亮。
     if q:
-        head = docs[:max(limit, 40)]
+        def _rank(x):
+            h = doc_hits.get(x["id"]) or {}
+            return (-h.get("tier", 0), -x.get("score", 0), -x["hit_count"], x["title"])
+        docs.sort(key=_rank)
+        page_docs = docs[offset:offset + limit]
+    elif GROUPABLE:
+        page_docs = docs[offset:offset + limit]
+    else:
+        page_docs = docs
+
+    # 摘要只给「当前这一页」做 —— 排序之后再算，保证翻到第 N 页也有摘要
+    # （旧实现是在排序前对前 40 份算摘要，翻页后就没了）
+    if q and page_docs:
         wanted: list[tuple[str, int]] = []
-        for d in head:
+        for d in page_docs:
+            d["snippet"] = ""
+            d["snippet_page"] = 0
             for p in (d.get("hit_pages") or [])[:6]:
                 wanted.append((d["id"], p))
 
         textmap: dict[tuple[str, int], str] = {}
         if wanted:
-            # 行构造器 IN：PostgreSQL 支持 (a,b) IN ((x,y),(z,w))
             placeholders = ",".join(["(%s,%s)"] * len(wanted))
             args2: list[Any] = []
             for did, pno in wanted:
@@ -215,11 +250,9 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
                 for r in rows2:
                     textmap[(r["doc_id"], r["page"])] = r["text"]
             except Exception:
-                # 行构造器在极老的 PG 上可能不支持，退回逐条（不影响正确性）
                 textmap = {}
 
-        # 没有命中页文本的，取该文档第一页当摘要（批量，一次查询）
-        missing = [d["id"] for d in head
+        missing = [d["id"] for d in page_docs
                    if not any((d["id"], p) in textmap for p in (d.get("hit_pages") or [])[:6])]
         firstpage: dict[str, str] = {}
         if missing:
@@ -232,7 +265,7 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
             except Exception:
                 firstpage = {}
 
-        for d in head:
+        for d in page_docs:
             best_text, best_n, best_page = "", 0, 0
             for p in (d.get("hit_pages") or [])[:6]:
                 txt = textmap.get((d["id"], p))
@@ -247,32 +280,33 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
                     best_text, _ = _highlight(txt[:600], terms)
             d["snippet"] = best_text
             d["snippet_page"] = best_page
-        def _rank(x):
-            h = doc_hits.get(x["id"]) or {}
-            return (-h.get("tier", 0), -x.get("score", 0), -x["hit_count"], x["title"])
-        docs.sort(key=_rank)
     else:
-        for d in docs:
+        for d in page_docs:
             d["snippet"] = ""
-        if sort == "title":
-            docs.sort(key=lambda x: x["title"])
-        elif sort == "pages":
-            docs.sort(key=lambda x: -(x.get("page_count") or 0))
-        elif sort == "size":
-            docs.sort(key=lambda x: -(x.get("size") or 0))
-
-    total = len(docs)
-    page_docs = docs[offset:offset + limit]
 
     groups = []
-    if group in ("family", "batch", "kind", "year"):
+    if GROUPABLE:
+        # 计数走 SQL（精确），文档样本用上面取到的 docs
+        counts: dict[str, int] = {}
+        try:
+            for r in db.q(f"SELECT COALESCE(NULLIF({group},''),'未归类') AS k, "
+                          f"COUNT(*) AS c FROM ({base_sql}) t GROUP BY 1", args):
+                counts[r["k"]] = int(r["c"] or 0)
+        except Exception:
+            counts = {}
+
         buckets: dict[str, list] = {}
         for d in docs:
             key = d.get(group) or "未归类"
             buckets.setdefault(key, []).append(d)
+        # 有计数但样本里没有的分组（超过 MAX_SCAN 时）也要出现
+        for key in counts:
+            if key not in buckets:
+                buckets[key] = []
         for key, items in buckets.items():
             groups.append({
-                "key": key, "label": key, "count": len(items),
+                "key": key, "label": key,
+                "count": counts.get(key, len(items)),
                 "hit_count": sum(i["hit_count"] for i in items),
                 "kinds": sorted({i["kind"] for i in items}),
                 "docs": items[:24],

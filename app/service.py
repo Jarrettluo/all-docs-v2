@@ -314,6 +314,49 @@ def _guess_tags(title: str, text: str, kind: str) -> list[str]:
 
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
 
+# 文件头魔数：只看扩展名等于「改个后缀就能绕过」。
+# 有人把 .exe 改成 .pdf 传上来，解析器会报错但文件已经落进对象存储了，
+# 等于把库当网盘用。这里在落盘前校验真实内容。
+#
+# 注意：不是所有格式都有稳定魔数（csv/txt/md 就是纯文本），
+# 所以「没有规则」= 放行，只挡「有明确魔数但对不上」的。
+_MAGIC: dict[str, tuple[bytes, ...]] = {
+    "pdf": (b"%PDF",),
+    # OOXML（docx/xlsx/pptx）本质是 zip
+    "docx": (b"PK\x03\x04",), "xlsx": (b"PK\x03\x04",),
+    "pptx": (b"PK\x03\x04",), "wps": (b"PK\x03\x04",),
+    # 老版 Office 是 OLE 复合文档
+    "doc": (b"\xd0\xcf\x11\xe0",), "xls": (b"\xd0\xcf\x11\xe0",),
+    "ppt": (b"\xd0\xcf\x11\xe0",),
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
+    "gif": (b"GIF87a", b"GIF89a"),
+    "bmp": (b"BM",),
+    "webp": (b"RIFF",),          # RIFF....WEBP，下面再细查
+    "tif": (b"II*\x00", b"MM\x00*"), "tiff": (b"II*\x00", b"MM\x00*"),
+    "rtf": (b"{\\rtf",),
+}
+
+
+def _check_magic(path: str, ext: str) -> None:
+    """校验文件真实内容与扩展名是否匹配。不匹配直接拒。"""
+    rules = _MAGIC.get(ext)
+    if not rules:
+        return
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return
+    if not head:
+        raise ValueError("文件是空的")
+    if any(head.startswith(m) for m in rules):
+        # webp 还要看第 8-12 字节是不是 WEBP
+        if ext == "webp" and head[8:12] != b"WEBP":
+            raise ValueError("文件内容不是有效的 WebP 图片")
+        return
+    raise ValueError(f"文件内容与后缀 .{ext} 不符，已拒绝（可能被改过后缀）")
+
 
 def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
     """stream: 文件对象（支持 .read()）。先落临时文件算哈希，再传对象存储。"""
@@ -343,6 +386,7 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
                 h.update(chunk)
                 f.write(chunk)
         digest = h.hexdigest()
+        _check_magic(tmp, ext)
 
         exist = db.q1("SELECT id, title FROM docs WHERE sha256=?", (digest,))
         if exist:
