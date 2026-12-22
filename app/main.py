@@ -1409,10 +1409,15 @@ def healthz():
 # ---------------- 文档列表 / 详情 ----------------
 
 @app.get("/api/docs")
-def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
-              month: str = "", unfiled: int = 0, sort: str = "new",
+def list_docs(request: Request, kind: str = "", family: str = "", batch: str = "",
+              year: str = "", month: str = "", unfiled: int = 0, sort: str = "new",
               limit: int = 60, offset: int = 0):
     where, args = [], []
+    # 普通用户不该看到「仅管理员」专题里的文档（与 /api/families 的过滤一致）
+    me_row = _current_user(request) or {}
+    if not users.has_perm(me_row, "manage"):
+        where.append("NOT EXISTS (SELECT 1 FROM families f WHERE f.id = docs.family_id "
+                     "AND COALESCE(f.visibility,'internal')='admin_only')")
     for k, v in (("kind", kind), ("family", family), ("batch", batch), ("year", year)):
         if v:
             where.append(f"{k}=?")
@@ -1709,13 +1714,17 @@ async def upload(request: Request,
 # ---------------- 检索 ----------------
 
 @app.get("/api/search")
-def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
-           tag: str = "", year: str = "", month: str = "", unfiled: int = 0,
-           group: str = "family", sort: str = "new", mode: str = "exact",
-           limit: int = 60, offset: int = 0):
+def search(request: Request, q: str = "", kind: str = "", family: str = "",
+           batch: str = "", tag: str = "", year: str = "", month: str = "",
+           unfiled: int = 0, group: str = "family", sort: str = "new",
+           mode: str = "exact", limit: int = 60, offset: int = 0):
+    # admin 开关只用于「看见 admin_only 专题里的文档」。
+    # 普通用户看不到这些文档 —— 只藏专题名不藏文档等于开关没作用。
+    me_row = _current_user(request) or {}
     return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
                                year=year, month=month, unfiled=unfiled, group=group,
-                               sort=sort, mode=mode, limit=limit, offset=offset))
+                               sort=sort, mode=mode, limit=limit, offset=offset,
+                               admin=users.has_perm(me_row, "manage")))
 
 
 # ---------------- 阅读 ----------------
@@ -2145,9 +2154,20 @@ def home(request: Request):
     recent = [db.row_to_doc(r) for r in
               db.q(f"SELECT * FROM docs WHERE {db.ALIVE} "
                    "ORDER BY created_at DESC LIMIT 12")]
-    rows = db.q(f"SELECT family, COUNT(*) c, MAX(created_at) latest, "
-                f"COUNT(DISTINCT substring(created_at,1,7)) nm "
-                f"FROM docs WHERE family<>'' AND {db.ALIVE} GROUP BY family")
+    # 书架上的专题只出「可见 + 未归档」的。
+    # 之前这里直接按 docs.family 分组，导致：
+    #   · 设为「仅管理员」的专题照样出现在普通用户的书架上（只是名字）
+    #   · 已归档的专题还在书架占位（归档的语义就是「收起来」）
+    # 与 /api/families 的过滤口径保持一致。
+    _me = _current_user(request) or {}
+    _admin = users.has_perm(_me, "manage")
+    rows = db.q(
+        f"SELECT f.name AS family, COUNT(d.id) c, MAX(d.created_at) latest, "
+        f"COUNT(DISTINCT substring(d.created_at,1,7)) nm "
+        f"FROM families f JOIN docs d ON d.family_id = f.id "
+        f"WHERE COALESCE(f.status,'active')='active' AND {db.ALIVE} "
+        + ("" if _admin else "AND COALESCE(f.visibility,'internal')<>'admin_only' ")
+        + "GROUP BY f.name")
     fams = [{"key": r["family"], "count": r["c"], "latest": r["latest"] or "",
              "nm": r["nm"] or 0} for r in rows]
     # 排序分两档，避免「份数多但一段时间没更新」的主力专题被挤下书架：
@@ -2180,7 +2200,10 @@ def home(request: Request):
         f.pop("latest", None)
     # 未归专题的文档也要在书架出现（之前 family<>'' 把它们全过滤掉了）
     orphan = db.q1(
-        f"SELECT COUNT(*) c FROM docs WHERE (family='' OR family IS NULL) AND {db.ALIVE}")
+        f"SELECT COUNT(*) c FROM docs WHERE (family='' OR family IS NULL) AND {db.ALIVE}"
+        + ("" if _admin else
+           " AND NOT EXISTS (SELECT 1 FROM families f WHERE f.id = docs.family_id "
+           "AND COALESCE(f.visibility,'internal')='admin_only')"))
     if orphan and orphan["c"]:
         fam.append({"key": "", "count": orphan["c"], "orphan": True})
     # 最近阅读必须按用户过滤。
@@ -2486,7 +2509,20 @@ def bulk(request: Request, payload: dict = Body(...)):
         return out({"done": len(deleted)})
 
     # 其余动作都是「改元数据 / 加合集」，属于上传权限范畴
-    _require(request, "upload")
+    me_row = _require(request, "upload")
+    # 逐份校验归属：和 delete 分支同一套规则。
+    # 审查实测：普通用户能 bulk 改别人上传的文档（family / tags / batch 都改得掉）——
+    # 只有 delete 分支做了归属校验，其余动作漏了，这是个真实的越权。
+    _allows = users.has_perm(me_row, "manage")
+    _mine = (me_row.get("id") or "")
+    _denied = [r.get("title") or i for i in ids
+               for r in [db.doc_by_id(i)] if r
+               and (r.get("owner_id") or "").strip()
+               and (r.get("owner_id") or "").strip() != _mine
+               and not _allows]
+    if _denied:
+        raise HTTPException(403, "只能操作自己上传的文档：" + "、".join(_denied[:5]))
+
     if action == "collection":
         # 加别人的合集也是越权：先校验归属
         _own_collection(val, request)
@@ -2971,6 +3007,19 @@ def share_create(doc_id: str, request: Request, payload: dict = Body(default={})
     if _row:
         _own_doc(_row, me_row)
     scope = str(payload.get("scope") or "doc").strip()
+
+    # 专题分享要尊重 allow_member_share：
+    # 管理员把某个专题的这个开关关掉，就是不想让别人替它发外链。
+    # 之前这个字段只写在库里、界面上有开关，但后台从来不读 ——
+    # 关掉之后普通用户照样能分享整个专题，等于开关是装饰。
+    if scope == "family":
+        _fid = str(payload.get("family_id") or "").strip()
+        _fam = families.raw(_fid) if _fid else families.by_name(
+            str(payload.get("family") or "").strip())
+        if _fam and not users.has_perm(me_row, "manage") \
+                and int(_fam.get("allow_member_share") or 0) != 1:
+            raise HTTPException(403, "这个专题不允许成员分享，请联系管理员")
+
     try:
         r = share.create(
             doc_id,

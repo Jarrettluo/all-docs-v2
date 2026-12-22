@@ -236,9 +236,23 @@ def remove(fid: str, *, mode: str = "unbind") -> dict:
         raise FamilyError("专题不存在")
     n = db.q1(f"SELECT COUNT(*) c FROM docs WHERE family_id=%s AND {db.ALIVE}", (fid,))
     count = int(n["c"]) if n else 0
+    doc_ids = [r["id"] for r in
+               db.q(f"SELECT id FROM docs WHERE family_id=%s AND {db.ALIVE}", (fid,))]
     if mode == "purge":
-        db.ex(f"UPDATE docs SET deleted_at=%s WHERE family_id=%s AND {db.ALIVE}",
-              (db.now(), fid))
+        # 顺序不能颠倒：先把 id 拿出来，再软删，最后才清归属。
+        # （先前写成了「先清归属再软删」→ 软删的 WHERE family_id=? 已经
+        #  匹配不到任何行，等于这一批文档根本没进回收站。）
+        if doc_ids:
+            ph = ",".join(["?"] * len(doc_ids))
+            db.ex(f"UPDATE docs SET deleted_at=? WHERE id IN ({ph})",
+                  [db.now()] + doc_ids)
+            # 文档级分享也要吊销：文档都进回收站了，外链还能打开就说不通
+            # （delete_doc 对单份删除就是这么做的，这里漏了）
+            db.ex(f"UPDATE shares SET revoked=1 WHERE COALESCE(revoked,0)=0 "
+                  f"AND doc_id IN ({ph})", doc_ids)
+        # 归属也要清掉，否则从回收站恢复出来的文档会指向一个已不存在的
+        # 专题 —— 专题页 404、侧栏也看不到，文档等于蒸发了。
+        db.ex("UPDATE docs SET family_id='', family='' WHERE family_id=%s", (fid,))
     else:
         db.ex("UPDATE docs SET family_id='', family='' WHERE family_id=%s", (fid,))
     # 分享绑的是 id，专题没了就吊销（否则点开是空专题）

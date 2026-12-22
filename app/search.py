@@ -186,7 +186,7 @@ def _esc(s: str) -> str:
 def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
            tag: str = "", year: str = "", month: str = "", unfiled: int = 0,
            group: str = "family", sort: str = "new", mode: str = "exact",
-           limit: int = 60, offset: int = 0) -> dict:
+           limit: int = 60, offset: int = 0, admin: bool = False) -> dict:
     q = (q or "").strip()
     phrases, excludes, plain = _parse_query(q)
     # 引号短语与 -排除 见 _parse_query 的说明。
@@ -236,6 +236,13 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
         args.append(f'%"{tag}"%')
     # 回收站里的文档不该被检索到（原文、段落全还在库里）
     where.append("COALESCE(deleted_at,'')=''")
+    if not admin:
+        # 专题设成「仅管理员」时，里面的文档也必须一起藏起来。
+        # 只藏专题名不藏文档是自相矛盾的 —— 用户搜得到、点得开，
+        # 等于这个可见性开关没作用。
+        where.append(
+            "NOT EXISTS (SELECT 1 FROM families f WHERE f.id = docs.family_id "
+            "AND COALESCE(f.visibility,'internal')='admin_only')")
     if q:
         if not doc_hits:
             return {"q": q, "terms": terms, "total": 0, "docs": [], "groups": [],
