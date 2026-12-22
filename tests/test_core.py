@@ -12,6 +12,7 @@
   4. 检索（精确/模糊/分页/分组/摘要）
   5. 分享（创建/口令/访问限制）
   6. 系统（健康检查/限流）
+  7. 回收站（软删/恢复/彻底删/分享吊销）
 
 前置：需要一个已启动的实例，用环境变量指定：
   TEST_BASE=http://127.0.0.1:7040
@@ -386,6 +387,97 @@ def test_share(adm, u1):
 
 
 # ══════════════════════════════════════════════════════════════
+# 5b. 回收站
+# ══════════════════════════════════════════════════════════════
+def test_trash(adm, u1, u2):
+    section("5b. 回收站（软删 / 恢复 / 彻底删 / 吊销分享）")
+
+    st, j, _, _ = upload("回收站A.txt", "回收站测试文档 A。".encode(), u1, "回收站")
+    da = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    st, j, _, _ = upload("回收站B.txt", "回收站测试文档 B。".encode(), u2, "回收站")
+    db_id = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    if not (da and db_id):
+        bad("回收站测试文档上传失败")
+        return
+    time.sleep(3)
+
+    # B 先建分享，验证删除时会被吊销
+    st, j, _, _ = call(f"/api/doc/{db_id}/share", "POST", {"days": 7}, u2)
+    tok = (j.get("data") or {}).get("token", "")
+
+    # 删除 = 进回收站
+    st, j, _, _ = call(f"/api/doc/{da}", "DELETE", cookie=u1)
+    if st == 200 and (j.get("data") or {}).get("trash"):
+        ok("普通用户能删自己的文档（进回收站，不需要 delete 权限）")
+    else:
+        bad(f"删除失败 {st} {msg(j)}")
+
+    st, j, _, _ = call("/api/docs?limit=100", cookie=u1)
+    ids = [x["id"] for x in ((j.get("data") or {}).get("docs") or [])]
+    ok("已删文档不在书架") if da not in ids else bad("已删文档仍在书架")
+
+    st, j, _, _ = call("/api/search?q=%E5%9B%9E%E6%94%B6%E7%AB%99&limit=50", cookie=u1)
+    ids = [x["id"] for x in ((j.get("data") or {}).get("docs") or [])]
+    ok("已删文档检索不到") if da not in ids else bad("已删文档还能检索到")
+
+    st, j, _, _ = call(f"/api/doc/{da}", cookie=u1)
+    ok("已删文档详情 404") if st == 404 else bad(f"已删文档详情返回 {st}")
+
+    # 回收站列表 + 隔离
+    st, j, _, _ = call("/api/trash", cookie=u1)
+    items = (j.get("data") or {}).get("items") or []
+    if len(items) == 1 and items[0]["id"] == da:
+        ok(f"回收站有 1 项，剩余 {items[0]['days_left']} 天")
+    else:
+        bad(f"回收站内容异常：{[x.get('title') for x in items]}")
+
+    st, j, _, _ = call("/api/trash", cookie=u2)
+    items2 = (j.get("data") or {}).get("items") or []
+    ok("回收站按用户隔离") if all(x["id"] != da for x in items2) else bad("看到了别人的回收站")
+
+    st, j, _, _ = call("/api/trash", cookie=adm)
+    ok("管理员能看到全部回收站") if any(
+        x["id"] == da for x in ((j.get("data") or {}).get("items") or [])) else bad("管理员看不到")
+
+    st, j, _, _ = call(f"/api/trash/{da}/restore", "POST", {}, u2)
+    ok("不能恢复别人的文档") if st in (403, 404) else bad(f"竟能恢复别人的 {st}")
+
+    # 恢复
+    st, j, _, _ = call(f"/api/trash/{da}/restore", "POST", {}, u1)
+    ok("恢复成功") if (j.get("data") or {}).get("restored") else bad(f"恢复失败 {st} {msg(j)}")
+    st, j, _, _ = call(f"/api/doc/{da}", cookie=u1)
+    ok("恢复后能正常打开") if st == 200 else bad(f"恢复后打不开 {st}")
+
+    # 彻底删除：活文档不行
+    st, j, _, _ = call(f"/api/trash/{da}", "DELETE", cookie=u1)
+    ok("活文档不能直接彻底删") if st == 400 else bad(f"活文档竟被彻底删 {st}")
+
+    # 删除时吊销分享
+    call(f"/api/doc/{db_id}", "DELETE", cookie=u2)
+    st, j, _, _ = call(f"/api/s/{tok}/verify", "POST", {"password": ""})
+    ok(f"删除文档后分享立即失效（{st}）") if st in (403, 410) else bad(f"分享仍可用 {st}")
+
+    # 彻底删除
+    st, j, _, _ = call(f"/api/trash/{db_id}", "DELETE", cookie=u2)
+    ok("回收站里的可以彻底删除") if (j.get("data") or {}).get("purged") else bad(f"彻底删除失败 {st}")
+    st, j, _, _ = call(f"/api/doc/{db_id}", cookie=u2)
+    ok("彻底删除后 404") if st == 404 else bad(f"彻底删除后仍可访问 {st}")
+
+    # 同内容再上传：回收站占着 sha256 也不能误判成重复
+    content = "回收站 sha256 冲突测试 zzz".encode()
+    st, j, _, _ = upload("冲突.txt", content, u1)
+    id1 = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    call(f"/api/doc/{id1}", "DELETE", cookie=u1)
+    time.sleep(1)
+    st, j, _, _ = upload("冲突.txt", content, u1)
+    f2 = ((j.get("data") or {}).get("files") or [{}])[0]
+    if f2.get("id") and f2["id"] != id1 and not f2.get("duplicate"):
+        ok("回收站占着 sha256 时新上传不误判为重复")
+    else:
+        bad(f"重复判断异常：{f2}")
+
+
+# ══════════════════════════════════════════════════════════════
 # 6. 系统
 # ══════════════════════════════════════════════════════════════
 def test_system(adm):
@@ -434,6 +526,7 @@ def main():
     test_upload(adm, u1)
     test_search(adm)
     test_share(adm, u1)
+    test_trash(adm, u1, u2)
     test_system(adm)
 
     print()

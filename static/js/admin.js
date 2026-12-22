@@ -385,7 +385,8 @@
     if (!loaded[name]) {
       loaded[name] = true;
       ({ stats: loadStats, docs: loadDocs, audit: loadAudit,
-         shares: loadShares, users: loadUsers, tokens: loadTokens })[name]();
+         shares: loadShares, users: loadUsers, tokens: loadTokens,
+         trash: loadTrash })[name]();
     }
     if (history.replaceState) {
       history.replaceState(null, '', '#' + name);
@@ -1172,6 +1173,74 @@
     });
   });
 
+  // ================= 回收站 =================
+  var trashState = { offset: 0, limit: 50, total: 0 };
+
+  function loadTrash() {
+    api('/trash?limit=' + trashState.limit + '&offset=' + trashState.offset)
+      .then(function (d) {
+        trashState.total = d.total;
+        $('#trashCount').textContent = d.total
+          ? '共 ' + d.total + ' 份，' + d.keep_days + ' 天后自动彻底删除'
+          : '回收站是空的';
+
+        $('#trashRows').innerHTML = d.items.length ? d.items.map(function (x) {
+          // 剩余天数用后端算好的值：前端自己算会因时区/时钟偏差对不上
+          var left = x.days_left;
+          var cls = left <= 3 ? 'bad' : (left <= 7 ? 'warn' : 'mute');
+          return '<tr>' +
+            '<td class="col-title">' + esc(x.title) + '</td>' +
+            '<td class="col-kind">' + esc(kindLabel(x.kind)) + '</td>' +
+            '<td class="col-family">' + esc(x.family || '—') + '</td>' +
+            '<td class="col-owner">' + esc(x.owner_name || '—') + '</td>' +
+            '<td class="col-size num">' + fmtSize(x.size) + '</td>' +
+            '<td class="col-time">' + esc(fmtDate(x.deleted_at)) + '</td>' +
+            '<td class="col-left"><span class="adm-badge ' + cls + '">' +
+              left + ' 天</span></td>' +
+            '<td class="col-act">' +
+              '<button class="adm-btn sm" data-restore="' + esc(x.id) + '">恢复</button> ' +
+              '<button class="adm-btn sm danger" data-purge="' + esc(x.id) + '">彻底删除</button>' +
+            '</td></tr>';
+        }).join('') : '<tr><td colspan="8" class="adm-empty">回收站是空的</td></tr>';
+
+        $$('#trashRows [data-restore]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            post('/trash/' + b.getAttribute('data-restore') + '/restore', {})
+              .then(function () { toast('已恢复'); loadTrash(); })
+              .catch(function (e) { toast(e.message); });
+          });
+        });
+        $$('#trashRows [data-purge]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            if (!confirm('彻底删除后无法恢复，原件和阅读记录都会清掉。确定继续？')) return;
+            del('/trash/' + b.getAttribute('data-purge'))
+              .then(function () { toast('已彻底删除'); loadTrash(); })
+              .catch(function (e) { toast(e.message); });
+          });
+        });
+
+        var page = Math.floor(trashState.offset / trashState.limit) + 1;
+        var pages = Math.max(1, Math.ceil(d.total / trashState.limit));
+        $('#trashPageInfo').textContent = page + ' / ' + pages;
+        $('#trashPrev').disabled = trashState.offset <= 0;
+        $('#trashNext').disabled = trashState.offset + trashState.limit >= d.total;
+      }).catch(function (e) {
+        $('#trashRows').innerHTML =
+          '<tr><td colspan="8" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      });
+  }
+
+  $('#trashPrev').addEventListener('click', function () {
+    trashState.offset = Math.max(0, trashState.offset - trashState.limit);
+    loadTrash();
+  });
+  $('#trashNext').addEventListener('click', function () {
+    if (trashState.offset + trashState.limit < trashState.total) {
+      trashState.offset += trashState.limit;
+      loadTrash();
+    }
+  });
+
   // ---------------- 启动 ----------------
   function boot() {
     // 主题跟随书架页的选择
@@ -1187,7 +1256,7 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens'];
+      var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'trash'];
 
       // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
       var hash = (location.hash || '').replace('#', '');

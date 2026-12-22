@@ -187,9 +187,11 @@
       }
       if (!ids.length) return;
       if (act === 'delete') {
-        if (!confirm('确定删除选中的 ' + ids.length + ' 份文档？')) return;
+        // 说明「进回收站、可恢复」—— 不写的话用户以为删了就没了，不敢用；
+        // 写清楚之后误删也能自己找回，不用来找管理员恢复备份。
+        if (!confirm('将 ' + ids.length + ' 份文档移入回收站？\n可在「系统管理 · 回收站」里恢复，30 天后自动彻底删除。')) return;
         post('/bulk', { ids: ids, action: 'delete' }).then(function () {
-          toast('已删除 ' + ids.length + ' 份');
+          toast('已移入回收站 ' + ids.length + ' 份');
           state.selected = {}; syncSelection(); loadFacets(); refresh();
         });
         return;
@@ -1290,9 +1292,9 @@
       post('/doc/' + d.id + '/reparse', {}).then(function () { toast('已重新排队解析'); });
     });
     $('#dDelete').addEventListener('click', function () {
-      if (!confirm('删除《' + d.title + '》？')) return;
+      if (!confirm('将《' + d.title + '》移入回收站？\n30 天内可在「系统管理 · 回收站」恢复。')) return;
       del('/doc/' + d.id).then(function () {
-        toast('已删除'); closeDoc(); loadFacets(); refresh();
+        toast('已移入回收站'); closeDoc(); loadFacets(); refresh();
       });
     });
     var addBtn = $('[data-addcoll]');

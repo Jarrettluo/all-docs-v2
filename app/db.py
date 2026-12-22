@@ -144,6 +144,16 @@ ALTER TABLE progress ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id);
 CREATE INDEX IF NOT EXISTS idx_collections_user ON collections(user_id);
 
+-- 回收站：软删除标记。空串 = 正常，有时间 = 在回收站里。
+-- 为什么软删：delete_doc 原来是 DELETE FROM docs + 删对象存储文件，
+-- 误删就永久消失，连备份都得整库恢复。主流文档系统都有回收站。
+ALTER TABLE docs ADD COLUMN IF NOT EXISTS deleted_at TEXT DEFAULT '';
+-- 部分索引：几乎所有查询都带「未删」条件，只索引存活行更省空间
+CREATE INDEX IF NOT EXISTS idx_docs_alive ON docs(created_at DESC)
+  WHERE COALESCE(deleted_at,'')='';
+CREATE INDEX IF NOT EXISTS idx_docs_deleted ON docs(deleted_at)
+  WHERE COALESCE(deleted_at,'')<>'';
+
 -- progress 原本以 doc_id 为唯一键（单用户时代），多用户下会互相覆盖。
 -- 改成 (user_id, doc_id) 唯一。旧数据 user_id 为空串，保留不丢。
 DO $$
@@ -177,6 +187,10 @@ ALTER TABLE shares ADD COLUMN IF NOT EXISTS scope TEXT DEFAULT 'doc';
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS family TEXT DEFAULT '';
 -- 浏览次数（与 downloads 分开统计：有人只看不下载）
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS views INT DEFAULT 0;
+-- 吊销：文档进回收站时连带吊销外链。
+-- 不复用 expires_at 是因为语义不同 —— 过期是「时间到了」，
+-- 吊销是「主动作废」，列表里要能看出区别。
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS revoked INT DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_shares_doc ON shares(doc_id);
 -- 分享列表按创建人过滤，没索引时用户多了会全表扫
 CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(created_by);
@@ -333,8 +347,20 @@ def row_to_doc(row: dict, *, with_text: bool = False) -> dict:
     return d
 
 
-def doc_by_id(doc_id: str) -> dict | None:
-    r = q1("SELECT * FROM docs WHERE id=?", (doc_id,))
+# 存活条件：几乎所有业务查询都要带，抽成常量避免写漏
+# （写漏一处就是「已删文档还能搜到/点开」，这种 bug 很难测出来）
+ALIVE = "COALESCE(deleted_at,'')=''"
+
+
+def doc_by_id(doc_id: str, *, include_deleted: bool = False) -> dict | None:
+    """按 id 取文档。默认只返回存活文档。
+
+    回收站/恢复/彻底删除需要拿到已删的，传 include_deleted=True。
+    """
+    sql = "SELECT * FROM docs WHERE id=?"
+    if not include_deleted:
+        sql += " AND " + ALIVE
+    r = q1(sql, (doc_id,))
     return dict(r) if r else None
 
 
@@ -365,12 +391,15 @@ def set_status(doc_id: str, status: str, error: str = "") -> None:
 
 
 def stats() -> dict:
-    total = q1("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM docs")
-    kinds = {r["kind"]: r["c"] for r in q("SELECT kind, COUNT(*) c FROM docs GROUP BY kind")}
-    families = q1("SELECT COUNT(DISTINCT family) c FROM docs WHERE family<>''")
-    batches = q1("SELECT COUNT(DISTINCT batch) c FROM docs WHERE batch<>''")
-    pages = q1("SELECT COALESCE(SUM(page_count),0) c FROM docs")
-    chars = q1("SELECT COALESCE(SUM(char_count),0) c FROM docs")
+    # 统计只算存活文档：回收站里的不该出现在「共 N 份」里
+    alive = ALIVE
+    total = q1(f"SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM docs WHERE {alive}")
+    kinds = {r["kind"]: r["c"] for r in
+             q(f"SELECT kind, COUNT(*) c FROM docs WHERE {alive} GROUP BY kind")}
+    families = q1(f"SELECT COUNT(DISTINCT family) c FROM docs WHERE family<>'' AND {alive}")
+    batches = q1(f"SELECT COUNT(DISTINCT batch) c FROM docs WHERE batch<>'' AND {alive}")
+    pages = q1(f"SELECT COALESCE(SUM(page_count),0) c FROM docs WHERE {alive}")
+    chars = q1(f"SELECT COALESCE(SUM(char_count),0) c FROM docs WHERE {alive}")
     return {
         "docs": total["c"] if total else 0,
         "bytes": int(total["s"]) if total else 0,

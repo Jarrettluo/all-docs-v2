@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import db, parse, store
@@ -388,9 +389,23 @@ def save_upload(filename: str, stream, extra: dict | None = None) -> dict:
         digest = h.hexdigest()
         _check_magic(tmp, ext)
 
-        exist = db.q1("SELECT id, title FROM docs WHERE sha256=?", (digest,))
+        # 查重只看存活文档。
+        #
+        # 坑：sha256 是 UNIQUE，回收站里的文档仍占着那个值。
+        # 如果只查 "WHERE sha256=?"，会把回收站里的记录当成重复返回 ——
+        # 用户拿到一个 id，点进去却 404（已删文档不返回）。
+        # 所以：先查存活，再单独处理「只有回收站里有」的情况。
+        exist = db.q1(
+            f"SELECT id, title FROM docs WHERE sha256=? AND {db.ALIVE}", (digest,))
         if exist:
             return {"duplicate": True, "id": exist["id"], "title": exist["title"]}
+
+        # 回收站里有同内容的 → 让位：把它的 sha256 置空（UNIQUE 允许多个 NULL），
+        # 这样新文档能正常入库。回收站那份仍可恢复，只是恢复后没有 sha256。
+        trashed = db.q1(
+            "SELECT id FROM docs WHERE sha256=? AND COALESCE(deleted_at,'')<>''", (digest,))
+        if trashed:
+            db.ex("UPDATE docs SET sha256=NULL WHERE id=?", (trashed["id"],))
 
         mime = extra.get("mime") or parse.MIME_BY_EXT.get(ext, "application/octet-stream")
         store.put_file(tmp, object_key(stored), mime)
@@ -433,21 +448,72 @@ def save_local_path(path: str, extra: dict | None = None) -> dict:
         return save_upload(os.path.basename(path), f, extra)
 
 
+TRASH_KEEP_DAYS = int(os.environ.get("TRASH_KEEP_DAYS", "30"))
+
+
 def delete_doc(doc_id: str) -> bool:
+    """删除 = 移入回收站（软删）。
+
+    为什么改成软删：原来直接 DELETE FROM docs + 删对象存储文件，
+    误删就永久消失，只能整库恢复备份 —— 为了找回一份文档丢掉别人
+    在这之后的全部操作，不划算。主流文档系统都有回收站。
+
+    软删只打一个时间戳，原件、页面文本、进度、分享全部保留；
+    恢复就是清掉时间戳，一切照旧。30 天后由 purge_expired() 真删。
+    """
     row = db.doc_by_id(doc_id)
     if not row:
         return False
+    db.ex("UPDATE docs SET deleted_at=?, updated_at=? WHERE id=?",
+          (db.now(), db.now(), doc_id))
+    # 分享链接必须立刻失效：文档都进回收站了，外链还能下载就说不通
+    db.ex("UPDATE shares SET revoked=1 WHERE doc_id=? AND COALESCE(revoked,0)=0", (doc_id,))
+    return True
+
+
+def restore_doc(doc_id: str) -> bool:
+    """从回收站恢复。"""
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        return False
+    if not (row.get("deleted_at") or ""):
+        return True                       # 本来就没删，幂等
+    db.ex("UPDATE docs SET deleted_at='', updated_at=? WHERE id=?", (db.now(), doc_id))
+    # 恢复时把当初因删除而吊销的分享一并解禁？
+    # 不 —— 吊销是用户明确的动作（哪怕是被删除连带触发），
+    # 悄悄恢复等于绕过他的意图。让他手动重建。
+    return True
+
+
+def purge_doc(doc_id: str) -> bool:
+    """彻底删除（不可恢复）：删对象存储原件、缓存、页面文本、分享。
+
+    只有回收站里的文档才允许彻底删 —— 否则误调一次就把活文档抹了。
+    """
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        return False
+    if not (row.get("deleted_at") or ""):
+        return False                      # 必须先进回收站
+
     stored = row.get("stored") or ""
     if stored:
-        store.delete(object_key(stored))
+        try:
+            store.delete(object_key(stored))
+        except Exception:
+            pass                          # 对象存储删失败不该阻断数据库清理
         for p in (os.path.join(FILES_DIR, stored), os.path.join(FILES_DIR, stored + ".part")):
             try:
                 if os.path.exists(p):
                     os.unlink(p)
             except OSError:
                 pass
-    store.delete(thumb_key(doc_id))
-    for p in (os.path.join(THUMB_DIR, f"{doc_id}.jpg"),):
+    try:
+        store.delete(thumb_key(doc_id))
+    except Exception:
+        pass
+    for p in (os.path.join(THUMB_DIR, f"{doc_id}.jpg"),
+              os.path.join(PREVIEW_DIR, f"{doc_id}.pdf")):
         try:
             if os.path.exists(p):
                 os.unlink(p)
@@ -459,8 +525,66 @@ def delete_doc(doc_id: str) -> bool:
     return True
 
 
+def trash_list(limit: int = 100, offset: int = 0, owner_id: str = "") -> dict:
+    """回收站列表。owner_id 为空 = 看全部（管理员）。"""
+    # 条件直接带 t. 前缀：之前用字符串替换加前缀，
+    # 一旦条件里出现 " AND " 之外的写法就会拼错，不如一开始就写清楚
+    where = ["COALESCE(t.deleted_at,'')<>''"]
+    args: list = []
+    if owner_id:
+        where.append("t.owner_id=?")
+        args.append(owner_id)
+    cond = " WHERE " + " AND ".join(where)
+
+    total = db.q1(f"SELECT COUNT(*) c FROM docs t{cond}", args) or {"c": 0}
+    rows = db.q(
+        "SELECT t.*, u.username AS owner_name, u.nickname AS owner_nick "
+        f"FROM docs t LEFT JOIN users u ON u.id=t.owner_id{cond} "
+        "ORDER BY t.deleted_at DESC LIMIT ? OFFSET ?", args + [limit, offset])
+
+    now = time.time()
+    items = []
+    for r in rows:
+        d = db.row_to_doc(dict(r))
+        d["owner_name"] = r.get("owner_nick") or r.get("owner_name") or ""
+        # 还剩几天自动清理：让人知道「不恢复就没了」
+        left = TRASH_KEEP_DAYS
+        ts = (r.get("deleted_at") or "").strip()
+        if ts:
+            try:
+                from datetime import datetime
+                t0 = datetime.fromisoformat(ts.replace("Z", "")).timestamp()
+                left = max(0, TRASH_KEEP_DAYS - int((now - t0) / 86400))
+            except Exception:
+                left = TRASH_KEEP_DAYS
+        d["days_left"] = left
+        items.append(d)
+
+    return {"items": items, "total": int(total["c"]), "keep_days": TRASH_KEEP_DAYS}
+
+
+def purge_expired() -> int:
+    """清理超过保留期的回收站文档。供定时任务调用。
+
+    返回彻底删除的份数。任何人手误删的东西都有 30 天可反悔，
+    超过就真删 —— 否则回收站会变成第二份存储，越滚越大。
+    """
+    try:
+        from datetime import datetime, timedelta
+        cutoff = (datetime.now() - timedelta(days=TRASH_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return 0
+    rows = db.q("SELECT id FROM docs WHERE COALESCE(deleted_at,'')<>'' AND deleted_at<?",
+                (cutoff,))
+    n = 0
+    for r in rows:
+        if purge_doc(r["id"]):
+            n += 1
+    return n
+
+
 def reindex_all() -> int:
-    rows = db.q("SELECT id FROM docs")
+    rows = db.q(f"SELECT id FROM docs WHERE {db.ALIVE}")
     for r in rows:
         db.set_status(r["id"], "pending")
         submit_parse(r["id"])

@@ -160,6 +160,8 @@ def search(q: str = "", kind: str = "", family: str = "", batch: str = "",
     if tag:
         where.append("tags LIKE %s")
         args.append(f'%"{tag}"%')
+    # 回收站里的文档不该被检索到（原文、段落全还在库里）
+    where.append("COALESCE(deleted_at,'')=''")
     if q:
         if not doc_hits:
             return {"q": q, "terms": terms, "total": 0, "docs": [], "groups": [],
@@ -404,7 +406,7 @@ def _boost_title(out: dict[str, dict[str, Any]], q: str) -> None:
         return
     ids = list(out.keys())
     try:
-        rows = db.q("SELECT id, title FROM docs WHERE id IN (" +
+        rows = db.q(f"SELECT id, title FROM docs WHERE {db.ALIVE} AND id IN (" +
                     ",".join(["%s"] * len(ids)) + ")", ids)
     except Exception:
         return
@@ -422,19 +424,20 @@ def _boost_title(out: dict[str, dict[str, Any]], q: str) -> None:
 
 def facets() -> dict:
     kinds = [{"key": r["kind"], "count": r["c"]} for r in
-             db.q("SELECT kind, COUNT(*) c FROM docs GROUP BY kind ORDER BY c DESC")]
+             db.q(f"SELECT kind, COUNT(*) c FROM docs WHERE {db.ALIVE} "
+                  "GROUP BY kind ORDER BY c DESC")]
     families = [{"key": r["family"], "count": r["c"]} for r in
-                db.q("SELECT family, COUNT(*) c FROM docs WHERE family<>'' "
+                db.q(f"SELECT family, COUNT(*) c FROM docs WHERE family<>'' AND {db.ALIVE} "
                      "GROUP BY family ORDER BY c DESC, family LIMIT 300")]
     batches = [{"key": r["batch"], "count": r["c"]} for r in
-               db.q("SELECT batch, COUNT(*) c FROM docs WHERE batch<>'' "
+               db.q(f"SELECT batch, COUNT(*) c FROM docs WHERE batch<>'' AND {db.ALIVE} "
                     "GROUP BY batch ORDER BY c DESC, batch LIMIT 300")]
     years = [{"key": r["year"], "count": r["c"]} for r in
-             db.q("SELECT year, COUNT(*) c FROM docs WHERE year<>'' "
+             db.q(f"SELECT year, COUNT(*) c FROM docs WHERE year<>'' AND {db.ALIVE} "
                   "GROUP BY year ORDER BY year DESC LIMIT 40")]
     tags: dict[str, int] = {}
     import json as _json
-    for r in db.q("SELECT tags FROM docs WHERE tags<>'[]'"):
+    for r in db.q(f"SELECT tags FROM docs WHERE tags<>'[]' AND {db.ALIVE}"):
         try:
             for t in _json.loads(r["tags"]):
                 tags[t] = tags.get(t, 0) + 1

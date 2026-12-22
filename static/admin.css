@@ -190,6 +190,7 @@ body.adm {
 .col-ip { width: 110px; }
 .col-user { width: 110px; }
 .col-act { width: 1%; white-space: nowrap; }
+.col-left { width: 74px; }
 
 /* 状态徽章 */
 .adm-badge {
@@ -502,6 +503,18 @@ body.adm {
   #panel-tokens .adm-table tbody td.col-user,
   #panel-tokens .adm-table tbody td.col-time,
   #panel-tokens .adm-table tbody td.num { display: none !important; }
+
+  /* 回收站：手机只留「标题 + 剩余天数 + 操作」。
+     剩余天数必须留 —— 它决定了用户要不要现在处理，
+     藏在详情里等于让人错过恢复窗口。 */
+  #panel-trash .adm-table tbody td.col-kind,
+  #panel-trash .adm-table tbody td.col-time { display: none !important; }
+  #panel-trash .adm-table tbody td.col-left {
+    flex: 0 0 auto; width: auto !important;
+  }
+  #panel-trash .adm-table tbody td.col-left .adm-badge {
+    font-size: 11px; padding: 2px 7px;
+  }
 
   /* 主列吃满剩余宽度。
      必须同时重置 min-width —— 桌面规则给了 min-width:180px，

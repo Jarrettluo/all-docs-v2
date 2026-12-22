@@ -25,6 +25,12 @@ THUMB_MAX_BYTES = 512 * 1024 ** 2      # 512MB
 
 
 def _doc_ids() -> set[str]:
+    """所有文档 id —— 包含回收站里的。
+
+    为什么包含已删：回收站的意义就是「30 天内能恢复」，
+    恢复要原件还在。把它们的缓存当孤儿清掉，恢复出来就是个空壳。
+    真删除后（purge_doc）会连文件一起删，那时才不在这张表里。
+    """
     try:
         return {r["id"] for r in db.q("SELECT id FROM docs")}
     except Exception:
@@ -137,8 +143,21 @@ def run(cache_dir: str) -> dict:
 
 if __name__ == "__main__":
     # 供 systemd timer / 手工调用：python3 -m app.cachegc
+    #
+    # 顺带跑回收站的过期清理：两者都是「定期清无用数据」，
+    # 合在一个定时任务里少一个单元要维护。顺序上先清回收站 ——
+    # 它会删掉一批文件，之后再扫孤儿能一并收走。
     import json
     import sys
+
+    from . import service
+
+    try:
+        purged = service.purge_expired()
+        if purged:
+            print(f"[cachegc] 回收站过期彻底删除 {purged} 份", file=sys.stderr)
+    except Exception as e:
+        print(f"[cachegc] 回收站清理失败: {type(e).__name__}: {e}", file=sys.stderr)
 
     base = os.environ.get("VAULT_CACHE", "/home/ubuntu/all-docs-v2/cache")
     rep = run(base)

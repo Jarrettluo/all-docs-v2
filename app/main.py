@@ -163,10 +163,17 @@ def _required_perm(method: str, path: str) -> str | None:
     if path == "/api/bulk":
         return None
 
-    # 删除文档 / 删除合集：需要 delete
-    if m == "DELETE":
-        if path.startswith("/api/doc/") or path.startswith("/api/collections"):
-            return "delete"
+    # 删除走「归属优先」而不是全局权限位。
+    #
+    # 原来的规则是「有 delete 权限 = 能删文档」，且 delete 只给管理员，
+    # 结果普通用户连自己刚传错的文件都删不掉 —— 回收站对他们等于不存在。
+    # 主流文档系统都是「自己的东西自己管，删别人的才要特权」。
+    #
+    # 所以这里不再拦 DELETE /api/doc|collections，
+    # 由 handler 里的 _own_doc / _own_collection 判断：
+    # 本人的文档放行，别人的要求 delete 权限。
+    #
+    # 回收站的恢复/彻底删除同理（都在 handler 里判归属）。
 
     return None
 
@@ -554,6 +561,9 @@ def admin_docs(request: Request, q: str = "", kind: str = "", family: str = "",
         where.append("(d.title ILIKE %s OR d.family ILIKE %s OR d.doc_no ILIKE %s)")
         like = f"%{q}%"; args.extend([like, like, like])
 
+    # 默认只看存活文档；回收站的内容在 /api/trash 里单独管理
+    where.append(f"COALESCE(d.deleted_at,'')=''")
+
     cond = (" WHERE " + " AND ".join(where)) if where else ""
     order = {"new": "d.created_at DESC", "old": "d.created_at ASC",
              "title": "d.title ASC", "size": "d.size DESC",
@@ -576,9 +586,11 @@ def admin_docs(request: Request, q: str = "", kind: str = "", family: str = "",
     return out({"items": items, "total": int(total["c"]),
                 "limit": limit, "offset": offset,
                 "kinds": [{"key": r["kind"], "count": r["c"]} for r in
-                          db.q("SELECT kind, COUNT(*) c FROM docs GROUP BY kind ORDER BY c DESC")],
+                          db.q(f"SELECT kind, COUNT(*) c FROM docs WHERE {db.ALIVE} "
+                               "GROUP BY kind ORDER BY c DESC")],
                 "statuses": [{"key": r["status"] or "", "count": r["c"]} for r in
-                             db.q("SELECT status, COUNT(*) c FROM docs GROUP BY status ORDER BY c DESC")]})
+                             db.q(f"SELECT status, COUNT(*) c FROM docs WHERE {db.ALIVE} "
+                                  "GROUP BY status ORDER BY c DESC")]})
 
 
 @app.post("/api/admin/doc/{doc_id}/patch")
@@ -684,19 +696,22 @@ def admin_stats(request: Request):
     _require(request, "manage")
 
     base = db.stats()
-    by_kind = db.q("SELECT kind, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
-                   "GROUP BY kind ORDER BY c DESC")
-    by_status = db.q("SELECT COALESCE(NULLIF(status,''),'unknown') s, COUNT(*) c FROM docs "
-                     "GROUP BY 1 ORDER BY c DESC")
-    fams = db.q("SELECT family, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
-                "WHERE family<>'' GROUP BY family ORDER BY c DESC LIMIT 20")
-    top_docs = db.q("SELECT id, title, size, kind, page_count FROM docs "
-                    "ORDER BY size DESC LIMIT 10")
-    by_month = db.q("SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
-                    "WHERE created_at<>'' GROUP BY 1 ORDER BY 1 DESC LIMIT 12")
-    ocr_cnt = db.q1("SELECT COUNT(*) c FROM docs WHERE COALESCE(ocr,0)=1") or {"c": 0}
-    failed = db.q("SELECT id, title, error FROM docs WHERE status='failed' "
+    # 统计一律排除回收站：那里是「待删」的东西，不该混进容量与份数
+    A = db.ALIVE
+    by_kind = db.q(f"SELECT kind, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
+                   f"WHERE {A} GROUP BY kind ORDER BY c DESC")
+    by_status = db.q(f"SELECT COALESCE(NULLIF(status,''),'unknown') s, COUNT(*) c FROM docs "
+                     f"WHERE {A} GROUP BY 1 ORDER BY c DESC")
+    fams = db.q(f"SELECT family, COUNT(*) c, COALESCE(SUM(size),0) b FROM docs "
+                f"WHERE family<>'' AND {A} GROUP BY family ORDER BY c DESC LIMIT 20")
+    top_docs = db.q(f"SELECT id, title, size, kind, page_count FROM docs "
+                    f"WHERE {A} ORDER BY size DESC LIMIT 10")
+    by_month = db.q(f"SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
+                    f"WHERE created_at<>'' AND {A} GROUP BY 1 ORDER BY 1 DESC LIMIT 12")
+    ocr_cnt = db.q1(f"SELECT COUNT(*) c FROM docs WHERE COALESCE(ocr,0)=1 AND {A}") or {"c": 0}
+    failed = db.q(f"SELECT id, title, error FROM docs WHERE status='failed' AND {A} "
                   "ORDER BY updated_at DESC LIMIT 10")
+    trash_cnt = db.q1("SELECT COUNT(*) c FROM docs WHERE COALESCE(deleted_at,'')<>''") or {"c": 0}
     users_cnt = db.q1("SELECT COUNT(*) c FROM users") or {"c": 0}
     users_active = db.q1("SELECT COUNT(*) c FROM users WHERE enabled=1") or {"c": 0}
     shares_cnt = db.q1("SELECT COUNT(*) c FROM shares") or {"c": 0}
@@ -864,6 +879,8 @@ def list_docs(kind: str = "", family: str = "", batch: str = "", year: str = "",
         args.append(month)
     if unfiled:
         where.append("(family='' OR family IS NULL)")
+    # 回收站里的文档不该出现在书架
+    where.append(f"COALESCE(deleted_at,'')=''")
     sql = "SELECT * FROM docs"
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -902,8 +919,9 @@ def doc_detail(doc_id: str, request: Request):
     d["progress"] = dict(prog) if prog else {"page": 1, "pct": 0, "scroll": 0}
     d["collections"] = [c["id"] for c in db.q(
         "SELECT collection_id id FROM collection_docs WHERE doc_id=?", (doc_id,))]
-    sibs = db.q("SELECT id, title, kind, created_at FROM docs WHERE family=? AND id<>? "
-                "ORDER BY created_at, title", (d.get("family", ""), doc_id)) if d.get("family") else []
+    sibs = db.q(f"SELECT id, title, kind, created_at FROM docs WHERE family=? AND id<>? "
+                f"AND {db.ALIVE} ORDER BY created_at, title",
+                (d.get("family", ""), doc_id)) if d.get("family") else []
     d["siblings"] = [dict(s) for s in sibs]
     # HTML 原件交给 iframe 渲染，给它签一个短期凭证
     if (row.get("ext") or "").lower() in ("html", "htm"):
@@ -919,16 +937,80 @@ def doc_detail(doc_id: str, request: Request):
 
 @app.delete("/api/doc/{doc_id}")
 def doc_delete(doc_id: str, request: Request):
-    me_row = _require(request, "delete")
+    """删除（移入回收站）。
+
+    自己的文档直接放行；删别人的需要 delete 权限。
+    只要求登录 + 归属，不要求全局 delete —— 否则普通用户
+    连自己传错的文件都删不掉，回收站失去意义。
+    """
+    me_row = _require(request, "view")
     row = db.doc_by_id(doc_id)
-    if row:
-        _own_doc(row, me_row)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row, perm="delete")
     ok = service.delete_doc(doc_id)
     if ok and row:
         audit.log(audit.DELETE, user_row=me_row, target_type="doc", target_id=doc_id,
                   target_name=row.get("title") or "", ip=_client_ip(request),
-                  detail=f"大小 {row.get('size') or 0} 字节")
-    return out({"deleted": ok})
+                  detail=f"移入回收站（{service.TRASH_KEEP_DAYS} 天内可恢复）"
+                         f" 大小 {row.get('size') or 0} 字节")
+    return out({"deleted": ok, "trash": True,
+                "keep_days": service.TRASH_KEEP_DAYS})
+
+
+# ---------------- 回收站 ----------------
+
+@app.get("/api/trash")
+def trash(request: Request, limit: int = 100, offset: int = 0):
+    """回收站列表。
+
+    普通用户只能看自己删的，管理员看全部 —— 与文档归属规则一致。
+    """
+    me_row = _current_user(request) or {}
+    if not users.has_perm(me_row, "view"):
+        raise HTTPException(403, "需要「查看」权限")
+    # 不再要求 delete 权限：回收站是「自己删的东西」，
+    # 能不能删由归属决定（见 doc_delete），不是由权限位决定。
+    owner = "" if users.has_perm(me_row, "manage") else (me_row.get("id") or "")
+    return out(service.trash_list(limit=min(limit, 500), offset=offset, owner_id=owner))
+
+
+@app.post("/api/trash/{doc_id}/restore")
+def trash_restore(doc_id: str, request: Request):
+    """从回收站恢复。"""
+    me_row = _require(request, "view")
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row, perm="delete")
+    ok = service.restore_doc(doc_id)
+    if ok:
+        audit.log(audit.UPDATE, user_row=me_row, target_type="doc", target_id=doc_id,
+                  target_name=row.get("title") or "", ip=_client_ip(request),
+                  detail="从回收站恢复")
+    return out({"restored": ok})
+
+
+@app.delete("/api/trash/{doc_id}")
+def trash_purge(doc_id: str, request: Request):
+    """彻底删除（不可恢复）。
+
+    只允许删回收站里的 —— 直接调这个接口删活文档必须失败，
+    否则一次误调就把正常文档抹了。
+    """
+    me_row = _require(request, "view")
+    row = db.doc_by_id(doc_id, include_deleted=True)
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    _own_doc(row, me_row, perm="delete")
+    if not (row.get("deleted_at") or ""):
+        raise HTTPException(400, "文档不在回收站，请先删除")
+    ok = service.purge_doc(doc_id)
+    if ok:
+        audit.log(audit.DELETE, user_row=me_row, target_type="doc", target_id=doc_id,
+                  target_name=row.get("title") or "", ip=_client_ip(request),
+                  detail="彻底删除（不可恢复）")
+    return out({"purged": ok})
 
 
 @app.post("/api/doc/{doc_id}/update")
@@ -1306,10 +1388,11 @@ SERIES_MIN_MONTHS = 3
 def home(request: Request):
     st = db.stats()
     recent = [db.row_to_doc(r) for r in
-              db.q("SELECT * FROM docs ORDER BY created_at DESC LIMIT 12")]
-    rows = db.q("SELECT family, COUNT(*) c, MAX(created_at) latest, "
-                "COUNT(DISTINCT substring(created_at,1,7)) nm "
-                "FROM docs WHERE family<>'' GROUP BY family")
+              db.q(f"SELECT * FROM docs WHERE {db.ALIVE} "
+                   "ORDER BY created_at DESC LIMIT 12")]
+    rows = db.q(f"SELECT family, COUNT(*) c, MAX(created_at) latest, "
+                f"COUNT(DISTINCT substring(created_at,1,7)) nm "
+                f"FROM docs WHERE family<>'' AND {db.ALIVE} GROUP BY family")
     fams = [{"key": r["family"], "count": r["c"], "latest": r["latest"] or "",
              "nm": r["nm"] or 0} for r in rows]
     # 排序分两档，避免「份数多但一段时间没更新」的主力专题被挤下书架：
@@ -1335,12 +1418,14 @@ def home(request: Request):
             # 日报类专题：给出各月份份数，前端默认只展开最近一个月
             f["series"] = True
             f["months"] = [{"key": r["m"], "count": r["c"]} for r in db.q(
-                "SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
-                "WHERE family=? GROUP BY 1 ORDER BY 1 DESC LIMIT 24", (f["key"],))]
+                f"SELECT substring(created_at,1,7) m, COUNT(*) c FROM docs "
+                f"WHERE family=? AND {db.ALIVE} GROUP BY 1 ORDER BY 1 DESC LIMIT 24",
+                (f["key"],))]
         f.pop("nm", None)
         f.pop("latest", None)
     # 未归专题的文档也要在书架出现（之前 family<>'' 把它们全过滤掉了）
-    orphan = db.q1("SELECT COUNT(*) c FROM docs WHERE family='' OR family IS NULL")
+    orphan = db.q1(
+        f"SELECT COUNT(*) c FROM docs WHERE (family='' OR family IS NULL) AND {db.ALIVE}")
     if orphan and orphan["c"]:
         fam.append({"key": "", "count": orphan["c"], "orphan": True})
     # 最近阅读必须按用户过滤。
@@ -1374,7 +1459,8 @@ def collections(request: Request):
         d = dict(r)
         d["docs"] = [db.row_to_doc(x) for x in db.q(
             "SELECT d.* FROM docs d JOIN collection_docs cd ON cd.doc_id=d.id "
-            "WHERE cd.collection_id=? ORDER BY cd.seq, d.created_at", (r["id"],))]
+            f"WHERE cd.collection_id=? AND {db.ALIVE} "
+            "ORDER BY cd.seq, d.created_at", (r["id"],))]
         items.append(d)
     return out({"items": items})
 
@@ -1390,20 +1476,28 @@ def collection_create(request: Request, payload: dict = Body(...)):
 
 
 @app.post("/api/collections/{cid}/docs")
-def _own_doc(row: dict, me_row: dict) -> None:
-    """文档归属校验：只能改/删/分享自己上传的（管理员除外）。
+def _own_doc(row: dict, me_row: dict, *, perm: str = "") -> None:
+    """文档归属校验：自己的随便管，别人的要特权。
 
-    为什么要有：权限位是全局的（有 delete 权限 = 能删所有文档）。
-    团队库里读共享是对的，但「删别人的东西」不该只靠权限位。
-    没有 owner_id 的老文档（v1 迁移来的）视为公共，管理员之外
-    普通用户也能操作 —— 否则这批文档谁也管不了。
+    两档判断：
+      · 是本人上传的 → 放行（不需要任何额外权限位）
+      · 不是本人的 → 要求 manage（改元数据/分享）或 perm 指定的权限
+
+    为什么这样分：权限位是全局的（有 delete = 能删所有文档），
+    但普通用户删不掉自己刚传错的文件显然不合理 —— 回收站正是
+    为「手滑」设计的，如果删除本身要管理员权限，回收站就没意义了。
+
+    没有 owner_id 的老文档（v1 迁移来的）视为公共：
+    有对应权限位的人都能操作，否则这批文档谁也管不了。
     """
     owner = (row.get("owner_id") or "").strip()
     if not owner:
         return                      # 无归属 = 公共文档，放行
     if owner == (me_row.get("id") or ""):
-        return
+        return                      # 自己的东西自己管
     if users.has_perm(me_row, "manage"):
+        return
+    if perm and users.has_perm(me_row, perm):
         return
     raise HTTPException(403, "只能操作自己上传的文档")
 
@@ -1462,9 +1556,23 @@ def bulk(request: Request, payload: dict = Body(...)):
     # 所以它放行了整个端点。这里必须再查一次，否则只有 upload 权限的
     # 用户也能通过 action=delete 删库 —— 这是真实的越权。
     if action == "delete":
-        _require(request, "delete")
+        # 逐份校验归属：自己的直接删，别人的要 delete 权限。
+        # 不能整体判一次 —— 一批里可能既有自己的也有别人的。
+        me_row = _require(request, "view")
+        can_del_others = users.has_perm(me_row, "delete")
+        denied = []
         for i in ids:
+            row = db.doc_by_id(i)
+            if not row:
+                continue
+            owner = (row.get("owner_id") or "").strip()
+            mine = (not owner) or owner == (me_row.get("id") or "")
+            if not mine and not can_del_others and not users.has_perm(me_row, "manage"):
+                denied.append(row.get("title") or i)
+                continue
             service.delete_doc(i)
+        if denied:
+            return out({"done": len(ids) - len(denied), "denied": denied})
         return out({"done": len(ids)})
 
     # 其余动作都是「改元数据 / 加合集」，属于上传权限范畴
@@ -1483,11 +1591,13 @@ def bulk(request: Request, payload: dict = Body(...)):
     field = {"family": "family", "batch": "batch"}.get(action)
     for i in ids:
         if field:
-            db.ex(f"UPDATE docs SET {field}=?, updated_at=? WHERE id=?", (val, db.now(), i))
+            # 回收站里的文档不该被批量改属性（改了也是白改，恢复后还带着）
+            db.ex(f"UPDATE docs SET {field}=?, updated_at=? WHERE id=? AND {db.ALIVE}",
+                  (val, db.now(), i))
         else:
             # 标签是追加合并，不是覆盖
             new_tags = [t.strip() for t in re.split(r"[,，;；]", str(val)) if t.strip()]
-            row = db.q1("SELECT tags FROM docs WHERE id=?", (i,))
+            row = db.q1(f"SELECT tags FROM docs WHERE id=? AND {db.ALIVE}", (i,))
             cur = []
             if row:
                 try:

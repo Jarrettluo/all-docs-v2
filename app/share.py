@@ -67,7 +67,8 @@ def create(doc_id: str, *, days: int = 0, password: str = "",
         family = (family or "").strip()
         if not family:
             raise ValueError("专题分享需要指定专题名")
-        members = db.q("SELECT id FROM docs WHERE family=? ORDER BY created_at", (family,))
+        members = db.q(f"SELECT id FROM docs WHERE family=? AND {db.ALIVE} "
+                       "ORDER BY created_at", (family,))
         if not members:
             raise ValueError("该专题下没有文档")
         doc_id = members[0]["id"]     # 落地页用第一份做代表
@@ -114,7 +115,8 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
     if with_title:
         if d["scope"] == "family":
             d["title"] = f"专题：{d['family']}"
-            cnt = db.q1("SELECT COUNT(*) c FROM docs WHERE family=?", (d["family"],))
+            cnt = db.q1(f"SELECT COUNT(*) c FROM docs WHERE family=? AND {db.ALIVE}",
+                        (d["family"],))
             d["doc_count"] = int(cnt["c"]) if cnt else 0
         else:
             d["title"] = r.get("title") or "（已删除）"
@@ -132,7 +134,8 @@ def members_of(row: dict) -> list[dict]:
         fam = row.get("family") or ""
         if not fam:
             return []
-        rows = db.q("SELECT * FROM docs WHERE family=? ORDER BY created_at, title", (fam,))
+        rows = db.q(f"SELECT * FROM docs WHERE family=? AND {db.ALIVE} "
+                    "ORDER BY created_at, title", (fam,))
         return [db.row_to_doc(dict(x)) for x in rows]
     d = db.doc_by_id(row["doc_id"])
     return [db.row_to_doc(d)] if d else []
@@ -205,6 +208,8 @@ def check_access(token: str, password: str = "") -> tuple[dict | None, str]:
     row = get_by_token(token)
     if not row:
         return None, "链接不存在或已失效"
+    if int(row.get("revoked") or 0) == 1:
+        return None, "链接已失效"
     if is_expired(row):
         return None, "链接已过期"
     if row["max_downloads"] and row["downloads"] >= row["max_downloads"]:
