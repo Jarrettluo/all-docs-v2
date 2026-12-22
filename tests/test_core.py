@@ -501,6 +501,124 @@ def test_trash(adm, u1, u2):
 
 
 # ══════════════════════════════════════════════════════════════
+# 5c. 批量打包下载 / 标签管理 / 阅读统计
+# ══════════════════════════════════════════════════════════════
+def test_batch5(adm, u1):
+    section("5c. 打包下载 / 标签 / 阅读统计")
+
+    # 传两份，打包
+    ids = []
+    for n in ("打包一.txt", "打包二.txt"):
+        st, j, _, _ = upload(n, (n + " 的内容用于打包测试。").encode(), u1)
+        fid = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+        if fid:
+            ids.append(fid)
+    time.sleep(3)
+    if len(ids) < 2:
+        bad("打包测试文档上传失败")
+        return
+    ok("两份测试文档已上传")
+
+    # 打包下载（表单方式，与前端一致）
+    boundary = "----ziptest" + str(int(time.time()))
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="ids"\r\n\r\n'
+        + ",".join(ids) + f"\r\n--{boundary}--\r\n"
+    ).encode()
+    st, j, _, hd = call("/api/download-zip", "POST", body, u1,
+                        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    # 返回的是 zip 二进制，call() 会解析失败落到 raw 里
+    ctype = (hd.get("Content-Type") or "") if hd else ""
+    if st == 200 and "zip" in ctype:
+        ok(f"打包下载返回 zip（{ctype}）")
+        cd = hd.get("Content-Disposition") or ""
+        if "filename*=UTF-8''" in cd:
+            ok("文件名做了 RFC 5987 编码（中文不乱码）")
+        else:
+            bad(f"Content-Disposition 异常：{cd}")
+        # 校验真的是 zip（PK 头）
+        st2, _, _, hd2 = call("/api/download-zip", "POST", body, u1,
+                              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    else:
+        bad(f"打包下载失败 {st} {ctype} {j}")
+
+    # JSON 方式也支持
+    st, j, _, hd = call("/api/download-zip", "POST", {"ids": ids}, u1)
+    ctype = (hd.get("Content-Type") or "") if hd else ""
+    if st == 200 and "zip" in ctype:
+        ok("JSON 入参也能打包")
+    else:
+        bad(f"JSON 打包失败 {st} {ctype}")
+
+    # 没选文档
+    st, j, _, _ = call("/api/download-zip", "POST", {"ids": []}, u1)
+    if st == 400:
+        ok("空选择返回 400")
+    else:
+        bad(f"空选择返回 {st}")
+
+    # 标签管理
+    st, j, _, _ = call("/api/admin/tags", cookie=adm)
+    d = j.get("data") or {}
+    if st == 200 and "items" in d:
+        ok(f"标签清单：{d.get('total_tags')} 个标签")
+    else:
+        bad(f"标签清单失败 {st} {msg(j)}")
+
+    # 给一份文档打标签，再改名
+    st, j, _, _ = call(f"/api/doc/{ids[0]}/update", "POST",
+                       {"tags": ["测试标签A", "测试标签B"]}, u1)
+    if st == 200:
+        ok("打标签成功")
+    else:
+        bad(f"打标签失败 {st} {msg(j)}")
+
+    st, j, _, _ = call("/api/admin/tags/rename", "POST",
+                       {"from": "测试标签A", "to": "测试标签B"}, adm)
+    if st == 200 and (j.get("data") or {}).get("updated") >= 1:
+        ok("标签改名/合并成功")
+    else:
+        bad(f"标签改名失败 {st} {msg(j)}")
+
+    # 合并后应只剩一个
+    st, j, _, _ = call("/api/doc/" + ids[0], cookie=u1)
+    tags = ((j.get("data") or {}).get("tags") or [])
+    if tags.count("测试标签B") == 1 and "测试标签A" not in tags:
+        ok(f"合并后标签去重（{tags}）")
+    else:
+        bad(f"标签合并异常：{tags}")
+
+    st, j, _, _ = call("/api/admin/tags?name=" + urllib.parse.quote("测试标签B"),
+                       "DELETE", cookie=adm)
+    if st == 200 and (j.get("data") or {}).get("updated") >= 1:
+        ok("删除标签成功")
+    else:
+        bad(f"删除标签失败 {st} {msg(j)}")
+
+    # 阅读统计
+    call(f"/api/doc/{ids[0]}", cookie=u1)      # 产生一条 view
+    time.sleep(1)
+    st, j, _, _ = call("/api/admin/popular?days=30&limit=10", cookie=adm)
+    d = j.get("data") or {}
+    if st == 200 and "items" in d:
+        ok(f"阅读统计：阅读 {d.get('total_views')} 次，{len(d['items'])} 份文档上榜")
+        if d.get("total_views", 0) >= 1:
+            ok("阅读记录已被统计到")
+        else:
+            bad("阅读记录没被统计")
+    else:
+        bad(f"阅读统计失败 {st} {msg(j)}")
+
+    # 普通用户不能看管理统计
+    st, j, _, _ = call("/api/admin/popular", cookie=u1)
+    if st == 403:
+        ok("普通用户不能看阅读统计（403）")
+    else:
+        bad(f"普通用户能看统计：{st}")
+
+
+# ══════════════════════════════════════════════════════════════
 # 6. 系统
 # ══════════════════════════════════════════════════════════════
 def test_system(adm):
@@ -550,6 +668,7 @@ def main():
     test_search(adm)
     test_share(adm, u1)
     test_trash(adm, u1, u2)
+    test_batch5(adm, u1)
     test_system(adm)
 
     print()

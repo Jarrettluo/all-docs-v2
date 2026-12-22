@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.parse
+import zipfile
 from typing import Optional
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -690,6 +693,151 @@ async def admin_audit_purge(request: Request):
 
 # ---------------- 系统管理：统计 ----------------
 
+@app.get("/api/admin/tags")
+def admin_tags(request: Request):
+    """标签清单（带份数）。
+
+    标签是自动从标题猜出来的（_guess_tags），攒久了会有一堆
+    近义词和错字，需要人工整理 —— 但没有管理入口就只能一个个
+    文档去改，很不现实。
+    """
+    _require(request, "manage")
+    counts: dict[str, int] = {}
+    rows = db.q(f"SELECT tags FROM docs WHERE tags<>'[]' AND {db.ALIVE}")
+    for r in rows:
+        try:
+            for t in json.loads(r["tags"] or "[]"):
+                t = str(t).strip()
+                if t:
+                    counts[t] = counts.get(t, 0) + 1
+        except Exception:
+            pass
+    items = sorted(({"name": k, "count": v} for k, v in counts.items()),
+                   key=lambda x: (-x["count"], x["name"]))
+    return out({"items": items, "total_tags": len(items),
+                "tagged_docs": len(rows)})
+
+
+@app.post("/api/admin/tags/rename")
+def admin_tag_rename(request: Request, payload: dict = Body(...)):
+    """重命名标签（全库生效）。合并近义词也用它：改成已存在的名字即可。"""
+    me_row = _require(request, "manage")
+    old = str(payload.get("from") or "").strip()
+    new = str(payload.get("to") or "").strip()[:24]
+    if not old or not new:
+        raise HTTPException(400, "参数缺失")
+    if old == new:
+        return out({"updated": 0})
+
+    n = 0
+    rows = db.q(f"SELECT id, tags FROM docs WHERE tags LIKE ? AND {db.ALIVE}",
+                (f'%"{old}"%',))
+    for r in rows:
+        try:
+            tags = json.loads(r["tags"] or "[]")
+        except Exception:
+            continue
+        if old not in tags:
+            continue
+        # 去重：改名后可能与已有标签重复（合并场景）
+        merged = list(dict.fromkeys([(new if t == old else t) for t in tags]))
+        db.ex("UPDATE docs SET tags=?, updated_at=? WHERE id=?",
+              (json.dumps(merged, ensure_ascii=False), db.now(), r["id"]))
+        n += 1
+
+    audit.log(audit.UPDATE, user_row=me_row, target_type="tag", target_id=old,
+              target_name=new, ip=_client_ip(request),
+              detail=f"重命名标签 {old} → {new}，影响 {n} 份文档")
+    return out({"updated": n})
+
+
+@app.delete("/api/admin/tags")
+def admin_tag_delete(request: Request, name: str = Query("")):
+    """删除标签（从所有文档上摘掉，不影响文档本身）。"""
+    me_row = _require(request, "manage")
+    name = (name or "").strip()
+    if not name:
+        raise HTTPException(400, "参数缺失")
+
+    n = 0
+    rows = db.q(f"SELECT id, tags FROM docs WHERE tags LIKE ? AND {db.ALIVE}",
+                (f'%"{name}"%',))
+    for r in rows:
+        try:
+            tags = json.loads(r["tags"] or "[]")
+        except Exception:
+            continue
+        if name not in tags:
+            continue
+        left = [t for t in tags if t != name]
+        db.ex("UPDATE docs SET tags=?, updated_at=? WHERE id=?",
+              (json.dumps(left, ensure_ascii=False), db.now(), r["id"]))
+        n += 1
+
+    audit.log(audit.UPDATE, user_row=me_row, target_type="tag", target_id=name,
+              target_name=name, ip=_client_ip(request),
+              detail=f"删除标签，从 {n} 份文档上摘除")
+    return out({"updated": n})
+
+
+@app.get("/api/admin/popular")
+def admin_popular(request: Request, days: int = 30, limit: int = 20):
+    """阅读统计：最常被看/下载的文档。
+
+    数据来自 audit_logs（view + download），不用另建计数表 ——
+    审计已经记了每次访问，聚合一下就有，还能按时间段看。
+    代价是查得慢一点，但有 idx_audit_action / idx_audit_time，
+    几十万条也就是几十毫秒。
+    """
+    _require(request, "manage")
+    days = max(1, min(int(days or 30), 365))
+    limit = max(1, min(int(limit or 20), 100))
+
+    # 排序必须包一层子查询：PostgreSQL 不允许在 ORDER BY 的表达式里
+    # 引用 SELECT 别名（`ORDER BY views + downloads*2` 会报
+    # column "views" does not exist），别名只能单独引用。
+    rows = db.q(
+        "SELECT * FROM ("
+        "  SELECT a.target_id AS doc_id, "
+        "         COUNT(*) FILTER (WHERE a.action='view') AS views, "
+        "         COUNT(*) FILTER (WHERE a.action='download') AS downloads, "
+        "         MAX(a.created_at) AS last_at "
+        "  FROM audit_logs a "
+        "  WHERE a.action IN ('view','download') AND a.target_id <> '' "
+        "    AND a.created_at > now() - (%s || ' days')::interval "
+        "  GROUP BY a.target_id"
+        ") t ORDER BY (t.views + t.downloads * 2) DESC LIMIT %s",
+        (str(days), limit))
+
+    # 补上标题：审计里没存（怕改名后不一致），实时查
+    out_items = []
+    for r in rows:
+        d = db.q1(f"SELECT id, title, kind, family FROM docs WHERE id=? AND {db.ALIVE}",
+                  (r["doc_id"],))
+        if not d:
+            continue          # 已删除的文档不统计
+        out_items.append({
+            "id": d["id"], "title": d["title"], "kind": d["kind"],
+            "family": d.get("family") or "",
+            "views": int(r["views"] or 0),
+            "downloads": int(r["downloads"] or 0),
+            "last_at": str(r["last_at"] or ""),
+        })
+
+    # 总览：这段时间的阅读/下载总量与活跃用户数
+    tot = db.q1(
+        "SELECT COUNT(*) FILTER (WHERE action='view') v, "
+        "       COUNT(*) FILTER (WHERE action='download') d, "
+        "       COUNT(DISTINCT user_id) u "
+        "FROM audit_logs WHERE action IN ('view','download') "
+        "  AND created_at > now() - (%s || ' days')::interval", (str(days),))
+
+    return out({"items": out_items, "days": days,
+                "total_views": int((tot or {}).get("v") or 0),
+                "total_downloads": int((tot or {}).get("d") or 0),
+                "active_users": int((tot or {}).get("u") or 0)})
+
+
 @app.get("/api/admin/stats")
 def admin_stats(request: Request):
     """总览统计：文档数、专题数、占用空间、解析状态分布、存储明细。"""
@@ -1345,6 +1493,138 @@ def doc_download(doc_id: str, request: Request):
                   ua=(request.headers.get("user-agent") or "")[:200],
                   detail=f"大小 {row.get('size') or 0} 字节")
     return RedirectResponse(url, status_code=302)
+
+
+@app.post("/api/download-zip")
+async def download_zip(request: Request):
+    """批量打包下载。
+
+    为什么要服务端打包：一次选 20 份逐个点下载，浏览器会弹 20 次
+    「是否允许多文件下载」，很多浏览器默认拦截；而且用户还得自己
+    建文件夹归档。打包成一个 zip 一次搞定。
+
+    内存策略：不整个读进内存。边写 zip 边吐给响应（StreamingResponse），
+    但 zip 需要中央目录在末尾，纯流式写不出可用的 zip。
+    折中：先写到临时文件，写完再流式发送并删除。
+    这样 200MB 的包也只占磁盘不占内存。
+    """
+    _require(request, "download")
+
+    # 两种入参都支持：
+    #   · 表单（前端用隐藏 form 提交，让浏览器自己接管下载流，
+    #     大包不会整个读进 JS 内存）
+    #   · JSON（脚本/agent 调用方便）
+    ids: list[str] = []
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        raw = (payload or {}).get("ids") or []
+        ids = raw if isinstance(raw, list) else str(raw).split(",")
+    else:
+        try:
+            form = await request.form()
+        except Exception:
+            form = {}
+        ids = str((form or {}).get("ids") or "").split(",")
+
+    # 上面已经截断到 200 条 —— 一次打包太多会长时间占着临时磁盘，
+    # 也没人真的会一次下载几百份。截断比报错好：多选了就打包前 200 份。
+    ids = [i.strip() for i in ids if i and str(i).strip()][:200]
+    if not ids:
+        raise HTTPException(400, "没有选中文档")
+
+    me_row = _current_user(request) or {}
+    ph = ",".join(["?"] * len(ids))
+    rows = db.q(f"SELECT * FROM docs WHERE id IN ({ph}) AND {db.ALIVE}", list(ids))
+    if not rows:
+        raise HTTPException(404, "没有可下载的文档")
+
+    # 文件名去重：同名文档在 zip 里会互相覆盖
+    used: dict[str, int] = {}
+    fd, tmpzip = tempfile.mkstemp(suffix=".zip", prefix="all-docs-")
+    os.close(fd)
+    try:
+        total_bytes = 0
+        with zipfile.ZipFile(tmpzip, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=1) as zf:
+            for row in rows:
+                stored = row.get("stored") or ""
+                if not stored:
+                    continue
+                try:
+                    path = service.local_path(row)
+                except Exception:
+                    continue          # 单份取不到不该让整包失败
+                if not path or not os.path.exists(path):
+                    continue
+                name = _download_name(row)
+                # 同名加 (2)(3)
+                if name in used:
+                    used[name] += 1
+                    base, dot, ext = name.rpartition(".")
+                    name = (f"{base}({used[name]}).{ext}" if dot
+                            else f"{name}({used[name]})")
+                else:
+                    used[name] = 1
+                try:
+                    zf.write(path, arcname=name)
+                    total_bytes += os.path.getsize(path)
+                except OSError:
+                    continue
+
+        if not used:
+            raise HTTPException(404, "所选文档的原件都不可用")
+
+        stamp = time.strftime("%Y%m%d-%H%M")
+        fname = f"文档打包-{stamp}.zip"
+
+        # 审计：整包算一次下载，detail 里记份数与总大小
+        if me_row:
+            audit.log(audit.DOWNLOAD, user_row=me_row, target_type="doc",
+                      target_id="", target_name=fname,
+                      ip=_client_ip(request),
+                      ua=(request.headers.get("user-agent") or "")[:200],
+                      detail=f"打包 {len(used)} 份，{total_bytes} 字节")
+
+        def stream_file():
+            try:
+                with open(tmpzip, "rb") as f:
+                    while True:
+                        chunk = f.read(1 << 20)
+                        if not chunk:
+                            break
+                        yield chunk
+            finally:
+                try:
+                    os.unlink(tmpzip)
+                except OSError:
+                    pass
+
+        size = os.path.getsize(tmpzip)
+        # 文件名含中文，必须走 RFC 5987 编码，否则 header 直接报 latin-1 错误
+        quoted = urllib.parse.quote(fname)
+        return StreamingResponse(
+            stream_file(), media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+                "Content-Length": str(size),
+                "Cache-Control": "no-store",
+            })
+    except HTTPException:
+        try:
+            os.unlink(tmpzip)
+        except OSError:
+            pass
+        raise
+    except Exception as e:
+        try:
+            os.unlink(tmpzip)
+        except OSError:
+            pass
+        raise HTTPException(500, f"打包失败：{type(e).__name__}")
 
 
 @app.get("/api/doc/{doc_id}/thumb")

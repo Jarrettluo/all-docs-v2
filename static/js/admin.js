@@ -386,7 +386,7 @@
       loaded[name] = true;
       ({ stats: loadStats, docs: loadDocs, audit: loadAudit,
          shares: loadShares, users: loadUsers, tokens: loadTokens,
-         trash: loadTrash })[name]();
+         trash: loadTrash, tags: loadTags })[name]();
     }
     if (history.replaceState) {
       history.replaceState(null, '', '#' + name);
@@ -460,6 +460,24 @@
               '<td class="num">' + (x.page_count || 0) + '</td></tr>';
           }).join('')
         : '<tr><td colspan="3" class="adm-empty">暂无数据</td></tr>';
+
+      // 阅读统计：来自 audit_logs 聚合，不另建计数表
+      api('/admin/popular?days=30&limit=10').then(function (p) {
+        $('#statPopularHint').textContent =
+          '近 30 天 · 阅读 ' + p.total_views + ' 次 / 下载 ' + p.total_downloads +
+          ' 次 / ' + p.active_users + ' 人';
+        $('#statPopular').innerHTML = p.items.length
+          ? p.items.map(function (x) {
+              return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
+                '" target="_blank" rel="noopener">' + esc(x.title) + '</a></td>' +
+                '<td class="num">' + x.views + '</td>' +
+                '<td class="num">' + x.downloads + '</td></tr>';
+            }).join('')
+          : '<tr><td colspan="3" class="adm-empty">还没有阅读记录</td></tr>';
+      }).catch(function () {
+        $('#statPopular').innerHTML =
+          '<tr><td colspan="3" class="adm-empty">统计加载失败</td></tr>';
+      });
 
       var fb = $('#statFailedBox');
       if (d.failed_docs.length) {
@@ -1241,6 +1259,63 @@
     }
   });
 
+  // ================= 标签 =================
+  var tagState = { q: '' };
+
+  function loadTags() {
+    api('/admin/tags').then(function (d) {
+      var kw = (tagState.q || '').toLowerCase();
+      var items = d.items.filter(function (x) {
+        return !kw || x.name.toLowerCase().indexOf(kw) >= 0;
+      });
+      $('#tagCount').textContent = d.total_tags
+        ? d.total_tags + ' 个标签，覆盖 ' + d.tagged_docs + ' 份文档'
+        : '还没有标签';
+
+      $('#tagRows').innerHTML = items.length ? items.map(function (x) {
+        return '<tr>' +
+          '<td class="col-title">' + esc(x.name) + '</td>' +
+          '<td class="num">' + x.count + '</td>' +
+          '<td class="col-act">' +
+            '<button class="adm-btn sm" data-trename="' + esc(x.name) + '">改名/合并</button> ' +
+            '<button class="adm-btn sm danger" data-tdel="' + esc(x.name) + '">删除</button>' +
+          '</td></tr>';
+      }).join('') : '<tr><td colspan="3" class="adm-empty">没有匹配的标签</td></tr>';
+
+      $$('#tagRows [data-trename]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var from = b.getAttribute('data-trename');
+          var to = prompt('把「' + from + '」改成：（输已存在的名字即可合并）', from);
+          if (to === null) return;
+          to = to.trim();
+          if (!to || to === from) return;
+          post('/admin/tags/rename', { from: from, to: to }).then(function (r) {
+            toast('已更新 ' + r.updated + ' 份文档');
+            loadTags();
+          }).catch(function (e) { toast(e.message); });
+        });
+      });
+      $$('#tagRows [data-tdel]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var name = b.getAttribute('data-tdel');
+          if (!confirm('从所有文档上摘掉「' + name + '」？文档本身不受影响。')) return;
+          del('/admin/tags?name=' + encodeURIComponent(name)).then(function (r) {
+            toast('已从 ' + r.updated + ' 份文档上摘除');
+            loadTags();
+          }).catch(function (e) { toast(e.message); });
+        });
+      });
+    }).catch(function (e) {
+      $('#tagRows').innerHTML =
+        '<tr><td colspan="3" class="adm-empty">' + esc(e.message) + '</td></tr>';
+    });
+  }
+
+  $('#tagQ').addEventListener('input', function () {
+    tagState.q = $('#tagQ').value.trim();
+    loadTags();
+  });
+
   // ---------------- 启动 ----------------
   function boot() {
     // 主题跟随书架页的选择
@@ -1256,7 +1331,7 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'trash'];
+      var valid = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash'];
 
       // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
       var hash = (location.hash || '').replace('#', '');

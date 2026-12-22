@@ -169,6 +169,7 @@
       '<button class="btn ghost sm" data-bulk="batch">设批次</button>' +
       '<button class="btn ghost sm" data-bulk="tags">加标签</button>' +
       '<button class="btn ghost sm" data-bulk="collection">加入合集</button>' +
+      '<button class="btn ghost sm" data-bulk="zip">打包下载</button>' +
       '<button class="btn ghost sm danger" data-bulk="delete">删除</button>' +
       '<button class="btn ghost sm" data-bulk="clear">取消</button>' +
       '</div>';
@@ -186,6 +187,23 @@
         return;
       }
       if (!ids.length) return;
+      if (act === 'zip') {
+        // 不走 fetch + blob：大包（几百 MB）会把整个 zip 读进内存。
+        // 用隐藏表单 POST，浏览器自己接管下载流，边下边落盘。
+        if (!ids.length) return;
+        var f = document.createElement('form');
+        f.method = 'POST';
+        f.action = PREFIX + '/api/download-zip';
+        f.style.display = 'none';
+        var inp = document.createElement('input');
+        inp.type = 'hidden'; inp.name = 'ids'; inp.value = ids.join(',');
+        f.appendChild(inp);
+        document.body.appendChild(f);
+        f.submit();
+        setTimeout(function () { f.remove(); }, 1000);
+        toast('正在打包 ' + ids.length + ' 份…');
+        return;
+      }
       if (act === 'delete') {
         // 说明「进回收站、可恢复」—— 不写的话用户以为删了就没了，不敢用；
         // 写清楚之后误删也能自己找回，不用来找管理员恢复备份。
