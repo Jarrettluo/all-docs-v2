@@ -186,10 +186,14 @@
         if (saved[k] !== undefined) target[k] = saved[k];
       });
       if (saved.offset !== undefined) target.offset = saved.offset;
-      // 控件值要在 DOM ready 后写
+      // 控件值要在 DOM ready 后写。
+      // 文本输入框只在「它还是空的」时才写 —— 否则会把用户已经敲进去的
+      // 内容覆盖掉（applySavedState 在 boot 时也会跑一遍）。
       Object.keys(FILTER_MAP[name]).forEach(function (k) {
         var el = document.getElementById(FILTER_MAP[name][k]);
-        if (el && saved[k] !== undefined) el.value = saved[k];
+        if (!el || saved[k] === undefined) return;
+        if (el.tagName !== 'SELECT' && el.value) return;   // 用户已输入 → 不动
+        el.value = saved[k];
       });
     });
     return st;
@@ -197,15 +201,24 @@
 
   // 下拉选项是异步加载的，恢复状态时要等选项存在了再设值。
   // 调用时机：每个 load*() 里把 <option> 填完之后。
+  //
+  // 【只处理 <select>，绝不碰文本输入框】
+  // 踩过：这里原来对所有筛选控件一律 el.value = saved[k]。
+  // 而 saveState() 只在「切分页」时调用，saved 里存的是离开时那一刻的值。
+  // 于是用户在审计页输入关键词 → 触发 loadAudit() → 回来执行这段
+  // → 用离开时的旧值（通常是空串）把刚输入的内容覆盖掉，字就「消失」了。
+  // 输入框的 DOM 值才是唯一真相，任何时候都不该被「恢复」逻辑改写。
   function reapplySavedSelects(name) {
     var st = readState();
     var saved = st && st.filters && st.filters[name];
     if (!saved) return;
     Object.keys(FILTER_MAP[name] || {}).forEach(function (k) {
       var el = document.getElementById(FILTER_MAP[name][k]);
-      if (el && saved[k] !== undefined && el.value !== saved[k]) {
-        el.value = saved[k];
-      }
+      if (!el) return;
+      if (el.tagName !== 'SELECT') return;      // 文本输入框跳过
+      if (saved[k] === undefined) return;
+      // 只有当前值不在可选项里（选项还没加载出来）时才需要恢复
+      if (el.value !== saved[k]) el.value = saved[k];
     });
   }
 

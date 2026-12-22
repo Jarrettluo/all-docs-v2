@@ -186,7 +186,17 @@ body.adm {
 .col-status { width: 88px; }
 .col-size { width: 82px; }
 .col-pages { width: 62px; }
-.col-time { width: 132px; }
+/* 时间列：必须是 min-width 而不是 width。
+   表格是 width:100%，列数一多浏览器会按比例压缩每列，
+   写 width:132px 会被压到 110px 左右，`2026-12-22 14:23`（16 字符）
+   在等宽 12px 下约需 100px 文本 + 24px 内边距 = 124px，于是换行/截断。
+   min-width 保证不被压，nowrap 保证不折成两行；
+   表格装不下时由 .adm-table-wrap 的 overflow:auto 横向滚动兜底。 */
+.col-time {
+  min-width: 156px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .col-ip { width: 110px; }
 .col-user { width: 110px; }
 .col-act { width: 1%; white-space: nowrap; }
