@@ -28,6 +28,10 @@ def run(c: "Client", R: "Report", ctx: dict):
     r = u2.post(f"/api/doc/{db_}/share", {"days": 7})
     tok_b = (r.data or {}).get("token", "")
 
+    # 先读一下产生阅读记录，再删 —— 这样才能验证「删了之后记录要消失」
+    u.post(f"/api/doc/{da}/progress", {"page": 1, "pct": 0.3})
+    time.sleep(0.5)
+
     # 删除 = 进回收站
     r = u.delete(f"/api/doc/{da}")
     R.eq(r.status, 200, "删除文档成功")
@@ -45,7 +49,18 @@ def run(c: "Client", R: "Report", ctx: dict):
             "已删文档检索不到")
     r = u.get("/api/home")
     R.check(da not in [x.get("id") for x in ((r.data or {}).get("recent") or [])],
-            "已删文档不在首页")
+            "已删文档不在首页最近入库")
+
+    # 回收站里的文档也不能出现在「最近阅读 / 继续阅读」里 ——
+    # 2026-12-22 佳瑞报：删掉一张图片后，首页「最近阅读」还挂着它，
+    # 点进去 404。根因是 progress 的 JOIN 只按 user_id 过滤，
+    # 没排除 deleted_at。这两处裸 SQL（/api/home 与 /api/progress）都漏了。
+    prog_ids = [x.get("doc_id") for x in ((r.data or {}).get("progress") or [])]
+    R.check(da not in prog_ids, "已删文档不在首页最近阅读", f"实际 {prog_ids}")
+
+    r = u.get("/api/progress")
+    pids = [x.get("doc_id") for x in ((r.data or {}).get("items") or [])]
+    R.check(da not in pids, "已删文档不在阅读记录列表", f"实际 {pids}")
 
     # 回收站列表 + 隔离
     r = u.get("/api/trash")

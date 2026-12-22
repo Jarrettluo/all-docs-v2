@@ -1908,9 +1908,15 @@ def save_progress(doc_id: str, request: Request, payload: dict = Body(...)):
 @app.get("/api/progress")
 def progress_list(request: Request):
     row = _current_user(request) or {}
-    rows = db.q("SELECT p.*, d.title, d.kind, d.page_count, d.family, d.thumb FROM progress p "
-                "JOIN docs d ON d.id=p.doc_id WHERE p.user_id=? "
-                "ORDER BY p.updated_at DESC LIMIT 30", (row.get("id") or "",))
+    # 必须排除回收站里的文档。
+    # 这里的 JOIN 只是取标题/页数等展示字段，但「已删文档」不该出现在
+    # 阅读记录里 —— 用户删掉一份东西之后，最不该看到的就是它还在
+    # 「我读过的」列表里，点进去还 404。
+    # 2026-12-22 佳瑞报：删了一张图片，首页「最近阅读」还挂着它。
+    rows = db.q(f"SELECT p.*, d.title, d.kind, d.page_count, d.family, d.thumb "
+                f"FROM progress p JOIN docs d ON d.id=p.doc_id "
+                f"WHERE p.user_id=? AND {db.ALIVE} "
+                f"ORDER BY p.updated_at DESC LIMIT 30", (row.get("id") or "",))
     items = []
     for r in rows:
         d = dict(r)
@@ -1981,9 +1987,11 @@ def home(request: Request):
     # 必须带 d.ext：书架上「继续阅读」那几张卡也要显示带扩展名的标题
     # （display_title 由 ext 算出，漏了它就只能回落到不带后缀的 title，
     #  导致同一排里有的卡片有 .md、有的没有 —— 2026-12-22 实测踩到）
+    # 同样必须排除回收站（见 /api/progress 处的说明）
     prog = db.q("SELECT p.doc_id, p.page, p.pct, d.title, d.ext, d.kind, "
                 "d.page_count, d.thumb "
-                "FROM progress p JOIN docs d ON d.id=p.doc_id WHERE p.user_id=? "
+                "FROM progress p JOIN docs d ON d.id=p.doc_id "
+                f"WHERE p.user_id=? AND {db.ALIVE} "
                 "ORDER BY p.updated_at DESC LIMIT 6", (me_row.get("id") or "",))
     # 这条走的是裸 SQL，没经过 row_to_doc，display_title 要自己补
     for _r in prog:
