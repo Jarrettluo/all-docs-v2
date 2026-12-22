@@ -162,16 +162,18 @@
 
     <!-- 我的：子页（/me/docs、/me/shares、/me/reading、/me/account） -->
     <section id="viewMeSub" class="view" hidden>
-      <div class="topic-head">
-        <button class="topic-back" id="btnMeBack" title="返回我的" aria-label="返回我的">
-          <svg width="17" height="17" aria-hidden="true"><use href="#i-back"/></svg>
-        </button>
-      </div>
-      <div class="page-head topic-titlebar">
+      <div class="page-head">
         <h1 id="meSubTitle">我的</h1>
         <span class="page-meta" id="meSubMeta"></span>
         <div class="head-tools">
           <button class="btn ghost sm" id="btnClaimOrphan" hidden>认领存量文档</button>
+          <!-- 返回放在右侧、带「返回」文字，与系统管理页同款。
+               原来是个浮在标题上方的圆箭头（专题页那种），手机上
+               离标题很近、又单独占一行，很难点也难看懂。 -->
+          <a class="me-back" id="btnMeBack" href="__PREFIX__/me" title="返回我的">
+            <svg width="15" height="15" aria-hidden="true"><use href="#i-back"/></svg>
+            <span>返回</span>
+          </a>
         </div>
       </div>
       <div id="meBody"></div>

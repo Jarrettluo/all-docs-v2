@@ -1945,7 +1945,12 @@ body.slim-side .side-all { display: none; }
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px; padding: 0 0 22px; border-bottom: 1px solid var(--line);
 }
-.me-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.me-stat {
+  /* 等宽列 + 左对齐文字时，每列右侧空一大截，整体看着像挤在左边。
+     居中后四个数字在四列里平均落位，才真的是「均分」。 */
+  display: flex; flex-direction: column; align-items: center;
+  gap: 2px; min-width: 0; text-align: center;
+}
 .ms-n {
   font-family: var(--serif); font-size: 24px; font-weight: 700;
   line-height: 1.2; letter-spacing: .01em;
@@ -1987,10 +1992,21 @@ body.slim-side .side-all { display: none; }
 .me-row-danger:hover { color: var(--cinnabar); }
 
 /* ---------- 子页内容 ---------- */
-/* 子页标题区沿用专题页的 .topic-head / .topic-titlebar 样式，不再重复定义 */
-#viewMeSub .topic-head { padding-top: 28px; }
-#viewMeSub .topic-titlebar h1 { font-size: 26px; }
+#viewMeSub .page-head h1 { font-size: 26px; }
 #meBody { padding-top: 4px; }
+
+/* 子页返回：放在标题行右侧，样式与系统管理页的「返回」一致。
+   原来是浮在标题上方的圆箭头（专题页那种）——
+   手机上单独占一行、离标题近，既难点也难懂。 */
+.me-back {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12.5px; color: var(--ink-3); text-decoration: none;
+  border: 1px solid var(--line-2); border-radius: 7px;
+  padding: 5px 11px; white-space: nowrap; flex: 0 0 auto;
+  background: var(--card);
+  transition: color .15s, border-color .15s;
+}
+.me-back:hover { color: var(--cinnabar); border-color: var(--cinnabar); }
 
 /* 账号设置页：信息卡 + 密码表单
    信息原来是裸的 dl（标签灰、值黑、行距紧），看着像调试输出；
@@ -2024,7 +2040,9 @@ body.slim-side .side-all { display: none; }
   .ms-n { font-size: 20px; }
   .ms-l { font-size: 11px; }
   .me-row { padding: 15px 2px; min-height: 48px; font-size: 14px; }
-  #viewMeSub .topic-titlebar h1 { font-size: 22px; }
+  #viewMeSub .page-head h1 { font-size: 22px; }
+  /* 手机上返回是主要出口，触摸目标撑到 36px */
+  .me-back { min-height: 36px; padding: 0 13px; font-size: 13px; }
   .acct-facts { padding: 14px 15px; gap: 9px 13px; }
   .acct-pw { padding: 15px; }
 }

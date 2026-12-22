@@ -1700,7 +1700,6 @@
     document.title = conf.title + ' · 全文档';
     $('#meSubTitle').textContent = conf.title;
     $('#meSubMeta').textContent = '';
-    $('#btnMeBack').setAttribute('href', PREFIX + '/me');
     $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
     return conf.render();
   }
@@ -2767,10 +2766,6 @@
     });
     var claimBtn = $('#btnClaimOrphan');
     if (claimBtn) claimBtn.addEventListener('click', doClaimOrphans);
-    var meBack = $('#btnMeBack');
-    if (meBack) meBack.addEventListener('click', function () {
-      location.href = PREFIX + '/me';
-    });
 
     var modeSeg = $('#modeSeg');
     if (modeSeg) modeSeg.addEventListener('click', function (e) {
