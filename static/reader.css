@@ -635,7 +635,8 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
     box-shadow: 12px 0 40px -12px rgba(20,16,8,.3); background: var(--bg); z-index: 48;
   }
   .rd-side.open { transform: none; }
-  .rd-side-close { display: grid; }
+  /* 触摸目标：26px 太小，拇指点关闭经常点到侧栏内容上 */
+  .rd-side-close { display: grid; width: 38px; height: 38px; }
   /* 侧栏打开时禁止正文滚动，避免误触 */
   body.side-open { overflow: hidden; }
   .rd-main { margin-left: 0; padding: 0 0 120px; }
@@ -651,6 +652,9 @@ body.chrome-hidden .zoom-bar { opacity: 0; pointer-events: none; }
   .rd-top { padding: 0 8px; gap: 6px; }
   .rd-titlewrap h1 { font-size: 14px; }
   .rd-titlewrap p { font-size: 10px; }
+  /* 阅读器底部「上一页/下一页」30×30：翻页是阅读时最高频的动作，
+     一页读到底手指正好在下面，点空很挫败。抬到 42×42。 */
+  .rd-nav { width: 42px; height: 42px; }
   .rd-actions { gap: 0; }
   /* 触摸目标：34×34 用拇指点很容易点空（实测 269 份文档里
      顶栏图标是最高频操作）。加高到 44 是 Apple HIG 与 WCAG 2.5.5 的底线。

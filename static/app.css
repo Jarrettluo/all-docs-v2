@@ -1236,9 +1236,16 @@ body.has-bulk .tabbar { bottom: 74px; }
     left: auto; right: 8px; top: 50%; margin-top: -9px;
   }
   .docs-grid .doc-more, .group-docs .doc-more {
-    top: 50%; right: 6px; margin-top: -11px;
-    width: 22px; height: 22px; border-radius: 6px;
+    top: 50%; right: 3px; margin-top: -18px;
+    width: 36px; height: 36px; border-radius: 8px;
   }
+  /* 22×22 用拇指基本点不中（一屏 27 个这种按钮，误触率高）。
+     抬到 34×34 仍能放进卡片右边缘，但 .doc-badge 的位置要跟着让开，
+     否则「PDF」角标会被按钮压住。 */
+  .docs-grid .doc-wrap .doc-badge,
+  .group-docs .doc-wrap .doc-badge { right: 44px; }
+  /* 列表模式下右侧留白也要加大，避免正文被按钮盖住 */
+  body.density-list .doc-wrap.row .doc-body { padding-right: 42px; }
   body.pick-mode .docs-grid .doc-more, body.pick-mode .group-docs .doc-more { display: none; }
   body.pick-mode .docs-grid .doc-body, body.pick-mode .group-docs .doc-body { padding-right: 34px; }
   .sheet, .sheet.wide { width: 100%; border-left: 0; }
