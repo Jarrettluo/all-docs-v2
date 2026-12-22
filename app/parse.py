@@ -1296,11 +1296,18 @@ def parse_text(path: str) -> dict:
             i += 1
             continue
 
-        # 标题
-        m = re.match(r"^(#{1,6})\s+(.*)", s)
+        # 标题。注意必须容忍「只有 ### 没有文字」：
+        # 段落分支的 break 条件只要求 `^\s*#{1,6}\s`，而这里原来要求
+        # `#{1,6}\s+(.*)` 后面还有内容 —— 遇到一行 `## `（井号+空格+行尾），
+        # 段落分支判定「这是标题，break」，但标题分支匹配不上不处理，
+        # 于是 i 不前进 → 死循环，且吃掉整个解析线程（线程池只有 2 个）。
+        # 2026-12-22 实测：一份 30KB 的 md 因此永远卡在 parsing。
+        m = re.match(r"^(#{1,6})(?:\s+(.*))?$", s)
         if m:
             lvl = min(len(m.group(1)), 4)
-            blocks.append({"type": f"h{lvl}", "text": clean_text(m.group(2))})
+            text = (m.group(2) or "").strip()
+            if text:
+                blocks.append({"type": f"h{lvl}", "text": clean_text(text)})
             i += 1
             continue
 
@@ -1338,7 +1345,10 @@ def parse_text(path: str) -> dict:
             continue
 
         # 表格：连续的 | 行
-        if s.startswith("|") and s.count("|") >= 2:
+        # 阈值必须和段落分支的 break 条件一致（那里只要求「以 | 开头」）。
+        # 不一致会出现「break 了但没人处理」→ i 不前进 → 死循环。
+        # 所以这里放宽到「以 | 开头」，竖线不够的行当普通文本吞掉并前进。
+        if s.startswith("|"):
             rows: list[list[str]] = []
             has_head = False
             while i < n and lines[i].strip().startswith("|"):
@@ -1370,6 +1380,12 @@ def parse_text(path: str) -> dict:
             continue
 
         # 普通段落：连续的正文行合并为一段（中文不插空格）
+        #
+        # 保险：如果这一轮一行都没吃进去（i 没前进），说明上面的某个
+        # 「段落 break 条件」命中了却没有对应的分支处理它 —— 那就是死循环。
+        # 这里强制把这一行当正文吞掉再前进，宁可多一个怪异段落，
+        # 也不能让整个解析线程永久卡死（线程池只有 2 个，卡一次就少一半产能）。
+        start_i = i
         buf = []
         while i < n:
             cur = lines[i]
@@ -1385,6 +1401,9 @@ def parse_text(path: str) -> dict:
         body = clean_text("\n".join(buf)).strip()
         if body:
             blocks.append({"type": "p", "text": re.sub(r"\n", "", body)})
+        if i == start_i:                 # 兜底：保证循环一定推进
+            blocks.append({"type": "p", "text": clean_text(s)})
+            i += 1
 
     return {"pages": split_pages_by_len(blocks), "blocks": blocks, "meta": {}, "ocr": 0}
 

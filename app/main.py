@@ -263,6 +263,29 @@ def _startup() -> None:
     except Exception as e:  # 不阻塞启动：DB 暂时不可用时页面仍可打开
         print(f"[startup] db.init failed: {e}", flush=True)
 
+    # 重启后重新排队「卡住」的解析任务。
+    #
+    # 为什么必须有：解析任务放在进程内的 ThreadPoolExecutor 里，
+    # 没有任何持久化。服务一重启（改代码、机器重启、OOM），
+    # 正在解析的那份就被杀掉，status 永远停在 parsing ——
+    # 前端一直显示「解析中」，用户以为卡住了，其实任务早没了。
+    # （2026-12-22 实测：一份 md 文档因为部署重启卡在 parsing 两小时。）
+    #
+    # 判据：parsing 是进程内的瞬时状态，启动那一刻不可能有任务真在跑，
+    # 所以所有 parsing 一律视为遗留。pending 同理（还没开始就丢了）。
+    # 只重排有限数量，避免异常情况下一次刷出上千个任务把机器打满。
+    try:
+        stuck = db.q(
+            "SELECT id FROM docs WHERE status IN ('parsing','pending') "
+            "AND COALESCE(deleted_at,'')='' LIMIT 200")
+        if stuck:
+            for r in stuck:
+                db.set_status(r["id"], "pending")
+                service.submit_parse(r["id"])
+            print(f"[startup] 重新排队 {len(stuck)} 个遗留解析任务", flush=True)
+    except Exception as e:
+        print(f"[startup] 遗留任务重排失败: {e}", flush=True)
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 PREFIX = os.environ.get("VAULT_PREFIX", "")  # 默认空；反代会通过 X-Forwarded-Prefix 告知

@@ -47,6 +47,32 @@
   }
   function del(path) { return api(path, { method: 'DELETE' }); }
 
+  // ---- 手机端无限滚动 ----
+  //
+  // 手机上「上一页/下一页」很难用：一页 50 条要滑很久才到底，
+  // 到了底还得再往上找按钮，手指要跑两趟。改成滑到底自动加载。
+  // 桌面端保留翻页（表格宽、能一屏看更多，翻页反而更快）。
+  var MOBILE_MQ = window.matchMedia('(max-width: 820px)');
+  function isMobile() { return MOBILE_MQ.matches; }
+
+  // 给一个表格容器挂上「快到底就加载更多」
+  //
+  // 用 scrollTop + clientHeight >= scrollHeight - 240 提前触发，
+  // 不等真正触底 —— 触底才请求会让用户看到空白等待。
+  function onNearBottom(wrap, fn) {
+    if (!wrap) return;
+    var timer = null;
+    wrap.addEventListener('scroll', function () {
+      if (!isMobile()) return;
+      if (timer) return;                     // 节流：一次滚动只触发一次
+      timer = setTimeout(function () {
+        timer = null;
+        var left = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
+        if (left < 240) fn();
+      }, 120);
+    }, { passive: true });
+  }
+
   function fmtSize(n) {
     n = Number(n || 0);
     if (n < 1024) return n + ' B';
@@ -255,8 +281,14 @@
         detailRow('最近使用', row.last_used) +
         detailRow('创建时间', row.created_at) +
         detailRow('过期时间', row.permanent ? '永久' : (row.expires_at_text || row.expires_at));
-      acts = '<button class="adm-btn" data-d="toggle">' + (row.enabled ? '停用' : '启用') + '</button>' +
-        '<button class="adm-btn danger" data-d="revoke">吊销令牌</button>';
+      // 默认令牌的「停用/吊销」是假的：default_token() 每次取提示词都会
+      // 把 enabled 拉回 1，吊销后也用同一个派生值重建。给它换成「重置」
+      // （rotate_default：版本号 +1，旧值再也派生不出来）。
+      // 手机上列表只露「详情」，所以这里必须给对，否则手机端无有效操作。
+      acts = row.is_default
+        ? '<button class="adm-btn primary" data-d="rotate">重置令牌</button>'
+        : '<button class="adm-btn" data-d="toggle">' + (row.enabled ? '停用' : '启用') + '</button>' +
+          '<button class="adm-btn danger" data-d="revoke">吊销令牌</button>';
     }
 
     $('#detailTitle').textContent = title;
@@ -291,6 +323,11 @@
               toast('已吊销'); closeDetail(); loadTokens();
             }).catch(function (e) { toast(e.message); });
           }
+        } else if (act === 'rotate') {
+          if (!confirm('重置默认令牌？\n旧令牌立即失效，下次复制提示词会得到新的。')) return;
+          post('/agent/tokens/rotate', {}).then(function () {
+            toast('已重置'); closeDetail(); loadTokens();
+          }).catch(function (e) { toast(e.message); });
         } else if (act === 'toggle') {
           post('/agent/tokens/' + row.id + '/toggle', { enabled: !row.enabled })
             .then(function () { toast(row.enabled ? '已停用' : '已启用'); closeDetail(); loadTokens(); })
@@ -397,6 +434,14 @@
     if (b) switchTab(b.getAttribute('data-tab'));
   });
 
+  // 浏览器前进/后退、或者直接改地址栏 hash 时也要切分页。
+  // 之前只监听点击，结果「#docs 改成 #tokens」页面纹丝不动，
+  // 用户以为卡住了（书签/分享链接也失效）。
+  window.addEventListener('hashchange', function () {
+    var name = (location.hash || '').replace('#', '');
+    if (name && name !== current) switchTab(name);
+  });
+
   // ================= 统计 =================
   function barRow(name, count, max, unit, jade) {
     var pct = max > 0 ? Math.max(2, Math.round(count / max * 100)) : 0;
@@ -496,9 +541,15 @@
   }
 
   // ================= 文档 =================
-  var docState = { q: '', kind: '', status: '', ocr: '', sort: 'new', offset: 0, limit: 50, total: 0 };
+  var docState = { q: '', kind: '', status: '', ocr: '', sort: 'new',
+                   offset: 0, limit: 50, total: 0, items: [], loading: false };
 
-  function loadDocs() {
+  // append=true 时把新数据追加到现有行后面（手机滚动加载用），
+  // 否则整表替换（桌面翻页、改筛选条件）
+  function loadDocs(append) {
+    if (docState.loading) return;
+    if (append && docState.items.length >= docState.total) return;   // 已经到底
+    docState.loading = true;
     var qs = ['limit=' + docState.limit, 'offset=' + docState.offset,
       'sort=' + docState.sort];
     if (docState.q) qs.push('q=' + encodeURIComponent(docState.q));
@@ -532,7 +583,10 @@
       // 所以选项填完后再套用一次。
       reapplySavedSelects('docs');
 
-      $('#docRows').innerHTML = d.items.length ? d.items.map(function (x) {
+      // 累积的 items 用于「加载更多后仍能找到某一行的数据」（详情/编辑要按 id 取）
+      docState.items = append ? docState.items.concat(d.items) : d.items.slice();
+
+      var rowsHtml = d.items.length ? d.items.map(function (x) {
         return '<tr>' +
           '<td class="col-title"><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
             '" target="_blank" rel="noopener" title="' + esc(x.title) + '">' + esc(x.title) + '</a></td>' +
@@ -552,27 +606,46 @@
           '</tr>';
       }).join('') : '<tr><td colspan="9" class="adm-empty">没有符合条件的文档</td></tr>';
 
+      if (append) {
+        $('#docRows').insertAdjacentHTML('beforeend', rowsHtml);
+      } else {
+        $('#docRows').innerHTML = rowsHtml;
+      }
+
       var page = Math.floor(docState.offset / docState.limit) + 1;
       var pages = Math.max(1, Math.ceil(d.total / docState.limit));
       $('#docPageInfo').textContent = page + ' / ' + pages;
       $('#docPrev').disabled = docState.offset <= 0;
       $('#docNext').disabled = docState.offset + docState.limit >= d.total;
 
+      // 绑定事件只绑「新加的行」，避免重复绑定导致一次点击触发多次
+      var scope = append ? $('#docRows') : $('#docRows');
+      docState.loading = false;
+
       var findDoc = function (id) {
-        return d.items.filter(function (x) { return x.id === id; })[0];
+        return docState.items.filter(function (x) { return x.id === id; })[0];
       };
+      // 只在尚未绑定过的按钮上挂事件（用 dataset 标记），
+      // 否则每次「加载更多」都会把老行重新绑一遍 → 点一次弹多个抽屉
       $$('#docRows [data-doc]').forEach(function (b) {
+        if (b.dataset.bound) return;
+        b.dataset.bound = '1';
         b.addEventListener('click', function () {
           openDocEditor(findDoc(b.getAttribute('data-doc')));
         });
       });
       $$('#docRows [data-detail]').forEach(function (b) {
+        if (b.dataset.bound) return;
+        b.dataset.bound = '1';
         b.addEventListener('click', function () {
           openDetail('doc', findDoc(b.getAttribute('data-detail')));
         });
       });
     }).catch(function (e) {
-      $('#docRows').innerHTML = '<tr><td colspan="9" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      docState.loading = false;
+      if (!append) {
+        $('#docRows').innerHTML = '<tr><td colspan="9" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      }
     });
   }
 
@@ -696,6 +769,7 @@
     docTimer = setTimeout(function () {
       docState.q = $('#docQ').value.trim();
       docState.offset = 0;
+      docState.items = [];        // 改筛选就从头来，不能和旧结果混在一起
       loadDocs();
     }, 280);
   });
@@ -706,24 +780,37 @@
       docState.ocr = $('#docOcr').value;
       docState.sort = $('#docSort').value;
       docState.offset = 0;
+      docState.items = [];
       loadDocs();
     });
   });
   $('#docPrev').addEventListener('click', function () {
     docState.offset = Math.max(0, docState.offset - docState.limit);
+    docState.items = [];
     loadDocs();
   });
   $('#docNext').addEventListener('click', function () {
     if (docState.offset + docState.limit < docState.total) {
       docState.offset += docState.limit;
+      docState.items = [];
       loadDocs();
     }
   });
+  // 手机：滑到底自动加载下一批（桌面保留翻页，见 isMobile 的说明）
+  onNearBottom($('#panel-docs .adm-table-wrap'), function () {
+    if (docState.items.length >= docState.total) return;
+    docState.offset += docState.limit;
+    loadDocs(true);
+  });
 
   // ================= 审计 =================
-  var audState = { q: '', action: '', days: '7', offset: 0, limit: 100, total: 0 };
+  var audState = { q: '', action: '', days: '7', offset: 0, limit: 100,
+                   total: 0, items: [], loading: false };
 
-  function loadAudit() {
+  function loadAudit(append) {
+    if (audState.loading) return;
+    if (append && audState.items.length >= audState.total) return;
+    audState.loading = true;
     var qs = ['limit=' + audState.limit, 'offset=' + audState.offset];
     if (audState.q) qs.push('q=' + encodeURIComponent(audState.q));
     if (audState.action) qs.push('action=' + encodeURIComponent(audState.action));
@@ -742,7 +829,9 @@
       // 同上：选项就绪后重新套用保存的筛选值
       reapplySavedSelects('audit');
 
-      $('#audRows').innerHTML = d.items.length ? d.items.map(function (x) {
+      audState.items = append ? audState.items.concat(d.items) : d.items.slice();
+
+      var audHtml = d.items.length ? d.items.map(function (x) {
         var target = x.target_name
           ? (x.target_type === 'doc'
               ? '<a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.target_id) +
@@ -764,10 +853,19 @@
           '</tr>';
       }).join('') : '<tr><td colspan="7" class="adm-empty">这段时间没有记录</td></tr>';
 
+      if (append) {
+        $('#audRows').insertAdjacentHTML('beforeend', audHtml);
+      } else {
+        $('#audRows').innerHTML = audHtml;
+      }
+      audState.loading = false;
+
       $$('#audRows [data-adetail]').forEach(function (b) {
+        if (b.dataset.bound) return;
+        b.dataset.bound = '1';
         b.addEventListener('click', function () {
           var key = b.getAttribute('data-adetail');
-          var row = d.items.filter(function (x) { return x.created_at === key; })[0];
+          var row = audState.items.filter(function (x) { return x.created_at === key; })[0];
           if (row) openDetail('audit', row);
         });
       });
@@ -778,7 +876,10 @@
       $('#audPrev').disabled = audState.offset <= 0;
       $('#audNext').disabled = audState.offset + audState.limit >= d.total;
     }).catch(function (e) {
-      $('#audRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      audState.loading = false;
+      if (!append) {
+        $('#audRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      }
     });
 
     api('/admin/audit/stats?days=' + (audState.days || 7)).then(function (d) {
@@ -794,24 +895,32 @@
     audTimer = setTimeout(function () {
       audState.q = $('#audQ').value.trim();
       audState.offset = 0;
+      audState.items = [];
       loadAudit();
     }, 280);
   });
   $('#audAction').addEventListener('change', function () {
-    audState.action = this.value; audState.offset = 0; loadAudit();
+    audState.action = this.value; audState.offset = 0; audState.items = []; loadAudit();
   });
   $('#audDays').addEventListener('change', function () {
-    audState.days = this.value; audState.offset = 0; loadAudit();
+    audState.days = this.value; audState.offset = 0; audState.items = []; loadAudit();
   });
   $('#audPrev').addEventListener('click', function () {
     audState.offset = Math.max(0, audState.offset - audState.limit);
+    audState.items = [];
     loadAudit();
   });
   $('#audNext').addEventListener('click', function () {
     if (audState.offset + audState.limit < audState.total) {
       audState.offset += audState.limit;
+      audState.items = [];
       loadAudit();
     }
+  });
+  onNearBottom($('#panel-audit .adm-table-wrap'), function () {
+    if (audState.items.length >= audState.total) return;
+    audState.offset += audState.limit;
+    loadAudit(true);
   });
 
   // ================= 分享 =================
@@ -1090,8 +1199,17 @@
           st = days === null ? '有效 · 永久' : (days <= 7 ? '剩余 ' + days + ' 天' : '有效');
           cls = days !== null && days <= 7 ? 'warn' : 'ok';
         }
+        // 默认令牌不能「停用/吊销」—— default_token() 每次取提示词都会
+        // 把 enabled 拉回 1，吊销后也用同一个派生值重建，按钮是假的。
+        // 给它换成「重置」（rotate_default：版本号 +1，旧值再也派生不出来）。
+        var acts = t.is_default
+          ? '<button class="adm-btn sm" data-trotate="1">重置</button>'
+          : '<button class="adm-btn sm" data-ttoggle="' + esc(t.id) + '" data-on="' +
+              (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button> ' +
+            '<button class="adm-btn sm danger" data-trevoke="' + esc(t.id) + '">吊销</button>';
         return '<tr>' +
-          '<td>' + esc(t.name || '未命名') + '</td>' +
+          '<td>' + esc(t.name || '未命名') +
+            (t.is_default ? '<span class="adm-tag-auto">自动</span>' : '') + '</td>' +
           '<td class="col-user">' + esc(t.nickname || t.username || '—') + '</td>' +
           '<td class="col-status"><span class="adm-badge ' + cls + '">' + esc(st) + '</span></td>' +
           '<td class="num">' + (t.use_count || 0) + '</td>' +
@@ -1099,11 +1217,7 @@
           '<td class="col-time">' + (t.permanent ? '永久' : esc(fmtDate(t.expires_at))) + '</td>' +
           '<td class="col-act">' +
             '<button class="adm-btn sm only-mobile-btn" data-tdetail="' + esc(t.id) + '">详情</button>' +
-            '<span class="only-desktop-btn">' +
-              '<button class="adm-btn sm" data-ttoggle="' + esc(t.id) + '" data-on="' +
-                (t.enabled ? '1' : '0') + '">' + (t.enabled ? '停用' : '启用') + '</button> ' +
-              '<button class="adm-btn sm danger" data-trevoke="' + esc(t.id) + '">吊销</button>' +
-            '</span>' +
+            '<span class="only-desktop-btn">' + acts + '</span>' +
           '</td></tr>';
       }).join('') : '<tr><td colspan="7" class="adm-empty">还没有令牌</td></tr>';
 
@@ -1121,6 +1235,15 @@
           post('/agent/tokens/' + b.getAttribute('data-ttoggle') + '/toggle',
             { enabled: !on }).then(function () {
             toast(on ? '已停用' : '已启用');
+            loadTokens();
+          }).catch(function (e) { toast(e.message); });
+        });
+      });
+      $$('#tokenRows [data-trotate]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('重置默认令牌？\n旧令牌立即失效，下次复制提示词会得到新的。')) return;
+          post('/agent/tokens/rotate', {}).then(function () {
+            toast('已重置');
             loadTokens();
           }).catch(function (e) { toast(e.message); });
         });
@@ -1192,17 +1315,22 @@
   });
 
   // ================= 回收站 =================
-  var trashState = { offset: 0, limit: 50, total: 0 };
+  var trashState = { offset: 0, limit: 50, total: 0, loading: false };
 
-  function loadTrash() {
+  function loadTrash(append) {
+    if (trashState.loading) return;
+    trashState.loading = true;
     api('/trash?limit=' + trashState.limit + '&offset=' + trashState.offset)
       .then(function (d) {
         trashState.total = d.total;
+        trashState.loading = false;
+        // 空的时候这里不再写「回收站是空的」—— 表格空态已经写了一遍，
+        // 上下重复两行同样的话很啰嗦
         $('#trashCount').textContent = d.total
           ? '共 ' + d.total + ' 份，' + d.keep_days + ' 天后自动彻底删除'
-          : '回收站是空的';
+          : '';
 
-        $('#trashRows').innerHTML = d.items.length ? d.items.map(function (x) {
+        var trashHtml = d.items.length ? d.items.map(function (x) {
           // 剩余天数用后端算好的值：前端自己算会因时区/时钟偏差对不上
           var left = x.days_left;
           var cls = left <= 3 ? 'bad' : (left <= 7 ? 'warn' : 'mute');
@@ -1221,7 +1349,15 @@
             '</td></tr>';
         }).join('') : '<tr><td colspan="8" class="adm-empty">回收站是空的</td></tr>';
 
+        if (append) {
+          $('#trashRows').insertAdjacentHTML('beforeend', trashHtml);
+        } else {
+          $('#trashRows').innerHTML = trashHtml;
+        }
+
         $$('#trashRows [data-restore]').forEach(function (b) {
+          if (b.dataset.bound) return;
+          b.dataset.bound = '1';
           b.addEventListener('click', function () {
             post('/trash/' + b.getAttribute('data-restore') + '/restore', {})
               .then(function () { toast('已恢复'); loadTrash(); })
@@ -1229,6 +1365,8 @@
           });
         });
         $$('#trashRows [data-purge]').forEach(function (b) {
+          if (b.dataset.bound) return;
+          b.dataset.bound = '1';
           b.addEventListener('click', function () {
             if (!confirm('彻底删除后无法恢复，原件和阅读记录都会清掉。确定继续？')) return;
             del('/trash/' + b.getAttribute('data-purge'))
@@ -1243,8 +1381,11 @@
         $('#trashPrev').disabled = trashState.offset <= 0;
         $('#trashNext').disabled = trashState.offset + trashState.limit >= d.total;
       }).catch(function (e) {
-        $('#trashRows').innerHTML =
-          '<tr><td colspan="8" class="adm-empty">' + esc(e.message) + '</td></tr>';
+        trashState.loading = false;
+        if (!append) {
+          $('#trashRows').innerHTML =
+            '<tr><td colspan="8" class="adm-empty">' + esc(e.message) + '</td></tr>';
+        }
       });
   }
 
@@ -1257,6 +1398,11 @@
       trashState.offset += trashState.limit;
       loadTrash();
     }
+  });
+  onNearBottom($('#panel-trash .adm-table-wrap'), function () {
+    if (trashState.offset + trashState.limit >= trashState.total) return;
+    trashState.offset += trashState.limit;
+    loadTrash(true);
   });
 
   // ================= 标签 =================

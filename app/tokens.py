@@ -251,6 +251,11 @@ def list_for_user(user_id: str = "") -> list[dict]:
         d["expired"] = timeutil.is_past(r.get("expires_at"))
         d["permanent"] = r.get("expires_at") is None
         d["enabled"] = bool(d.get("enabled", 1))
+        # 标出「默认令牌」：它是随提示词自动派生的，不是用户手动签发的。
+        # 这类令牌的「停用/吊销」按钮是假的 —— default_token() 每次都会
+        # 把 enabled 拉回 1，吊销后下次取提示词又用同一个派生值重建。
+        # 前端据此换成「重置」按钮（对应 rotate_default，真的有效）。
+        d["is_default"] = (d.get("name") or "") == DEFAULT_TOKEN_NAME
         out.append(d)
     return out
 
