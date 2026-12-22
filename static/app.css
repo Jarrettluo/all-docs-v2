@@ -824,6 +824,16 @@ body.pick-mode .doc-wrap.row .doc-more { display: none; }
   border-left: 1px solid var(--line);
 }
 .sheet.wide { width: min(680px, 100%); }
+/* 上传抽屉：内容少（拖拽区 + 3 个字段 + 列表），拉满整屏会在底部留一大片空。
+   改成按内容撑，最多 88vh（文件多了再滚）。详情/接入 AI 那种长内容仍用默认撑满。 */
+.sheet.fit {
+  /* 必须加 align-self: flex-start —— .sheet-wrap 是 flex 容器，
+     默认 align-items:stretch 会把 height:auto 的 .sheet 又拉满整屏
+     （实测加了 height:auto 还是 792px = 88vh）。 */
+  align-self: flex-start;
+  height: auto; max-height: 88vh;
+}
+.sheet.fit .uplist { flex: 0 1 auto; max-height: 34vh; }
 
 .sheet-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -1767,21 +1777,8 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
 }
 
 /* ---------- 单个专题 ---------- */
-.topic-head { padding: 28px 0 0; }
-.topic-back {
-  width: 30px; height: 30px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--card); color: var(--ink-3);
-  display: grid; place-items: center; padding: 0;
-  transition: color .15s, border-color .15s;
-}
-.topic-back:hover { color: var(--ink); border-color: var(--line-2); }
-/* 手机端撑到 36px：30px 的按钮拇指经常点空，全站触摸下限是 36。
-   「我的」子页那个文字版返回已经 36px 了，这里要对齐。 */
-@media (max-width: 860px) {
-  .topic-back { width: 36px; height: 36px; }
-}
-.topic-titlebar { padding-top: 14px; }
-.topic-titlebar h1 { font-size: 26px; }
+/* 专题页的头部已改成通用 .page-head（返回按钮是标题行右侧的文字按钮，
+   与「我的」子页同款），老的 .topic-head / .topic-back / .topic-titlebar 删掉。 */
 .topic-desc {
   font-size: 14px; color: var(--ink-3); line-height: 1.75;
   max-width: 62ch; margin: 12px 0 0;
@@ -1856,7 +1853,6 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
     gap: 10px; margin-top: 2px;
   }
   .tr-name { font-size: 14px; }
-  .topic-titlebar h1 { font-size: 22px; }
   .topic-desc { font-size: 13px; }
   /* 16px 是 iOS 不缩放输入框的门槛 */
   .fam-form input, .fam-form textarea, .fam-form select { font-size: 16px; }
@@ -2073,3 +2069,84 @@ body.slim-side .side-all { display: none; }
 
 /* 账号设置页收窄：表单不该拉满 720px，看着像个空白页面 */
 #meBody.me-narrow { max-width: 460px; }
+
+/* ==========================================================================
+   通用输入/选择弹窗（替掉浏览器原生 prompt）
+   ==========================================================================
+   原生 prompt：手机上弹键盘、无校验、样式与全站脱节（暗色下还是白底黑字）。
+   这里用跟 .share-box 同一套外观，只补两处内部结构。 */
+
+.ask-box { width: min(420px, 100%); }
+.ask-list {
+  display: flex; flex-direction: column;
+  max-height: 46vh; overflow-y: auto;
+  margin: 0 -4px;
+}
+.ask-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 11px 10px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; text-align: left; color: var(--ink-2);
+  font: inherit; font-size: 14px; cursor: pointer;
+  border-radius: 0; transition: background .15s, color .15s;
+}
+.ask-item:last-child { border-bottom: 0; }
+.ask-item:hover { background: var(--paper-2); }
+.ask-item.on { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 600; }
+.ai-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-note { flex: 0 0 auto; font-size: 11px; color: var(--ink-4); font-family: var(--mono); }
+.ask-item.on .ai-note { color: var(--cinnabar); opacity: .8; }
+.ask-box .fam-form { padding: 2px 0 0; }
+.ask-box .acct-err { margin: 8px 0 0; min-height: 0; }
+
+/* 卡片封面：无缩略图时用内容摘录。
+   原来是纯米色块 + 居中「文本」两个字 —— 一屏 12 张卡长得一样。
+   摘录用 5 行截断，字号与正文一致（14px）但用次色，不抢标题。 */
+.doc-excerpt {
+  /* .doc-cover 是 grid + place-items:center，会把摘录居中 —— 摘录要左对齐、
+     顶到上边缘（像一页纸的开头），所以要自己覆盖对齐方式并撑满。 */
+  align-self: stretch;
+  justify-self: stretch;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  /* 顶部要留出角标的高度：.doc-kind 是绝对定位在 top:8px 的，
+     文字从 12px 开始会直接被它压住（实测「文本」二字糊在正文上）。 */
+  padding: 32px 13px 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-3);
+  text-align: left;
+  word-break: break-word;
+}
+
+/* ==========================================================================
+   书架 · 「其他专题」紧凑目录
+   ==========================================================================
+   单篇专题（只有 1 份文档）不单独占一个分组 —— 摊开就是「一条分隔线 + 一行卡片」，
+   13 个专题里 4 个这样，书架会读成「一堆只有一行的小节」。
+   合并成这个紧凑目录块：名字 + 份数，点进去仍是各自的专题页。 */
+.group-head.static { cursor: default; }
+.group-head.static:hover .g-name { color: var(--ink-2); }
+.group-head.static:hover .g-more { color: var(--ink-4); }
+
+.more-list {
+  display: flex; flex-wrap: wrap; gap: 8px 10px;
+  padding: 0 0 6px;
+}
+.more-item {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 5px 11px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--card);
+  color: var(--ink-2); text-decoration: none; font-size: 13px;
+  transition: border-color .15s, color .15s, background .15s;
+  max-width: 100%;
+}
+.more-item:hover { border-color: var(--line-2); color: var(--cinnabar); }
+.mi-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi-n { font-family: var(--mono); font-size: 11px; color: var(--ink-4); flex: 0 0 auto; }
+.more-item:hover .mi-n { color: var(--cinnabar); }
+
+@media (max-width: 860px) {
+  .more-item { font-size: 12.5px; padding: 6px 10px; min-height: 32px; }
+}

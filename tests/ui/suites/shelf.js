@@ -30,9 +30,12 @@ exports.run = async function (s, R, ctx) {
 
   // 切到列表视图（密度切换按钮在顶栏 or 侧栏；直接调 state 不可靠，走 UI）
   const listBtn = await s.page.evaluate(() => {
-    // 找到切换密度的按钮（title 含「列表」或「卡片」）
+    // 优先用固定的 id/class：按 title 里含「列表/卡片」去找会误伤
+    // （2026-12-22 专题页的「返回专题列表」按钮就被命中了）。
+    const direct = document.getElementById('btnView');
+    if (direct) { direct.click(); return true; }
     const btns = Array.from(document.querySelectorAll('button'));
-    const b = btns.find(x => /列表|卡片|List|Cards/.test(
+    const b = btns.find(x => /切换为卡片|切换为列表|List|Cards/.test(
       (x.getAttribute('title') || '') + (x.getAttribute('aria-label') || '')));
     if (b) { b.click(); return true; }
     return false;
@@ -46,8 +49,10 @@ exports.run = async function (s, R, ctx) {
     await s.checkWithShot(icons > 0, '列表视图显示格式图标', `实际 ${icons}`);
     // 切回卡片
     await s.page.evaluate(() => {
+      const direct = document.getElementById('btnView');
+      if (direct) { direct.click(); return; }
       const btns = Array.from(document.querySelectorAll('button'));
-      const b = btns.find(x => /列表|卡片|List|Cards/.test(
+      const b = btns.find(x => /切换为卡片|切换为列表|List|Cards/.test(
         (x.getAttribute('title') || '') + (x.getAttribute('aria-label') || '')));
       if (b) b.click();
     });

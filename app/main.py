@@ -2162,13 +2162,13 @@ def home(request: Request):
     _me = _current_user(request) or {}
     _admin = users.has_perm(_me, "manage")
     rows = db.q(
-        f"SELECT f.name AS family, COUNT(d.id) c, MAX(d.created_at) latest, "
+        f"SELECT f.id, f.name AS family, COUNT(d.id) c, MAX(d.created_at) latest, "
         f"COUNT(DISTINCT substring(d.created_at,1,7)) nm "
         f"FROM families f JOIN docs d ON d.family_id = f.id "
         f"WHERE COALESCE(f.status,'active')='active' AND {db.ALIVE} "
         + ("" if _admin else "AND COALESCE(f.visibility,'internal')<>'admin_only' ")
-        + "GROUP BY f.name")
-    fams = [{"key": r["family"], "count": r["c"], "latest": r["latest"] or "",
+        + "GROUP BY f.id, f.name")
+    fams = [{"id": r["id"], "key": r["family"], "count": r["c"], "latest": r["latest"] or "",
              "nm": r["nm"] or 0} for r in rows]
     # 排序分两档，避免「份数多但一段时间没更新」的主力专题被挤下书架：
     #   1) 大专题（份数 >= BIG_FAMILY_DOCS）优先，按最近更新排 —— 这些是主力内容，
@@ -2177,10 +2177,16 @@ def home(request: Request):
     # 长期不动的零星小专题自然沉底，只在侧栏「专题」目录里出现。
     BIG_FAMILY_DOCS = 20
     fams.sort(key=lambda x: (x["latest"], x["count"]), reverse=True)
+    # 单篇专题不单独占一个书架分组。
+    # 它们只有一份文档，摊开就是「一条分隔线 + 一行卡片」——
+    # 13 个专题里 4 个是这样的，书架会读成「一堆只有一行的小节」。
+    # 合并成「其他专题」用紧凑目录行展示（点进去仍是各自的专题页）。
+    singles = [f for f in fams if f["count"] <= 1]
+    fams = [f for f in fams if f["count"] > 1]
     big = [f for f in fams if f["count"] >= BIG_FAMILY_DOCS]
     small = [f for f in fams if f["count"] < BIG_FAMILY_DOCS]
     fams = (big + small)[:HOME_FAMILY_LIMIT]
-    total_fams = len(big) + len(small)
+    total_fams = len(big) + len(small) + len(singles)
     fam = fams
     # 判据两条，中一条即可：
     #   · 名字就是周期刊物（日报/周报/速递…）—— 这类天然是时间序列
@@ -2223,6 +2229,8 @@ def home(request: Request):
     for _r in prog:
         _r["display_title"] = db._with_ext(_r.get("title") or "", _r.get("ext") or "")
     return out({"stats": st, "recent": recent, "families": fam,
+                "families_more": [{"id": f["id"], "key": f["key"], "count": f["count"]}
+                                  for f in singles],
                 "families_total": total_fams,
                 "progress": [dict(x) for x in prog]})
 

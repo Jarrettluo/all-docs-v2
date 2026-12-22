@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS docs (
   note TEXT DEFAULT '',
   ocr INT DEFAULT 0,
   blocks TEXT DEFAULT '',
+  -- 卡片封面用的一小段内容摘录。
+  -- 为什么不现算：/api/docs 一次要出 60 份，逐份解析 blocks（最大 600KB）
+  -- 会把列表接口拖慢；存成短字符串后取数零成本。
+  excerpt TEXT DEFAULT '',
   meta TEXT DEFAULT '{}',
   created_at TEXT DEFAULT '',
   updated_at TEXT DEFAULT '',
@@ -317,6 +321,9 @@ CREATE INDEX IF NOT EXISTS idx_docs_family_id ON docs(family_id);
 -- 专题内手动排序位。sort_mode='manual' 时按它排，否则按时间。
 ALTER TABLE docs ADD COLUMN IF NOT EXISTS family_seq INT DEFAULT 0;
 
+-- 卡片封面的内容摘录（老库补列 + 首次启动回填）
+ALTER TABLE docs ADD COLUMN IF NOT EXISTS excerpt TEXT DEFAULT '';
+
 -- 分享绑 id：改名不再打断已发出的外链
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS family_id TEXT DEFAULT '';
 
@@ -365,6 +372,7 @@ def init() -> None:
         with pool.connection() as c:
             c.execute(SCHEMA)
         _backfill_families()
+        _backfill_excerpt()
 
 
 def _backfill_families() -> None:
@@ -404,6 +412,51 @@ def _backfill_families() -> None:
                (fid, name))
         except Exception:
             continue
+
+
+def make_excerpt(blocks: list, limit: int = 150) -> str:
+    """从解析块里取一小段可读文本给卡片封面用。
+
+    取前几块里有内容的 text，压掉多余空白。不含标题 —— 标题卡片上已经有了。
+    """
+    parts: list[str] = []
+    for b in (blocks or []):
+        if not isinstance(b, dict):
+            continue
+        t = (b.get("text") or "").strip()
+        if not t:
+            continue
+        # 跳过纯页码/页眉这类噪声
+        if len(t) < 8:
+            continue
+        parts.append(t)
+        if sum(len(x) for x in parts) >= limit:
+            break
+    out = " ".join(parts)
+    out = " ".join(out.split())
+    if len(out) > limit:
+        out = out[:limit].rstrip() + "…"
+    return out
+
+
+def _backfill_excerpt() -> None:
+    """给没有 excerpt 的存量文档补一段摘录。幂等、只跑一次。"""
+    try:
+        rows = q(f"SELECT id, blocks FROM docs WHERE COALESCE(excerpt,'')='' "
+                 f"AND COALESCE(blocks,'')<>'' AND {ALIVE} LIMIT 2000")
+    except Exception:
+        return
+    for r in rows:
+        try:
+            blocks = json.loads(r.get("blocks") or "[]")
+        except Exception:
+            continue
+        text = make_excerpt(blocks)
+        if text:
+            try:
+                ex("UPDATE docs SET excerpt=%s WHERE id=%s", (text, r["id"]))
+            except Exception:
+                pass
 
 
 def q(sql: str, args: Iterable[Any] = ()) -> list[dict]:

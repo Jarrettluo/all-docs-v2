@@ -163,12 +163,121 @@
     toast._t = setTimeout(function () { t.classList.remove('show'); }, ms || 2200);
   }
 
+  // ---------- 弹窗：输入 / 选择 ----------
+  //
+  // 替掉浏览器原生 prompt()：原生弹窗在手机上会弹键盘、没有校验、
+  // 样式跟全站完全脱节（暗色模式下还是白底黑字）。这里给两个通用件：
+  //   askText({title, label, value, placeholder, ok})  → Promise<string|null>
+  //   askPick({title, items:[{value,label,note}], ok}) → Promise<string|null>
+  // 取消统一返回 null（跟 prompt 的语义对齐，调用方好改）。
+  function askModal(opts) {
+    return new Promise(function (resolve) {
+      var wrap = document.createElement('div');
+      wrap.className = 'share-modal';
+      wrap.innerHTML =
+        '<div class="share-box ask-box" role="dialog" aria-modal="true">' +
+        '<div class="share-box-head"><h3>' + esc(opts.title || '') + '</h3>' +
+        '<button class="iconbtn" data-askclose="1" aria-label="关闭">×</button></div>' +
+        opts.body +
+        '<div class="share-actions">' +
+        '<button class="btn primary sm" data-askok="1">' + esc(opts.ok || '确定') + '</button>' +
+        '<button class="btn ghost sm" data-askclose="1">取消</button></div>' +
+        '<p class="acct-err" data-askerr="1"></p></div>';
+      document.body.appendChild(wrap);
+
+      var done = false;
+      function finish(v) {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey);
+        wrap.remove();
+        resolve(v);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+      }
+      document.addEventListener('keydown', onKey);
+      wrap.addEventListener('click', function (e) { if (e.target === wrap) finish(null); });
+      $$('[data-askclose]', wrap).forEach(function (b) {
+        b.addEventListener('click', function () { finish(null); });
+      });
+
+      function submit() {
+        if (opts.onOk) opts.onOk(wrap, finish); else finish(opts.value || true);
+      }
+      $('[data-askok]', wrap).addEventListener('click', submit);
+      if (opts.afterOpen) opts.afterOpen(wrap);
+      // 自动聚焦第一个输入框/选中当前值
+      setTimeout(function () {
+        var inp = wrap.querySelector('input, textarea, select');
+        if (inp) { try { inp.focus(); } catch (e) {} }
+      }, 60);
+    });
+  }
+
+  function askText(o) {
+    var body = '<div class="fam-form">' +
+      (o.label ? '<label>' + esc(o.label) : '') +
+      '<input class="ask-input" maxlength="' + (o.max || 60) + '" ' +
+      'value="' + esc(o.value || '') + '" placeholder="' + esc(o.placeholder || '') + '">' +
+      (o.label ? '</label>' : '') +
+      (o.hint ? '<p class="hint">' + esc(o.hint) + '</p>' : '') +
+      '</div>';
+    return askModal({
+      title: o.title, body: body, ok: o.ok || '确定',
+      onOk: function (wrap, finish) {
+        var v = ($('.ask-input', wrap).value || '').trim();
+        if (!v) {
+          $('[data-askerr]', wrap).textContent = o.required || '请填写内容';
+          $('.ask-input', wrap).focus();
+          return;
+        }
+        finish(v);
+      }
+    });
+  }
+
+  function askPick(o) {
+    var body = '<div class="ask-list">' + o.items.map(function (it, i) {
+      return '<button class="ask-item' + (i === 0 ? ' on' : '') +
+        '" data-pick="' + esc(it.value) + '">' +
+        '<span class="ai-main">' + esc(it.label) + '</span>' +
+        (it.note ? '<span class="ai-note">' + esc(it.note) + '</span>' : '') +
+        '</button>';
+    }).join('') + '</div>' +
+      (o.hint ? '<p class="hint">' + esc(o.hint) + '</p>' : '');
+
+    return askModal({
+      title: o.title, body: body, ok: o.ok || '确定',
+      onOk: function (wrap, finish) {
+        var sel = wrap.querySelector('.ask-item.on');
+        finish(sel ? sel.getAttribute('data-pick') : null);
+      },
+      // 选中态事件：askModal 拿到 wrap 后再绑（见下方 afterOpen）
+      afterOpen: function (wrap) {
+        wrap.addEventListener('click', function (e) {
+          var it = e.target.closest('.ask-item');
+          if (!it) return;
+          $$('.ask-item', wrap).forEach(function (x) {
+            x.classList.toggle('on', x === it);
+          });
+        });
+      }
+    });
+  }
+
   // ---------- 文档卡（只留标题 + 页数/大小）----------
   function docCard(d) {
     if (state.density === 'list') return docRow(d);
+    // 无缩略图时：用内容摘录当封面。
+    // 原来是一块纯米色 + 居中两个字「文本」—— 一屏 12 张卡长得一模一样，
+    // 等于浪费了 142px 高度。摘录能让人一眼认出是哪份文件。
     var cover = d.thumb
       ? '<img loading="lazy" src="' + PREFIX + '/api/doc/' + d.id + '/thumb" alt="">'
-      : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>';
+      : (d.excerpt
+          ? '<span class="doc-excerpt">' + esc(d.excerpt) + '</span>'
+          : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>');
     var badge = d.hit_count ? '<span class="doc-badge">' + d.hit_count + ' 处</span>' : '';
     var snip = d.snippet ? '<p class="doc-snip">' + d.snippet + '</p>' : '';
     var metaBits = [];
@@ -294,31 +403,49 @@
       }
       if (act === 'collection') {
         if (!state.collections.length) {
-          var name = prompt('新建合集名称：');
-          if (!name) return;
-          post('/collections', { name: name }).then(function (r) {
-            return post('/bulk', { ids: ids, action: 'collection', value: r.id });
-          }).then(function () { toast('已加入合集'); loadCollections(); });
+          // 还没有合集：先建一个再加进去（一次弹窗做完，不让用户跑两趟）
+          askText({ title: '新建合集', label: '合集名称', ok: '创建并加入',
+            placeholder: '如：2026 年课件', required: '请输入合集名称' })
+            .then(function (name) {
+              if (!name) return;
+              return post('/collections', { name: name }).then(function (r) {
+                return post('/bulk', { ids: ids, action: 'collection', value: r.id });
+              }).then(function () { toast('已创建并加入合集'); loadCollections(); });
+            });
           return;
         }
-        var names = state.collections.map(function (c, i) { return (i + 1) + '. ' + c.name; }).join('\n');
-        var pick = prompt('加入哪个合集？输入序号\n' + names);
-        var idx = parseInt(pick, 10) - 1;
-        if (isNaN(idx) || !state.collections[idx]) return;
-        post('/bulk', { ids: ids, action: 'collection', value: state.collections[idx].id })
-          .then(function () { toast('已加入'); loadCollections(); });
+        // 改成列表选择：原来让人「输入序号」，序号会看错、合集多了还数不过来
+        askPick({
+          title: '把这 ' + ids.length + ' 份加入合集',
+          items: state.collections.map(function (c) {
+            return { value: c.id, label: c.name,
+                     note: (c.docs ? c.docs.length : c.n || 0) + ' 份' };
+          })
+        }).then(function (cid) {
+          if (!cid) return;
+          post('/bulk', { ids: ids, action: 'collection', value: cid })
+            .then(function () { toast('已加入合集'); loadCollections(); });
+        });
         return;
       }
       if (act === 'family') {
         openFamPicker(ids);
         return;
       }
-      var label = act === 'batch' ? '批次名' : '标签（逗号分隔）';
-      var val = prompt(label);
-      if (val == null || !val.trim()) return;
-      post('/bulk', { ids: ids, action: act, value: val.trim() }).then(function () {
-        toast('已更新 ' + ids.length + ' 份');
-        state.selected = {}; syncSelection(); loadFacets(); refresh();
+      var isBatch = act === 'batch';
+      askText({
+        title: isBatch ? '设置批次' : '追加标签',
+        label: isBatch ? '批次名' : '标签（逗号分隔）',
+        placeholder: isBatch ? '如：2026 秋' : '如：专利, 标准',
+        hint: isBatch ? '同一批次的文档会在书架里按批次归组。'
+                      : '多个标签用逗号分隔；已存在的标签会合并，不会重复。',
+        ok: '应用'
+      }).then(function (val) {
+        if (!val) return;
+        return post('/bulk', { ids: ids, action: act, value: val }).then(function () {
+          toast('已更新 ' + ids.length + ' 份');
+          state.selected = {}; syncSelection(); loadFacets(); refresh();
+        });
       });
     });
   }
@@ -624,20 +751,35 @@
       }).join('');
 
       renderSidebar();
-      return renderGroups(h.families, h.recent);
+      return renderGroups(h.families, h.recent, h.families_more);
     });
   }
 
   function famKey(f) { return f.orphan ? '__orphan__' : f.key; }
 
-  function renderGroups(families, recent) {
+  // 单篇专题：不占一整行分组，收成一个紧凑目录块（点进去仍是各自的专题页）
+  function moreFamiliesHtml(more) {
+    if (!more || !more.length) return '';
+    return '<div class="group group-more">' +
+      '<div class="group-head static"><span class="g-name">其他专题</span>' +
+      '<span class="g-count">' + more.length + '</span>' +
+      '<span class="g-more">点开看 →</span></div>' +
+      '<div class="more-list">' + more.map(function (f) {
+        return '<a class="more-item" href="' + PREFIX + '/?topic=' + esc(f.id) + '">' +
+          '<span class="mi-name">' + esc(f.key) + '</span>' +
+          '<span class="mi-n">' + f.count + '</span></a>';
+      }).join('') + '</div></div>';
+  }
+
+  function renderGroups(families, recent, more) {
     state.homeFamilies = families || [];
     if (!families || !families.length) {
-      $('#groups').innerHTML = recent && recent.length
+      $('#groups').innerHTML = (recent && recent.length
         ? '<div class="group"><div class="group-head"><span class="g-name">最近入库</span>' +
           '<span class="g-count">' + recent.length + '</span></div><div class="group-docs">' +
           recent.map(docCard).join('') + '</div></div>'
-        : emptyHtml('还没有文档', '点右上角「入库」，把课件、专利、标准批量拖进来。');
+        : emptyHtml('还没有文档', '点右上角「入库」，把课件、专利、标准批量拖进来。'))
+        + moreFamiliesHtml(more);
       return Promise.resolve();
     }
     groupGen++;
@@ -651,7 +793,7 @@
         monthBar(f, i) +
         '<div class="group-docs" data-gdocs="' + i + '"></div>' +
         '<div class="group-foot" data-gfoot="' + i + '"></div></div>';
-    }).join('');
+    }).join('') + moreFamiliesHtml(more);
     // 每个专题各自决定展开多少份：默认 state.homeLimit（4），
     // 用户点该专题自己的「展开更多」才继续加下一批。
     // 页面高度只会在用户主动点击时增长 —— 不会再出现「滚到底 → 全站专题
@@ -2751,9 +2893,14 @@
       }
     });
     $('#btnNewColl').addEventListener('click', function () {
-      var name = prompt('合集名称');
-      if (!name) return;
-      post('/collections', { name: name }).then(function () { loadCollections(); toast('已创建'); });
+      askText({ title: '新建合集', label: '合集名称', ok: '创建',
+        placeholder: '如：2026 年课件', required: '请输入合集名称' })
+        .then(function (name) {
+          if (!name) return;
+          post('/collections', { name: name }).then(function () {
+            loadCollections(); toast('合集已创建');
+          });
+        });
     });
 
     // ---- 我的 ----
@@ -2775,19 +2922,15 @@
       $$('#modeSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
       doSearch(false);
     });
-    $('#groupSeg').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-group]');
-      if (!b) return;
-      state.group = b.getAttribute('data-group');
-      $$('#groupSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    // 分组方式 / 排序：下拉（原来是分段按钮，8 个控件把工具条挤满）
+    var groupSel = $('#groupSel');
+    if (groupSel) groupSel.addEventListener('change', function () {
+      state.group = groupSel.value;
       doSearch(false);
     });
-    var sortSeg = $('#sortSeg');
-    if (sortSeg) sortSeg.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-sort]');
-      if (!b) return;
-      state.sort = b.getAttribute('data-sort');
-      $$('#sortSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    var sortSel = $('#sortSel');
+    if (sortSel) sortSel.addEventListener('change', function () {
+      state.sort = sortSel.value;
       doSearch(false);
     });
     // ---- 筛选抽屉（手机端） ----
@@ -2823,12 +2966,8 @@
       $$('#modeSeg button').forEach(function (x) {
         x.classList.toggle('on', x.getAttribute('data-mode') === 'exact');
       });
-      $$('#groupSeg button').forEach(function (x) {
-        x.classList.toggle('on', x.getAttribute('data-group') === 'family');
-      });
-      $$('#sortSeg button').forEach(function (x) {
-        x.classList.toggle('on', x.getAttribute('data-sort') === 'new');
-      });
+      var gs = $('#groupSel'); if (gs) gs.value = 'family';
+      var ss2 = $('#sortSel'); if (ss2) ss2.value = 'new';
       doSearch(false);
       updateFilterCount();
     });
@@ -3098,9 +3237,7 @@
     if (sp.get('unfiled')) state.unfiled = 1;
     if (state.q) $('#q').value = state.q;
     if (state.sort) {
-      $$('#sortSeg button').forEach(function (x) {
-        x.classList.toggle('on', x.getAttribute('data-sort') === state.sort);
-      });
+      var ss3 = $('#sortSel'); if (ss3) ss3.value = state.sort;
     }
     if (state.mode) {
       $$('#modeSeg button').forEach(function (x) {
@@ -3108,9 +3245,7 @@
       });
     }
     if (state.group) {
-      $$('#groupSeg button').forEach(function (x) {
-        x.classList.toggle('on', x.getAttribute('data-group') === state.group);
-      });
+      var gs2 = $('#groupSel'); if (gs2) gs2.value = state.group;
     }
 
     // 从阅读页返回时，先取出上次的位置（读完即清，只恢复一次）

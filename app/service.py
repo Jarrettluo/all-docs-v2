@@ -243,6 +243,7 @@ def _parse_job(doc_id: str) -> None:
         meta_obj.update({k: v for k, v in meta.items() if v not in ("", None)})
         meta_obj.update(guessed)
         blocks_json = json.dumps(blocks[:4000], ensure_ascii=False)
+        excerpt = db.make_excerpt(blocks)
 
         # 专题归属。
         #
@@ -273,10 +274,10 @@ def _parse_job(doc_id: str) -> None:
 
         db.ex(
             "UPDATE docs SET status='ready', error='', page_count=?, char_count=?, thumb=?, "
-            "meta=?, blocks=?, doc_no=?, year=?, family=?, family_id=?, batch=?, tags=?, ocr=?, updated_at=? "
+            "meta=?, blocks=?, excerpt=?, doc_no=?, year=?, family=?, family_id=?, batch=?, tags=?, ocr=?, updated_at=? "
             "WHERE id=?",
             (len(pages), chars, thumb, json.dumps(meta_obj, ensure_ascii=False), blocks_json,
-             guessed["doc_no"], guessed["year"], family, family_id, batch,
+             excerpt, guessed["doc_no"], guessed["year"], family, family_id, batch,
              json.dumps(tags, ensure_ascii=False), data.get("ocr", 0), db.now(), doc_id))
     except Exception as e:
         db.set_status(doc_id, "failed", f"{type(e).__name__}: {e}")

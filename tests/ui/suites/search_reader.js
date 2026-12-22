@@ -57,25 +57,38 @@ exports.run = async function (s, R, ctx) {
   await s.checkWithShot(fpExists === 1, '筛选区存在');
 
   if (fpExists) {
-    // 分组方式与排序都在
-    const groupBtns = await s.count('#groupSeg button');
-    const sortBtns = await s.count('#sortSeg button');
-    await s.checkWithShot(groupBtns >= 2, '筛选面板有分组方式选项',
-      `实际 ${groupBtns}`);
-    await s.checkWithShot(sortBtns >= 2, '筛选面板有排序选项', `实际 ${sortBtns}`);
+    // 分组方式与排序：已从「两组分段按钮（8 个控件）」改成两个下拉
+    // （工具条原来挤了 11 个可点元素，拥挤且难扫读）。
+    const groupOpts = await s.page.evaluate(() =>
+      (document.getElementById('groupSel') || {}).options
+        ? document.getElementById('groupSel').options.length : 0);
+    const sortOpts = await s.page.evaluate(() =>
+      (document.getElementById('sortSel') || {}).options
+        ? document.getElementById('sortSel').options.length : 0);
+    await s.checkWithShot(groupOpts >= 4, '筛选面板有分组方式选项',
+      `实际 ${groupOpts}`);
+    await s.checkWithShot(sortOpts >= 4, '筛选面板有排序选项', `实际 ${sortOpts}`);
 
-    // 桌面端分组/排序是内联分段控件，点了立即生效，没有「应用」按钮
+    // 桌面端分组/排序是内联下拉，改了立即生效，没有「应用」按钮
     const segOk = await s.page.evaluate(() => {
-      const b = document.querySelector('#groupSeg button:last-child');
-      if (!b) return false;
-      b.click();
+      const el = document.getElementById('groupSel');
+      if (!el) return false;
+      el.value = 'kind';
+      el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     });
     if (segOk) {
       await s.wait(1800);
-      await s.checkWithShot(true, '切换分组方式生效（桌面内联控件）');
+      await s.checkWithShot(true, '切换分组方式生效（桌面内联下拉）');
+      // 切回去，别影响后续用例
+      await s.page.evaluate(() => {
+        const el = document.getElementById('groupSel');
+        el.value = 'family';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await s.wait(1200);
     } else {
-      await s.R.ok('无分组分段控件（跳过）');
+      await s.R.ok('无分组下拉（跳过）');
     }
   }
 
