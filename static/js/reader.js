@@ -1831,12 +1831,21 @@
       $('#btnDl').href = PREFIX + '/api/doc/' + d.id + '/download';
 
       // 模式决策：
+      // 0) HTML 一律先用原文版面 —— 它就是「网页」，重排出来只是把
+      //    HTML 标签剥掉后的纯文本，样式、布局、交互全没了，
+      //    打开分享链接的人想看的就是那个页面本身。
+      //    （2026-12-22 佳瑞报「分享链接无法预览」，实际是死循环修好后
+      //      落在重排模式，看到的是一大段无格式文字。）
       // 1) 带页码/关键词跳转（仅 PDF 拆页有意义）→ 原文
       // 2) 否则沿用上次记住的模式（对所有 PDF / 图片生效）
       // 3) 默认重排
       var savedMode = localStorage.getItem('ad-reader-mode');
       var canOrig = hasOriginal(d);
-      if (d.ext === 'pdf' && (jumpPage > 1 || jumpQ)) {
+      if (isHtmlExt(d.ext)) {
+        mode = 'original';
+        // 不写 localStorage：HTML 默认原文是格式决定的，不是用户偏好，
+        // 别让它去影响别的 PDF 的默认模式
+      } else if (d.ext === 'pdf' && (jumpPage > 1 || jumpQ)) {
         mode = 'original';
         localStorage.setItem('ad-reader-mode', 'original');
       } else if (savedMode === 'original' && canOrig) {

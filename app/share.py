@@ -203,6 +203,67 @@ def revoke(sid: str) -> bool:
     return True
 
 
+# ---------------- 访问凭证（密码通过的证明） ----------------
+#
+# 为什么需要：分享页输完密码后要跳去 /s/{token}/view 阅读，
+# 而那个页面是 GET 导航，带不了自定义头，也没法把密码塞进 URL
+# （会留在历史记录和 Referer 里）。所以要种一个签名 Cookie 当凭证。
+#
+# 之前根本没有这套东西，导致两个后果：
+#   1. 输入正确密码后点「在线浏览」→ view 看到有密码 → 302 回落地页
+#      → 前端又跳 view → 无限循环，用户看到的就是「无法预览」
+#   2. 更严重：/api/doc/{id}/page/1?share={token} 只校验 token 存在、
+#      不校验密码 → 知道 token 的人可以完全绕过密码读全文
+COOKIE_PREFIX = "ad_sh_"
+ACCESS_TTL = 12 * 3600          # 凭证最长 12 小时（分享本身可能更短，取小）
+
+
+def _sign(payload: str) -> str:
+    from . import auth
+    return hmac.new(auth.secret().encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def cookie_name(token: str) -> str:
+    return COOKIE_PREFIX + (token or "")
+
+
+def make_access(token: str, expires_at=None) -> str:
+    """生成访问凭证值：{exp}.{sig}，签名绑死 token。"""
+    import time as _t
+    exp = int(_t.time()) + ACCESS_TTL
+    # 分享自己快过期时，凭证也不该活得更久
+    if expires_at is not None:
+        try:
+            e = expires_at
+            if isinstance(e, str):
+                e = datetime.fromisoformat(e.replace("Z", "+00:00"))
+            if e is not None:
+                if e.tzinfo is None:
+                    e = e.replace(tzinfo=timezone.utc)
+                left = int((e - datetime.now(timezone.utc)).total_seconds())
+                if left > 0:
+                    exp = min(exp, int(_t.time()) + left)
+                else:
+                    return ""
+        except Exception:
+            pass
+    payload = f"{token}|{exp}"
+    return f"{exp}.{_sign(payload)}"
+
+
+def check_access_value(token: str, value: str) -> bool:
+    """校验凭证值是否有效（签名对、未过期、绑的是这个 token）。"""
+    import time as _t
+    try:
+        exp_s, sig = (value or "").split(".", 1)
+        exp = int(exp_s)
+    except Exception:
+        return False
+    if exp < int(_t.time()):
+        return False
+    return hmac.compare_digest(sig, _sign(f"{token}|{exp}"))
+
+
 def check_access(token: str, password: str = "") -> tuple[dict | None, str]:
     """校验访问权限。返回 (share_row, 错误信息)。"""
     row = get_by_token(token)

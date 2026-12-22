@@ -76,10 +76,15 @@ def _is_public(path: str) -> bool:
 
 
 def _share_doc_id(request: Request) -> str:
-    """若请求带了有效的分享 token，返回它授权的 doc_id，否则空串。
+    """若请求带了有效且已通过的分享 token，返回它授权的 doc_id，否则空串。
 
     分享链接要能「浏览」而不只是下载，所以阅读页会以 ?share=<token>
     调 /api/doc/{id}/* 只读接口。这里只放行该 token 绑定的那一份文档。
+
+    【安全】必须同时校验访问凭证（密码通过的 cookie），
+    只校验 token 存在是不够的 —— 那样任何拿到链接的人都能
+    /api/doc/{id}/page/1?share={token} 直接把全文读走，密码形同虚设。
+    （2026-12-22 实测确认过这个绕过，已修。）
     """
     tok = (request.query_params.get("share") or "").strip()
     if not tok:
@@ -87,6 +92,10 @@ def _share_doc_id(request: Request) -> str:
     row = share.get_by_token(tok)
     if not row or share.is_expired(row):
         return ""
+    # 有密码的分享：必须已经通过 verify（凭证由 /api/s/{token}/verify 种下）
+    if row.get("password_hash"):
+        if not share.check_access_value(tok, request.cookies.get(share.cookie_name(tok), "")):
+            return ""
     return row["doc_id"]
 
 
@@ -2665,8 +2674,14 @@ def share_view(token: str, request: Request):
     if not row or share.is_expired(row):
         raise HTTPException(410, "链接不存在或已失效")
     if row["password_hash"]:
-        # 有密码的先回落地页（那边有密码框），验证后再跳到这里
-        return RedirectResponse(f"{req_prefix(request)}/s/{token}", status_code=302)
+        # 有密码的分享：必须有 verify 种下的访问凭证才放行。
+        # 原来这里是无条件 302 回落地页（注释写着「验证后再跳到这里」，
+        # 但当时根本没有「已通过验证」的状态可查）—— 结果输入正确密码后
+        # 点「在线浏览」会在两个页面之间无限 302 循环，用户看到的就是
+        # 「无法预览」。凭证机制补上后这条路径才真正走得通。
+        ok = share.check_access_value(token, request.cookies.get(share.cookie_name(token), ""))
+        if not ok:
+            return RedirectResponse(f"{req_prefix(request)}/s/{token}", status_code=302)
     doc = db.doc_by_id(row["doc_id"])
     if not doc:
         raise HTTPException(404, "文档已被删除")
@@ -2703,6 +2718,7 @@ def share_info(token: str, request: Request):
             "id": m["id"], "title": m["title"], "kind": m.get("kind"),
             "size": m.get("size"), "page_count": m.get("page_count"),
             "ext": m.get("ext"), "created_at": m.get("created_at"),
+            "display_title": db._with_ext(m["title"] or "", m.get("ext") or ""),
         } for m in share.members_of(dict(row))]
 
     return out({
@@ -2722,6 +2738,8 @@ def share_info(token: str, request: Request):
             "id": doc["id"], "title": doc["title"], "kind": doc["kind"],
             "size": doc["size"], "page_count": doc["page_count"],
             "ext": doc["ext"], "created_at": doc["created_at"],
+            # 分享落地页也显示带扩展名的标题，和站内一致
+            "display_title": db._with_ext(doc["title"] or "", doc.get("ext") or ""),
         } if doc else None,
         "members": members,
         "member_count": len(members) if members else (1 if doc else 0),
@@ -2729,8 +2747,13 @@ def share_info(token: str, request: Request):
 
 
 @app.post("/api/s/{token}/verify")
-def share_verify(token: str, payload: dict = Body(default={})):
-    """校验密码并返回下载直链。"""
+def share_verify(token: str, request: Request, payload: dict = Body(default={})):
+    """校验密码并返回下载直链；同时种下访问凭证。
+
+    凭证的作用见 share.make_access 的注释 —— 没有它，
+    「在线浏览」会在落地页和阅读页之间无限 302 循环（用户看到的就是
+    「输入密码后无法预览」），而且 ?share= 参数能完全绕过密码读全文。
+    """
     row, err = share.check_access(token, (payload.get("password") or "").strip())
     if err:
         raise HTTPException(403 if "密码" in err else 410, err)
@@ -2741,7 +2764,18 @@ def share_verify(token: str, payload: dict = Body(default={})):
         raise HTTPException(404, str(e))
     except store.StorageError as e:
         raise HTTPException(e.status, str(e))
-    return out({"download": url, "preview": pv})
+
+    resp = JSONResponse({"code": 0, "msg": "", "data": {"download": url, "preview": pv}})
+    # 无密码的分享也种 —— 统一走「有凭证才能读」这一条路径，少一个分支少一个洞
+    value = share.make_access(token, row.get("expires_at"))
+    if value:
+        resp.set_cookie(
+            share.cookie_name(token), value,
+            max_age=share.ACCESS_TTL,
+            httponly=True, samesite="lax", path="/",
+            secure=(request.headers.get("x-forwarded-proto") or "").split(",")[0].strip() == "https",
+        )
+    return resp
 
 
 @app.get("/api/s/{token}/download")

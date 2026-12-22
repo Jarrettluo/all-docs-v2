@@ -778,6 +778,82 @@ def test_batch6(adm, u1, u2_global=None):
 
 
 # ══════════════════════════════════════════════════════════════
+# 5e. 分享密码 → 在线浏览（凭证链路）
+# ══════════════════════════════════════════════════════════════
+def test_share_view(u1):
+    section("5e. 分享密码 → 在线浏览")
+
+    st, j, _, _ = upload("分享预览测试.txt",
+                         "分享预览用的文档内容，需要足够的字数以便分页。".encode(), u1)
+    did = ((j.get("data") or {}).get("files") or [{}])[0].get("id", "")
+    if not did:
+        bad("测试文档上传失败")
+        return
+    time.sleep(3)
+
+    st, j, _, _ = call(f"/api/doc/{did}/share", "POST",
+                       {"days": 3, "password": "s3cret"}, u1)
+    if st != 200:
+        bad(f"创建带密码分享失败 {st} {msg(j)}")
+        return
+    tok = (j.get("data") or {}).get("token", "")
+    ok("带密码分享已创建")
+
+    # 1) verify 必须种访问凭证（这是「无法预览」的根因）
+    st, j, _, hd = call(f"/api/s/{tok}/verify", "POST", {"password": "s3cret"})
+    cookies = hd.get_all("Set-Cookie") or [] if hd else []
+    has_sh = any(c.startswith("ad_sh_" + tok) for c in cookies)
+    if st == 200 and has_sh:
+        ok("verify 种下分享访问凭证（ad_sh_<token>）")
+    else:
+        bad(f"verify 没种凭证：status={st} cookies={cookies}")
+
+    # 从响应里取出 cookie 值
+    shval = ""
+    for c in cookies:
+        if c.startswith("ad_sh_" + tok):
+            shval = c.split(";")[0]
+            break
+
+    # 2) 带凭证 → /s/{token}/view 应 200（不是 302 弹回落地页）
+    st, _, _, _ = call(f"/s/{tok}/view", cookie=shval)
+    if st == 200:
+        ok("带凭证可进入在线浏览（不再 302 循环）")
+    else:
+        bad(f"带凭证仍被弹回：{st}")
+
+    # 3) 不带凭证 → 应 302 回落地页
+    st, _, _, hd = call(f"/s/{tok}/view")
+    if st == 302:
+        ok("无凭证访问 view 被挡回（302）")
+    else:
+        bad(f"无凭证竟然放行：{st}")
+
+    # 4) 【安全】只有 token、没有密码凭证 → 页面接口必须拒绝
+    #    修之前这里是 200，等于分享密码形同虚设
+    st, _, _, _ = call(f"/api/doc/{did}/page/1?share={tok}")
+    if st == 401:
+        ok("仅凭 token 读不到内容（密码不可绕过）")
+    else:
+        bad(f"安全漏洞：仅凭 token 就能读页面（{st}）")
+
+    # 5) 带凭证 → 页面接口应放行
+    st, _, _, _ = call(f"/api/doc/{did}/page/1?share={tok}", cookie=shval)
+    if st == 200:
+        ok("带凭证可正常读页面（分享预览可用）")
+    else:
+        bad(f"带凭证读页面失败：{st}")
+
+    # 6) 错误密码不给凭证
+    st, j, _, hd = call(f"/api/s/{tok}/verify", "POST", {"password": "wrong"})
+    cookies = hd.get_all("Set-Cookie") or [] if hd else []
+    if st == 403 and not any(c.startswith("ad_sh_" + tok) for c in cookies):
+        ok("密码错误时不下发凭证")
+    else:
+        bad(f"错误密码竟拿到凭证：status={st}")
+
+
+# ══════════════════════════════════════════════════════════════
 # 6. 系统
 # ══════════════════════════════════════════════════════════════
 def test_system(adm):
@@ -826,6 +902,7 @@ def main():
     test_upload(adm, u1)
     test_search(adm)
     test_share(adm, u1)
+    test_share_view(u1)
     test_trash(adm, u1, u2)
     test_batch5(adm, u1)
     test_batch6(adm, u1, u2)

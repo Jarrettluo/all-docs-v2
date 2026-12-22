@@ -24,7 +24,7 @@
 
   function render(info) {
     var d = info.doc;
-    $('#sTitle').textContent = d ? d.title : '文件已删除';
+    $('#sTitle').textContent = d ? (d.display_title || d.title) : '文件已删除';
     if (d) {
       var bits = [KIND[d.kind] || d.kind, fmtSize(d.size)];
       if (d.page_count) bits.push(d.page_count + ' 页');
