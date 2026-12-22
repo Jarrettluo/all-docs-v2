@@ -1126,7 +1126,9 @@ def users_delete(user_id: str, request: Request):
     try:
         users.delete(user_id, self_id=self_row["id"])
     except users.UserError as e:
-        raise HTTPException(400, str(e))
+        # 「不存在」是 404，其余（删自己、最后一个管理员）是 400。
+        # 全判 400 会让调用方分不清「参数错」和「资源没了」。
+        raise HTTPException(404 if "不存在" in str(e) else 400, str(e))
     return out({"deleted": True})
 
 
@@ -2026,7 +2028,6 @@ def collection_create(request: Request, payload: dict = Body(...)):
     return out({"id": cid})
 
 
-@app.post("/api/collections/{cid}/docs")
 def _own_doc(row: dict, me_row: dict, *, perm: str = "") -> None:
     """文档归属校验：自己的随便管，别人的要特权。
 
@@ -2065,6 +2066,7 @@ def _own_collection(cid: str, request: Request) -> dict:
     return row
 
 
+@app.post("/api/collections/{cid}/docs")
 def collection_add(cid: str, request: Request, payload: dict = Body(...)):
     _own_collection(cid, request)
     doc_id = (payload.get("doc_id") or "").strip()

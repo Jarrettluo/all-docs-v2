@@ -341,16 +341,20 @@ _MAGIC: dict[str, tuple[bytes, ...]] = {
 
 def _check_magic(path: str, ext: str) -> None:
     """校验文件真实内容与扩展名是否匹配。不匹配直接拒。"""
-    rules = _MAGIC.get(ext)
-    if not rules:
-        return
     try:
         with open(path, "rb") as f:
             head = f.read(16)
     except OSError:
         return
+    # 空文件检查必须在「有无魔数规则」之前 ——
+    # txt/csv/md 没有魔数规则，原来直接 return 了，
+    # 于是一个 0 字节的 .txt 能正常入库（解析出 0 页、0 字，
+    # 在书架上是张空卡片，还会占掉 sha256 让后续同名空文件被判重复）。
     if not head:
         raise ValueError("文件是空的")
+    rules = _MAGIC.get(ext)
+    if not rules:
+        return
     if any(head.startswith(m) for m in rules):
         # webp 还要看第 8-12 字节是不是 WEBP
         if ext == "webp" and head[8:12] != b"WEBP":
