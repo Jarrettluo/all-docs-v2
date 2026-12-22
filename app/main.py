@@ -2114,6 +2114,7 @@ def bulk(request: Request, payload: dict = Body(...)):
         me_row = _require(request, "view")
         can_del_others = users.has_perm(me_row, "delete")
         denied = []
+        deleted: list[dict] = []
         for i in ids:
             row = db.doc_by_id(i)
             if not row:
@@ -2124,9 +2125,27 @@ def bulk(request: Request, payload: dict = Body(...)):
                 denied.append(row.get("title") or i)
                 continue
             service.delete_doc(i)
+            deleted.append(row)
+
+        # 批量删除必须逐份记审计。
+        #
+        # 之前这里一行审计都没有 —— 单份删除（doc_delete）记了，
+        # 批量删除漏了，于是「谁在什么时候删了什么」这条链路有个缺口。
+        # 2026-12-22 实测撞到：一份文档 12:53 进了回收站，
+        # audit_logs 里查不到任何 delete 记录，只能靠 docs.deleted_at 猜。
+        # 批量删除恰恰是最需要留痕的操作（一次能删一批）。
+        for row in deleted:
+            audit.log(audit.DELETE, user_row=me_row, target_type="doc",
+                      target_id=row.get("id") or "",
+                      target_name=row.get("title") or "",
+                      ip=_client_ip(request),
+                      detail=f"批量删除（移入回收站，"
+                             f"{service.TRASH_KEEP_DAYS} 天内可恢复）"
+                             f" 大小 {row.get('size') or 0} 字节")
+
         if denied:
-            return out({"done": len(ids) - len(denied), "denied": denied})
-        return out({"done": len(ids)})
+            return out({"done": len(deleted), "denied": denied})
+        return out({"done": len(deleted)})
 
     # 其余动作都是「改元数据 / 加合集」，属于上传权限范畴
     _require(request, "upload")

@@ -269,9 +269,17 @@ def run(c: "Client", R: "Report", ctx: dict):
         r = u.post("/api/download-zip", {"ids": bid})
         R.eq(r.status, 200, "有下载权限可打包")
 
-        # bulk 删除
+        # bulk 删除 + 审计留痕（这条是 2026-12-22 线上发现的缺口：
+        # 单份删除记审计，批量删除没记，导致「谁删了什么」查不到）
         r = u.post("/api/bulk", {"ids": bid, "action": "delete"})
         R.eq(r.status, 200, "批量删除")
+        R.eq((r.data or {}).get("done"), len(bid), "返回实际删除份数")
+
+        time.sleep(1)
+        r = adm.get("/api/admin/audit?action=delete&days=1&limit=50")
+        audited = [x.get("target_id") for x in ((r.data or {}).get("items") or [])]
+        R.check(all(i in audited for i in bid),
+                "批量删除逐份写入审计", f"审计到 {len(audited)} 条，期望含 {len(bid)} 份")
 
     # ══════════════════════════════════════════════════════
     R.section("L. 标签管理与阅读统计")
