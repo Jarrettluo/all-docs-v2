@@ -215,9 +215,16 @@ body.adm {
   padding: 0 4px; line-height: 15px; vertical-align: 1px;
 }
 
-.adm-empty {
+/* 注意：必须写成 `.adm-table td.adm-empty`（特异性 0,2,1）。
+   只写 `.adm-empty`（0,1,0）会被上面 `.adm-table th, .adm-table td`
+   的 padding:9px 12px 压掉 —— 空态就变成一行贴着边的小字，
+   和设计意图（40px 留白 + 居中）差很远。
+   2026-12-22 UI 测试量到实际高度只有 40px（应为 98px 左右）。 */
+.adm-empty,
+.adm-table td.adm-empty {
   padding: 40px 20px; text-align: center;
   color: var(--ink-4); font-size: 13px;
+  white-space: normal;
 }
 
 /* ---------------- 分页 ---------------- */

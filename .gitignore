@@ -18,3 +18,4 @@ data/
 # 测试报告（每次生成，内容随环境变化，不入库）
 tests/report.json
 __pycache__/
+tests/ui-report.json

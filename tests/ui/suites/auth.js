@@ -1,0 +1,148 @@
+/* UI 用例：登录、注册、退出（含错误提示与跳转） */
+'use strict';
+
+const PW = 'UiTest1234!';
+
+exports.run = async function (s, R, ctx) {
+  const { Session } = ctx;
+
+  R.section('U1. 登录页');
+
+  // 错误密码要有明确提示，且按钮要恢复可点（不能一直卡在「登录中…」）
+  let s2 = new Session(await ctx.newPage(), ctx.base, R);
+  await s2.goto('/login');
+  await s2.until('#username');
+  await s2.fill('#username', ctx.cred.adm.user);
+  await s2.fill('#pw', 'wrong-password-xyz');
+  await s2.clickJs('#btnLogin');
+  const errShown = await s2.until(() => {
+    const e = document.getElementById('loginErr');
+    return e && (e.textContent || '').trim().length > 0;
+  }, 10000);
+  await s2.checkWithShot(errShown, '错误密码显示错误提示');
+  const btnText = await s2.text('#btnLogin');
+  await s2.checkWithShot(/登录/.test(btnText) && !/中/.test(btnText),
+    '登录失败后按钮恢复可点', `按钮文字 ${JSON.stringify(btnText)}`);
+  const stillLogin = await s2.page.evaluate(() => location.pathname.includes('/login'));
+  await s2.checkWithShot(stillLogin, '错误密码停留在登录页');
+
+  // 空提交不跳转、不报 JS 错
+  await s2.goto('/login');
+  await s2.until('#btnLogin');
+  await s2.clickJs('#btnLogin');
+  await s2.wait(600);
+  const stillOnLogin = await s2.page.evaluate(() => location.pathname.includes('/login'));
+  await s2.checkWithShot(stillOnLogin, '空表单提交不跳转');
+
+  // 未登录访问受保护页 → 跳登录并带 next
+  await s2.goto('/admin');
+  await s2.wait(900);
+  const toLogin = await s2.page.evaluate(() => location.pathname.includes('/login'));
+  await s2.checkWithShot(toLogin, '未登录访问 /admin 跳转到登录页');
+  const nextParam = await s2.page.evaluate(() => new URLSearchParams(location.search).get('next'));
+  await s2.checkWithShot(!!nextParam && String(nextParam).includes('admin'),
+    '跳转时带上 next 参数', `实际 ${JSON.stringify(nextParam)}`);
+
+  // 正确登录 → 跳回首页
+  const okLogin = await s2.login(ctx.cred.adm.user, PW);
+  await s2.checkWithShot(okLogin, '正确密码登录成功并跳出登录页');
+  await s2.wait(800);
+  const onShelf = await s2.page.evaluate(() =>
+    location.pathname === '/' || location.pathname.endsWith('/'));
+  await s2.checkWithShot(onShelf, '登录后落到书架页');
+
+  // 带 next 登录后应回原页面
+  const s3 = new Session(await ctx.newPage(), ctx.base, R);
+  await s3.goto('/login?next=%2Fadmin');
+  await s3.until('#username');
+  await s3.fill('#username', ctx.cred.adm.user);
+  await s3.fill('#pw', PW);
+  await s3.clickJs('#btnLogin');
+  await s3.until(() => !location.pathname.includes('/login'), 12000);
+  await s3.wait(700);
+  const landed = await s3.page.evaluate(() => location.pathname);
+  await s3.checkWithShot(landed.includes('/admin'),
+    '带 next 登录后回到目标页', `实际落在 ${landed}`);
+
+  // 已登录访问 /login → 直接回首页
+  const s4 = new Session(await ctx.newPage(), ctx.base, R);
+  await s4.login(ctx.cred.adm.user, PW);
+  await s4.goto('/login');
+  await s4.wait(900);
+  const bounced = await s4.page.evaluate(() => !location.pathname.includes('/login'));
+  await s4.checkWithShot(bounced, '已登录访问登录页自动跳走');
+
+  R.section('U2. 注册页与退出');
+
+  const s5 = new Session(await ctx.newPage(), ctx.base, R);
+  await s5.goto('/register');
+  const regReady = await s5.until('#regForm');
+  await s5.checkWithShot(regReady, '注册页可打开');
+
+  if (regReady) {
+    // 两次密码不一致
+    await s5.fill('#username', '13700009999');
+    await s5.fill('#pw', 'RegTest123');
+    await s5.fill('#pw2', 'RegTest999');
+    await s5.clickJs('#btnReg');
+    const mismatch = await s5.until(() => {
+      const e = document.getElementById('regErr');
+      return e && (e.textContent || '').trim().length > 0;
+    }, 8000);
+    await s5.checkWithShot(mismatch, '两次密码不一致有提示');
+    const errTxt = await s5.text('#regErr');
+    await s5.checkWithShot(/不一致|相同/.test(errTxt),
+      '提示文案说明是密码不一致', `实际 ${JSON.stringify(errTxt)}`);
+
+    // 正常注册
+    await s5.goto('/register');
+    await s5.until('#regForm');
+    await s5.fill('#username', '13700009999');
+    await s5.fill('#nickname', 'UI 测试用户');
+    await s5.fill('#pw', 'RegTest123');
+    await s5.fill('#pw2', 'RegTest123');
+    await s5.clickJs('#btnReg');
+    const regOk = await s5.until(() => !location.pathname.includes('/register'), 12000);
+    await s5.checkWithShot(regOk, '注册成功并跳出注册页');
+  }
+
+  // 退出登录
+  R.progress('U2 · 打开新页面准备测退出');
+  const s6 = new Session(await ctx.newPage(), ctx.base, R);
+  R.progress('U2 · 登录管理员');
+  await s6.login(ctx.cred.adm.user, PW);
+  R.progress('U2 · 打开书架');
+  await s6.goto('/');
+  await s6.wait(1200);
+  R.progress('U2 · 等侧栏退出按钮');
+  const hasSidebar = await s6.until('#btnLogout', 8000);
+  R.progress('U2 · 侧栏按钮 ' + (hasSidebar ? '已出现' : '未出现'));
+  if (hasSidebar) {
+    R.progress('U2 · 点击退出');
+    // 两个坑叠加：
+    //  1) 按钮里有 confirm()，没挂 dialog 处理器会阻塞页面（harness 已统一接受）
+    //  2) 退出后会立刻 location.replace，evaluate 的返回值可能来不及回来
+    // 所以和「等待导航」并行，并容忍 evaluate 抛错（点击已生效）。
+    await Promise.all([
+      s6.page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 20000 })
+        .catch(() => {}),
+      s6.page.evaluate(() => {
+        const b = document.getElementById('btnLogout');
+        if (b) b.click();
+      }).catch(() => {}),
+    ]);
+    await s6.wait(1500);
+    R.progress('U2 · 检查跳转后的地址');
+    const afterLogout = await s6.page.evaluate(() => location.pathname);
+    await s6.checkWithShot(afterLogout.includes('/login'),
+      '退出登录后跳回登录页', `实际 ${afterLogout}`);
+    R.progress('U2 · 访问 /api/me 验证会话已失效');
+    await s6.goto('/api/me');
+    const meStatus = await s6.page.evaluate(() => document.body.textContent.slice(0, 120));
+    R.progress('U2 · /api/me 返回已取到');
+    await s6.checkWithShot(/"code"\s*:\s*401/.test(meStatus),
+      '退出后会话失效（/api/me 401）', meStatus.slice(0, 80));
+  } else {
+    await s6.checkWithShot(false, '找到退出登录按钮');
+  }
+};
