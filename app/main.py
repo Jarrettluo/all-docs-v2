@@ -482,7 +482,9 @@ async def do_login(request: Request):
         left = max(0, auth._FAIL_LIMIT - auth.fail_count(ip))
         msg = "用户名或密码不正确"
         if left <= 3:          # 快到上限才提醒，平时不刷这个数字
-            msg += f"（还可试 {left} 次）"
+            msg = i18n.tr("用户名或密码不正确（还可试 {0} 次）").replace("{0}", str(left))
+        else:
+            msg = i18n.tr(msg)
         return JSONResponse({"code": 401, "msg": msg, "data": None}, status_code=401)
 
     auth.clear_failures(ip)
@@ -760,11 +762,11 @@ async def do_register(request: Request):
     except users.ValidationError as e:
         # 格式不对（账号不是手机号/邮箱、密码太短）：用户当场能改，
         # 不计入限速，否则连改几次密码就被锁，体验很差
-        return JSONResponse({"code": 400, "msg": str(e), "data": None}, status_code=400)
+        return JSONResponse({"code": 400, "msg": i18n.tr(str(e)), "data": None}, status_code=400)
     except users.UserError as e:
         # 重名这类是真冲突，计入限速（防脚本枚举账号）
         auth.note_reg_failure(ip)
-        return JSONResponse({"code": 400, "msg": str(e), "data": None}, status_code=400)
+        return JSONResponse({"code": 400, "msg": i18n.tr(str(e)), "data": None}, status_code=400)
 
     auth.clear_reg_failures(ip)
     users.touch_login(row["id"])

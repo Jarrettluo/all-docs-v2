@@ -224,11 +224,150 @@ def main() -> None:
     for tl in data["tr"]:
         data["tr"][tl] = {k: v for k, v in data["tr"][tl].items() if k in keep}
     data["keys"] = len(keep)
+    apply_overrides(data)
 
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=0, sort_keys=True)
     print(f"written {OUT} ({os.path.getsize(OUT)} bytes)")
     write_js_tables(data)
+
+
+
+
+# 机器翻译对短标签和术语很不稳（查看→Check、份→servings、关闭→closure、
+# 有效→efficient、版心→version heart…），这些常用词单独定死。
+# 应用时机在 MT 之后（见 apply_overrides），重跑 --force 也不会被覆盖。
+OVERRIDES: dict[str, dict[str, str]] = {
+    "en": {
+        "查看": "View", "关闭": "Close", "确定": "OK", "份": "docs",
+        "{0} 份": "{0} docs", "份数": "Count", "专题数": "Collections",
+        "文档数": "Documents", "年份": "Year", "状态": "Status",
+        "类型": "Type", "标题": "Title", "大小": "Size", "页数": "Pages",
+        "编号": "ID", "备注": "Notes", "原因": "Reason", "动作": "Action",
+        "详情": "Details", "最新": "Newest", "最早": "Oldest",
+        "全部": "All", "全部文档": "All documents", "全部类型": "All types",
+        "全部状态": "All statuses", "全部时间": "All time", "全部动作": "All actions",
+        "上传": "Upload", "下载": "Download", "分享": "Share", "删除": "Delete",
+        "编辑": "Edit", "创建": "Create", "新建": "New", "保存": "Save",
+        "取消": "Cancel", "复制": "Copy", "是": "Yes", "否": "No", "无": "None",
+        "我": "Me", "我的": "My", "读过": "Read", "书架": "Shelf", "目录": "Contents",
+        "检索": "Search", "筛选": "Filter", "排序": "Sort",
+        "按专题": "By collection", "按批次": "By batch", "按类型": "By type",
+        "按年份": "By year", "按月份": "By month", "按标题": "By title",
+        "按大小": "By size", "按页数": "By pages",
+        "模糊": "Fuzzy", "精确": "Exact", "检索方式": "Search mode",
+        "全屏演示": "Fullscreen", "夜读": "Dark", "纸白": "Paper", "米黄": "Cream",
+        "阅读": "Read", "在线浏览": "Read online", "原文版面": "Original layout",
+        "重排阅读": "Reflow", "字号": "Font size", "行距": "Line spacing",
+        "版心": "Margins", "版心已还原": "Margins reset", "缩放": "Zoom",
+        "放大": "Zoom in", "缩小": "Zoom out", "整页": "Fit page",
+        "宽": "Wide", "窄": "Narrow", "中": "Medium",
+        "管理员": "Admin", "普通用户": "User", "只读用户": "Viewer",
+        "内部可见": "Internal", "仅管理员": "Admins only",
+        "课程": "Course", "研讨": "Seminar", "系列": "Series",
+        "项目": "Project", "其他": "Other",
+        "已停用": "Disabled", "停用": "Disable", "启用": "Enable", "已启用": "Enabled",
+        "有效": "Active", "已失效": "Expired", "已过期": "Expired",
+        "即将过期": "Expiring soon", "剩余": "Remaining", "永久": "Permanent",
+        "永久有效": "Never expires", "有效期": "Expiry", "过期时间": "Expires at",
+        "访问记录": "Visit log", "操作记录": "Activity",
+        "操作详情": "Activity details", "审计": "Audit", "审计记录": "Audit log",
+        "统计": "Statistics", "系统管理": "Administration",
+        "已吊销": "Revoked", "签发令牌": "Issue token", "重置令牌": "Reset token",
+        "复制令牌": "Copy token", "接入 AI": "Connect AI", "提示词": "Prompt",
+        "调用次数": "Calls", "我的调用记录": "My calls",
+        "已移入回收站": "Moved to trash", "彻底删除": "Delete permanently",
+        "已彻底删除": "Permanently deleted", "恢复": "Restore", "已恢复": "Restored",
+        "回滚": "Roll back", "已归档": "Archived", "归档": "Archive",
+        "待归类": "Needs review", "改名/合并": "Rename / merge",
+        "加标签": "Add tags", "追加标签": "Add tags", "设置批次": "Set batch",
+        "所属用户": "Owner", "创建时间": "Created", "占用空间": "Storage used",
+        "文档总数": "Documents", "总页数": "Pages", "字符数": "Characters",
+        "{0} 字": "{0} chars", "{0} 字符": "{0} chars", "{0} 秒": "{0}s",
+        "{0} 个文件{1}": "{0} files{1}", "最近 7 天": "Last 7 days",
+        "最近 1 天": "Last 1 day", "无标题结构": "No headings",
+        "无分页": "No pages", "我的分享": "My shares", "我的合集": "My lists",
+        "我上传的": "My uploads", "我读过的": "My reading",
+        "确认密码": "Confirm password", "确认新密码": "Confirm new password",
+        "至少 6 位": "At least 6 characters", "查看详情": "View details",
+        "查看文字": "Show text", "查看结果": "View results",
+        "查看专题内容": "Open collection", "查找专题": "Search collections",
+        "已入库": "Ingested", "入库": "Ingest", "入库时间": "Ingested at",
+        "最近入库": "Recently added", "全文档首页": "All Docs home",
+        "开始入库": "Start ingest", "拖入文件": "Drop files",
+        "支持批量拖入": "Drop files here", "松手即入库": "Drop to upload",
+        "打开该文档": "Open document", "上传者": "Uploader", "失败原因": "Failure reason",
+        "密码不正确": "Incorrect password", "原密码不正确": "Current password is incorrect",
+        "应用": "Apply", "收藏": "Save", "收藏到合集": "Save to list",
+        "加入合集": "Add to list", "删除合集": "Delete list", "新建合集": "New list",
+        "合集": "List", "合集名称": "List name", "合集已创建": "List created",
+        "暂无合集": "No lists yet", "暂无专题": "No collections yet",
+        "还没有合集": "No lists yet", "还没有专题": "No collections yet",
+        "新建专题": "New collection", "编辑专题": "Edit collection",
+        "删除专题": "Delete collection", "专题": "Collection", "专题不存在": "Collection not found",
+        "专题加载失败": "Failed to load collection",
+        "同专题": "Same collection", "归入专题": "Add to collection",
+        "分享专题": "Share collection", "其他专题": "Other collections",
+        "返回专题": "Back to collection", "切换视图": "Switch view",
+        "切换明暗": "Toggle theme", "收起侧栏": "Collapse sidebar",
+        "展开更多": "Show more", "载入更多": "Load more", "载入中…": "Loading…",
+        "加载中…": "Loading…", "加载失败": "Failed to load",
+        "处理中…": "Working…", "生成中…": "Generating…", "校验中…": "Verifying…",
+        "正在排版…": "Typesetting…", "正在替换…": "Replacing…",
+        "上传中…": "Uploading…", "保存中…": "Saving…", "打开中…": "Opening…",
+        "登录中…": "Signing in…", "注册中…": "Registering…",
+    },
+    "ja": {
+        "查看": "表示", "关闭": "閉じる", "份": "件", "{0} 份": "{0} 件",
+        "最新": "最新", "最早": "最古", "全部": "すべて", "标题": "タイトル",
+        "年份": "年", "状态": "状態", "类型": "種類", "有效": "有効",
+        "已入库": "登録済み", "入库": "登録", "版心": "版面", "份数": "件数",
+        "管理员": "管理者", "普通用户": "一般ユーザー", "内部可见": "内部のみ",
+        "研讨": "セミナー", "课程": "コース", "项目": "プロジェクト",
+        "查看详情": "詳細を見る", "已停用": "無効", "停用": "無効にする",
+        "启用": "有効にする", "已启用": "有効", "已过期": "期限切れ",
+        "永久有效": "無期限", "最近入库": "最近追加", "我的分享": "自分の共有",
+        "我的合集": "自分のリスト", "我上传的": "自分のアップロード",
+        "我读过的": "読んだもの", "确认密码": "パスワード確認",
+    },
+    "ko": {
+        "查看": "보기", "关闭": "닫기", "份": "개", "{0} 份": "{0} 개",
+        "最新": "최신", "最早": "오래된", "全部": "전체", "标题": "제목",
+        "年份": "연도", "状态": "상태", "类型": "유형", "有效": "활성",
+        "已入库": "등록됨", "入库": "등록", "版心": "판면", "份数": "개수",
+        "管理员": "관리자", "普通用户": "일반 사용자", "内部可见": "내부 공개",
+        "研讨": "세미나", "课程": "강좌", "项目": "프로젝트",
+        "查看详情": "상세 보기", "已停用": "사용 중지됨", "停用": "사용 중지",
+        "启用": "사용", "已启用": "사용 중", "已过期": "만료됨",
+        "永久有效": "무기한", "最近入库": "최근 추가", "我的分享": "내 공유",
+        "我的合集": "내 목록", "我上传的": "내 업로드", "我读过的": "읽은 문서",
+        "确认密码": "비밀번호 확인",
+    },
+    "ru": {
+        "查看": "Просмотр", "关闭": "Закрыть", "份": "шт.", "{0} 份": "{0} шт.",
+        "最新": "Новые", "最早": "Старые", "全部": "Все", "标题": "Название",
+        "年份": "Год", "状态": "Статус", "类型": "Тип", "有效": "Активна",
+        "已入库": "Загружено", "入库": "Загрузка", "版心": "Поля", "份数": "Количество",
+        "管理员": "Админ", "普通用户": "Пользователь", "内部可见": "Внутренний",
+        "研讨": "Семинар", "课程": "Курс", "项目": "Проект",
+        "查看详情": "Подробнее", "已停用": "Отключён", "停用": "Отключить",
+        "启用": "Включить", "已启用": "Включён", "已过期": "Истёк",
+        "永久有效": "Бессрочно", "最近入库": "Недавно добавленные",
+        "我的分享": "Мои ссылки", "我的合集": "Мои списки",
+        "我上传的": "Мои загрузки", "我读过的": "Прочитанное",
+        "确认密码": "Подтвердите пароль", "关闭目录": "Закрыть оглавление",
+    },
+}
+
+
+def apply_overrides(data: dict) -> None:
+    for lang, pairs in OVERRIDES.items():
+        table = (data.get("tr") or {}).get(lang)
+        if not table:
+            continue
+        for k, v in pairs.items():
+            if k in table:
+                table[k] = v
 
 
 if __name__ == "__main__":
