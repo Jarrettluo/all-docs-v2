@@ -9,10 +9,10 @@
 [hidden] { display: none !important; }
 
 :root {
-  --paper: #faf8f3;
-  --paper-2: #f3efe6;
-  --paper-3: #eae4d7;
-  --card: #fffdf9;
+  --paper: #ffffff;
+  --paper-2: #f6f6f4;
+  --paper-3: #ececea;
+  --card: #ffffff;
   --ink: #1b1a16;
   --ink-2: #4a463d;
   /* 色阶按对比度定：这些值都算过，不是拍脑袋。
@@ -21,8 +21,8 @@
      一屏能测出 61 个元素低于 3:1，「看不清」的根因就在这里。 */
   --ink-3: #6b6759;
   --ink-4: #7c7668;
-  --line: #e6e0d2;
-  --line-2: #d3cbb8;
+  --line: #e6e6e2;
+  --line-2: #d4d4ce;
   --cinnabar: #a8322a;
   --cinnabar-wash: #f6ece6;
   --jade: #3f6a52;
@@ -126,7 +126,7 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 }
 .topbar-in {
   height: var(--topbar-h);
-  max-width: 1240px; margin: 0 auto; padding: 0 22px;
+  max-width: 1500px; margin: 0 auto; padding: 0 22px;
   /* space-between 保证「品牌贴左、操作贴右」，
      哪怕搜索框被隐藏（窄屏）也不会全挤到一边 */
   display: flex; align-items: center; gap: 20px;
@@ -224,7 +224,7 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 
 /* ---------- 布局 ---------- */
 .shell {
-  max-width: 1240px; margin: 0 auto; padding: 0 22px;
+  max-width: 1500px; margin: 0 auto; padding: 0 22px;
   display: flex; gap: 44px; align-items: flex-start;
   /* 侧栏是 position: sticky，它的偏移量会被父容器高度「夹住」：
      sticky 的顶边不能超出父容器底部，否则只能回退到自然位置。
