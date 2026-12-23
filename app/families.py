@@ -25,7 +25,7 @@ docs.family 保留为**显示名快照**，由 bind()/rename() 同步维护 —�
 """
 from __future__ import annotations
 
-from . import db
+from . import db, i18n, timeutil
 
 # 专题类型。只保留有明确语义的几种，避免变成又一个自由标签。
 KINDS: dict[str, str] = {
@@ -72,7 +72,7 @@ def row_out(r: dict) -> dict:
         "id": r["id"],
         "name": r["name"],
         "kind": r.get("kind") or "misc",
-        "kind_label": KINDS.get(r.get("kind") or "misc", "其他"),
+        "kind_label": i18n.tr(KINDS.get(r.get("kind") or "misc", "其他")),
         "description": r.get("description") or "",
         "lecturer": r.get("lecturer") or "",
         "cover": r.get("cover") or "",
@@ -83,10 +83,10 @@ def row_out(r: dict) -> dict:
         "sort_mode": r.get("sort_mode") or "created",
         "auto": int(r.get("auto") or 0) == 1,
         "count": int(r.get("count") or 0),
-        "latest": r.get("latest") or "",
+        "latest": timeutil.naive_from_app_tz(r.get("latest") or ""),
         "bytes": int(r.get("bytes") or 0),
-        "created_at": r.get("created_at") or "",
-        "updated_at": r.get("updated_at") or "",
+        "created_at": timeutil.naive_from_app_tz(r.get("created_at") or ""),
+        "updated_at": timeutil.naive_from_app_tz(r.get("updated_at") or ""),
     }
 
 
@@ -362,7 +362,7 @@ def summary(admin: bool = False) -> dict:
         "total": len(rows),
         "docs": sum(f["count"] for f in rows),
         "unfiled": unfiled_count(),
-        "by_kind": [{"key": k, "label": KINDS[k], "count": v}
+        "by_kind": [{"key": k, "label": i18n.tr(KINDS[k]), "count": v}
                     for k, v in by_kind.items()],
         # 单篇的自动专题 = 大概率是垃圾，管理员一眼能看到并处理
         "suspect": [f for f in rows if f["auto"] and f["count"] <= 1],

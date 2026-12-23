@@ -1953,6 +1953,7 @@
         state.files.push({
           f: f, uid: ++uidSeq, pct: 0,
           status: empty ? 'err' : 'idle',
+          empty: empty,
           msg: empty ? T("空文件，先到「文件」App 下载") : ''
         });
       });
@@ -1973,7 +1974,8 @@
       $('#upList').innerHTML = state.files.map(rowHtml).join('');
       $('#btnDoUpload').disabled = !state.files.length || uploading;
       var n = state.files.length;
-      var bad = state.files.filter(function (x) { return x.status === 'err' && !x.msg.match(/空文件/); }).length;
+      // 空文件重试也没用，不计入「可重试」；不能靠文案匹配（换语言就失效）
+      var bad = state.files.filter(function (x) { return x.status === 'err' && !x.empty; }).length;
       $('#upHint').textContent = n ? (TF("{0} 个文件{1}", n, bad ? TF("，{0} 个上次失败可重试", bad) : '')) : T("支持批量拖入");
       $$('[data-rm]', $('#upList')).forEach(function (b) {
         b.addEventListener('click', function () {

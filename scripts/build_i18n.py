@@ -80,7 +80,7 @@ SRV_PATTERNS = [
     r'(?:FamilyError|UserError|ValidationError|ValueError|StorageError|RuntimeError)\s*\(\s*f?["\']([^"\']+)["\']',
     r'["\']msg["\']\s*:\s*f?["\']([^"\']+)["\']',
     r'msg\s*=\s*f?["\']([^"\']+)["\']',
-    r'^\s*["\'][a-z_]+["\']\s*:\s*["\']([^"\']+)["\']\s*,?\s*$',
+    r'^\s*(?:["\'][A-Za-z_]+["\']|[A-Z][A-Z0-9_]*)\s*:\s*["\']([^"\']+)["\']\s*,?\s*$',
 ]
 
 

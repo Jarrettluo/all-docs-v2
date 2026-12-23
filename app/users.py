@@ -37,7 +37,7 @@ import os
 import re
 from typing import Any
 
-from . import auth, db, i18n
+from . import auth, db, i18n, timeutil
 
 # 权限项：顺序即前端展示顺序
 ALL_PERMS: tuple[str, ...] = ("view", "download", "upload", "share", "delete", "manage")
@@ -146,8 +146,8 @@ def public_view(row: dict) -> dict:
         "own_perms": _norm_perms(row.get("perms")),
         "enabled": bool(row.get("enabled", 1)),
         "note": row.get("note") or "",
-        "created_at": row.get("created_at") or "",
-        "last_login": row.get("last_login") or "",
+        "created_at": timeutil.naive_from_app_tz(row.get("created_at") or ""),
+        "last_login": timeutil.naive_from_app_tz(row.get("last_login") or ""),
         # 界面偏好：空 = 跟随浏览器
         "lang": row.get("lang") or "",
         "tz": row.get("tz") or "",
@@ -350,9 +350,9 @@ def meta() -> dict:
     """给前端渲染权限勾选框用的元数据。"""
     return {
         "all_perms": list(ALL_PERMS),
-        "perm_labels": PERM_LABEL,
-        "perm_desc": PERM_DESC,
-        "roles": [{"key": k, "label": ROLE_LABEL[k], "perms": list(v)}
+        "perm_labels": i18n.tr_all(PERM_LABEL),
+        "perm_desc": i18n.tr_all(PERM_DESC),
+        "roles": [{"key": k, "label": i18n.tr(ROLE_LABEL[k]), "perms": list(v)}
                   for k, v in ROLE_PRESETS.items()],
         "default_role": DEFAULT_ROLE,
         "min_password": MIN_PASSWORD,

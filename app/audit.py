@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import db, timeutil
+from . import db, i18n, timeutil
 
 # 动作常量：集中定义，避免各处写字符串拼错
 LOGIN = "login"
@@ -129,7 +129,7 @@ def query(*, action: str = "", user_id: str = "", target_id: str = "",
     for r in rows:
         d = dict(r)
         d["created_at"] = _fmt_ts(d.get("created_at"))
-        d["action_label"] = ACTION_LABEL.get(d.get("action") or "", d.get("action") or "")
+        d["action_label"] = i18n.tr(ACTION_LABEL.get(d.get("action") or "", d.get("action") or ""))
         items.append(d)
 
     return {
@@ -137,7 +137,7 @@ def query(*, action: str = "", user_id: str = "", target_id: str = "",
         "total": int(total["c"]),
         "limit": limit,
         "offset": offset,
-        "actions": [{"key": k, "label": v} for k, v in ACTION_LABEL.items()],
+        "actions": [{"key": k, "label": i18n.tr(v)} for k, v in ACTION_LABEL.items()],
     }
 
 
@@ -152,7 +152,7 @@ def stats(days: int = 7) -> dict:
         "GROUP BY username ORDER BY c DESC LIMIT 10" % int(days))
     return {
         "days": days,
-        "by_action": [{"key": r["action"], "label": ACTION_LABEL.get(r["action"], r["action"]),
+        "by_action": [{"key": r["action"], "label": i18n.tr(ACTION_LABEL.get(r["action"], r["action"])),
                        "count": r["c"]} for r in rows],
         "top_users": [{"username": r["username"], "count": r["c"]} for r in users],
     }
