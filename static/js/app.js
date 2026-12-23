@@ -2593,7 +2593,7 @@
     langSel.value = u.lang || '';
 
     // 时区：第一项是「跟随浏览器」
-    tzSel.appendChild(new Option(T("跟随浏览器") + (window.APP_TZ ? '（' + window.APP_TZ + '）' : ''), ""));
+    tzSel.appendChild(new Option(T("跟随浏览器") + (window.APP_TZ ? ' (' + window.APP_TZ + ')' : ''), ""));
     tzList().forEach(function (name) {
       var off = tzOffset(name);
       tzSel.appendChild(new Option(off ? name + '  ' + off : name, name));
