@@ -274,6 +274,7 @@
         : (row.permanent ? '永久' : ('剩余 ' + (row.days_left != null ? row.days_left : '?') + ' 天'));
       kv = detailRow('对象', row.title) +
         detailRow('范围', row.scope === 'family' ? ('专题 · ' + (row.doc_count || 0) + ' 份') : '单份') +
+        detailRow('分享人', row.created_by_name || '—') +
         detailRow('状态', st) +
         detailRow('浏览', row.views) +
         detailRow('下载', row.downloads + (row.max_downloads ? ' / ' + row.max_downloads : '')) +
@@ -394,6 +395,7 @@
       var head = '<div class="adm-note-line" style="margin-bottom:10px">' +
         '范围：' + (srow.scope === 'family' ? '专题「' + esc(srow.family) + '」共 ' +
           (srow.doc_count || 0) + ' 份' : '单份文档') + '<br>' +
+        '分享人：' + esc(srow.created_by_name || '—') + '<br>' +
         '浏览 ' + (srow.views || 0) + ' 次 · 下载 ' + (srow.downloads || 0) + ' 次 · ' +
         (srow.permanent ? '永久有效' : '过期 ' + esc(srow.expires_at_text || '')) +
         (srow.has_password ? ' · 有密码' : '') + '</div>';
@@ -980,6 +982,7 @@
             (x.scope === 'family'
               ? '<span class="adm-badge info">专题 · ' + (x.doc_count || 0) + ' 份</span>'
               : '<span class="adm-badge mute">单份</span>') + '</td>' +
+          '<td class="col-user">' + esc(x.created_by_name || '—') + '</td>' +
           '<td class="col-status"><span class="adm-badge ' + cls + '">' + esc(state) + '</span></td>' +
           '<td class="num">' + (x.views || 0) + '</td>' +
           '<td class="num">' + (x.downloads || 0) +
@@ -992,7 +995,7 @@
               '<button class="adm-btn sm danger" data-revoke="' + esc(x.id) + '">撤销</button>' +
             '</span>' +
           '</td></tr>';
-      }).join('') : '<tr><td colspan="7" class="adm-empty">还没有分享链接</td></tr>';
+      }).join('') : '<tr><td colspan="8" class="adm-empty">还没有分享链接</td></tr>';
 
       $$('#shareRows [data-sdetail]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -1010,6 +1013,7 @@
             var head = '<div class="adm-note-line" style="margin-bottom:10px">' +
               '范围：' + (s.scope === 'family' ? '专题「' + esc(s.family) + '」共 ' +
                 (s.doc_count || 0) + ' 份' : '单份文档') + '<br>' +
+              '分享人：' + esc(s.created_by_name || '—') + '<br>' +
               '浏览 ' + (s.views || 0) + ' 次 · 下载 ' + (s.downloads || 0) + ' 次 · ' +
               (s.permanent ? '永久有效' : '过期时间 ' + esc(fmtDate(s.expires_at))) +
               (s.has_password ? ' · 有密码' : '') + '</div>';
@@ -1036,7 +1040,7 @@
         });
       });
     }).catch(function (e) {
-      $('#shareRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      $('#shareRows').innerHTML = '<tr><td colspan="8" class="adm-empty">' + esc(e.message) + '</td></tr>';
     });
   }
 

@@ -111,6 +111,10 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
         "family": r.get("family") or "",
         "family_id": r.get("family_id") or "",
         "expires_at": timeutil.iso_ts(r.get("expires_at")),
+        # 给人看/算天数的两个派生字段。缺了它们，管理页详情里
+        # 「剩余 ? 天」会直接显示问号，过期时间也会露出原始 ISO 串。
+        "expires_at_text": timeutil.fmt_ts(r.get("expires_at")),
+        "days_left": timeutil.days_left(r.get("expires_at")),
         "created_at": timeutil.fmt_ts(r.get("created_at")),
         "last_access": timeutil.fmt_ts(r.get("last_access")),
         "permanent": r.get("expires_at") is None,
@@ -123,6 +127,8 @@ def _row_out(r: dict, *, with_title: bool = False) -> dict:
         "expired": is_expired(r),
     }
     if with_title:
+        # 分享人（列表 JOIN users 带出来的；没有 JOIN 时为空）
+        d["created_by_name"] = (r.get("creator_nick") or r.get("creator_username") or "")
         if d["scope"] == "family":
             d["title"] = f"专题：{d['family']}"
             # 绑了 id 就按 id 数（改名不断链），老数据退回按名字
@@ -199,13 +205,16 @@ def list_for_doc(doc_id: str) -> list[dict]:
 
 def list_all(limit: int = 200, *, created_by: str = "") -> list[dict]:
     """列分享。created_by 非空时只看该用户创建的（管理员可看全部）。"""
+    # JOIN users 带上「谁分享的」—— 管理页要能看出每个链接是谁发出去的。
+    sel = ("SELECT s.*, d.title, u.username AS creator_username, "
+           "u.nickname AS creator_nick FROM shares s "
+           "LEFT JOIN docs d ON d.id=s.doc_id "
+           "LEFT JOIN users u ON u.id=s.created_by ")
     if created_by:
-        rows = db.q("SELECT s.*, d.title FROM shares s LEFT JOIN docs d ON d.id=s.doc_id "
-                    "WHERE s.created_by=? ORDER BY s.created_at DESC LIMIT ?",
+        rows = db.q(sel + "WHERE s.created_by=? ORDER BY s.created_at DESC LIMIT ?",
                     (created_by, limit))
     else:
-        rows = db.q("SELECT s.*, d.title FROM shares s LEFT JOIN docs d ON d.id=s.doc_id "
-                    "ORDER BY s.created_at DESC LIMIT ?", (limit,))
+        rows = db.q(sel + "ORDER BY s.created_at DESC LIMIT ?", (limit,))
     return [_row_out(dict(r), with_title=True) for r in rows]
 
 
@@ -293,8 +302,9 @@ def check_access(token: str, password: str = "") -> tuple[dict | None, str]:
         return None, "链接已失效"
     if is_expired(row):
         return None, "链接已过期"
-    if row["max_downloads"] and row["downloads"] >= row["max_downloads"]:
-        return None, "下载次数已用完"
+    # 不在这里判下载次数：这里只管「能不能拿到访问凭证」。
+    # 次数只约束下载（见 main._share_live(downloads=True)），
+    # 否则次数用完后连「在线浏览」都进不去了。
     if row["password_hash"] and not _verify_password(password, row["password_hash"]):
         return None, "密码错误"
     return row, ""

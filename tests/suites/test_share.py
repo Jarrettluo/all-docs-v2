@@ -333,13 +333,63 @@ def run(c: "Client", R: "Report", ctx: dict):
     r = pub.get(f"/s/{tok_one}/view?doc={d2}")
     R.eq(r.status, 404, "单文档分享不能改 doc 参数看别的文档")
 
-    # 预览地址也要带扩展名（否则浏览器下载下来是「无扩展名文件」）
+    # verify 返回的是「服务端下载端点」而不是可反复用的预签名直链 ——
+    # 否则拿到直链就能在 900 秒内无限下载，下载次数限制形同虚设。
     r = pub.post(f"/api/s/{tok_zip}/verify", {"password": ""})
-    pv = urllib.parse.unquote((r.data or {}).get("preview") or "")
-    dl = urllib.parse.unquote((r.data or {}).get("download") or "")
-    R.check(bool(re.search(r"\.(pdf|md)(&|$|\?|')", pv)),
-            "预览直链的文件名带扩展名", f"实际 {pv[:160]}")
-    R.check(bool(re.search(r"\.(pdf|md)(&|$|\?|')", dl)),
-            "下载直链的文件名带扩展名", f"实际 {dl[:160]}")
+    pv = (r.data or {}).get("preview") or ""
+    dl = (r.data or {}).get("download") or ""
+    R.check(dl.endswith(f"/api/s/{tok_zip}/download"),
+            "verify 返回服务端下载端点（不是预签名直链）", f"实际 {dl[:160]}")
+    R.check("/s/" in pv and pv.endswith("/view"), "verify 返回站内预览地址",
+            f"实际 {pv[:160]}")
+    r = pub.get(dl)
+    R.eq(r.status, 302, "下载端点可用")
+    loc = urllib.parse.unquote(r.headers.get("Location") or "")
+    R.check(bool(re.search(r"\.(pdf|md)", loc)),
+            "下载端点 302 到带扩展名的对象存储文件", f"实际 {loc[:160]}")
+
+    # ══════════════════════════════════════════════════════
+    # G6. 下载次数限制（必须真的限住）
+    # ══════════════════════════════════════════════════════
+    R.section("G6. 下载次数限制（真的限住）")
+
+    # 单份分享：上限 2 次。第 3 次无论怎么走都必须被拒。
+    r = u.post(f"/api/doc/{did}/share", {"days": 7, "max_downloads": 2})
+    tok_lim2 = (r.data or {}).get("token", "")
+    r = pub.post(f"/api/s/{tok_lim2}/verify", {"password": ""})
+    dl2 = (r.data or {}).get("download") or ""
+    R.check(bool(dl2), "拿到下载端点")
+    R.eq(pub.get(dl2).status, 302, "第 1 次下载成功")
+    R.eq(pub.get(dl2).status, 302, "第 2 次下载成功")
+    r = pub.get(dl2)
+    R.check(r.status in (403, 410), "第 3 次下载被拒", f"实际 {r.status}")
+    # 再 verify 一次拿到的还是端点不是直链 —— 拿不到可绕过的预签名 URL
+    r = pub.post(f"/api/s/{tok_lim2}/verify", {"password": ""})
+    dl2b = (r.data or {}).get("download") or ""
+    R.check(dl2b.endswith("/download") and "X-Amz" not in dl2b,
+            "次数用完后 verify 也不会吐预签名直链", f"实际 {dl2b[:160]}")
+    R.check(pub.get(dl2b).status in (403, 410), "再走一次端点仍被拒")
+
+    # 专题分享：整包下载也计数，上限 1 次
+    r = u.post(f"/api/doc/{d1}/share",
+               {"scope": "family", "family_id": fam2_id, "days": 7,
+                "max_downloads": 1})
+    tok_fz = (r.data or {}).get("token", "")
+    r = pub.get(f"/api/s/{tok_fz}/zip")
+    R.eq(r.status, 200, "专题整包第 1 次下载成功")
+    r = pub.get(f"/api/s/{tok_fz}/zip")
+    R.check(r.status in (403, 410), "专题整包第 2 次下载被拒", f"实际 {r.status}")
+
+    # 管理端分享列表：能看出是谁分享的，且时间字段是格式化好的
+    r = adm.get("/api/shares?all=1")
+    items = (r.data or {}).get("items") or []
+    R.check(any(x.get("created_by_name") for x in items),
+            "管理端分享列表带分享人", f"实际 {[x.get('created_by_name') for x in items][:4]}")
+    R.check(any(x.get("days_left") is not None for x in items
+                if not x.get("permanent")),
+            "管理端分享带剩余天数（详情里不再显示问号）")
+    R.check(all(x.get("expires_at_text") for x in items
+                if not x.get("permanent")),
+            "管理端分享带格式化过期时间")
 
     return ctx

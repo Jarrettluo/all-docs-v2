@@ -29,6 +29,8 @@
   }
   .share-btn:hover { opacity: .9; }
   .share-btn:disabled { opacity: .5; cursor: not-allowed; }
+  /* 次数用完后把「下载」换成不可点的占位（仍是按钮样式，但点不动） */
+  .share-btn.is-disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
   /* 次要动作：描边按钮，视觉上弱于「下载」 */
   .share-btn.ghost {
     margin-top: 10px; background: transparent; color: var(--ink-2);
@@ -39,6 +41,8 @@
   .share-msg.err { color: var(--cinnabar); }
   .share-msg.ok { color: var(--jade); }
   .share-foot { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-4); }
+  .share-brand { color: var(--ink-3); text-decoration: none; }
+  .share-brand:hover { color: var(--cinnabar); text-decoration: underline; }
 
   /* 专题分享：像压缩包一样列内容。卡片变宽、贴顶、左对齐 */
   body.is-family .share-wrap { align-items: flex-start; padding-top: 40px; }
@@ -93,7 +97,7 @@
     <div id="sBody"></div>
     <p class="share-msg" id="sMsg"></p>
 
-    <div class="share-foot">由 <b>全文档</b> 分享</div>
+    <div class="share-foot">由 <a class="share-brand" href="__PREFIX__/" target="_blank" rel="noopener"><b>全文档</b></a> 分享</div>
   </div>
 </div>
 

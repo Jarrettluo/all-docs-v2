@@ -3264,13 +3264,18 @@ def share_verify(token: str, request: Request, payload: dict = Body(default={}))
     row, err = share.check_access(token, (payload.get("password") or "").strip())
     if err:
         raise HTTPException(403 if "密码" in err else 410, err)
+    # 这里返回的是「服务端下载端点」，不是对象存储预签名直链。
+    #
+    # 为什么改：预签名直链一给出去就能反复下载（900 秒内无限次），
+    # 而且不经过 /download 端点 → downloads 永远不涨 → max_downloads 形同虚设。
+    # （佳瑞 2026-12-23 报「下载数量没有被限制住，随便下载」，根因就在这里。）
+    # 端点会判次数、记一次下载、再 302 到对象存储，浏览器照常下载。
     try:
-        url = share.download_url(row)
-        pv = share.preview_url(row)
+        share._doc_for(row)
+        pv = f"{req_prefix(request)}/s/{token}/view"
     except ValueError as e:
         raise HTTPException(404, str(e))
-    except store.StorageError as e:
-        raise HTTPException(e.status, str(e))
+    url = f"{req_prefix(request)}/api/s/{token}/download"
 
     resp = JSONResponse({"code": 0, "msg": "", "data": {"download": url, "preview": pv}})
     # 无密码的分享也种 —— 统一走「有凭证才能读」这一条路径，少一个分支少一个洞

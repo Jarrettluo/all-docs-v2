@@ -30,7 +30,7 @@
   function kindLabel(k) { return KIND[k] || k || '文档'; }
 
   // 专题分享的每一份文档：点标题进阅读器，右侧箭头单独下载。
-  function familyItem(m, i) {
+  function familyItem(m, i, noDl) {
     var bits = [kindLabel(m.kind), fmtSize(m.size)];
     if (m.page_count) bits.push(m.page_count + ' 页');
     var viewUrl = PREFIX + '/s/' + TOKEN + '/view?doc=' + encodeURIComponent(m.id);
@@ -41,12 +41,12 @@
         '<span class="sx-title">' + esc(m.display_title || m.title) + '</span>' +
         '<span class="sx-meta">' + esc(bits.join(' · ')) + '</span>' +
       '</a>' +
-      '<a class="sx-dl" href="' + dlUrl + '" title="下载这一份" aria-label="下载这一份">' +
+      (noDl ? '' : '<a class="sx-dl" href="' + dlUrl + '" title="下载这一份" aria-label="下载这一份">' +
         '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 4v10.5m0 0 3.8-3.8M12 14.5 8.2 10.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 18.6h14.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' +
-      '</a></li>';
+      '</a>') + '</li>';
   }
 
-  function bindFamilyList(info) {
+  function bindFamilyList(info, noDl) {
     var list = $('#sxList');
     var filter = $('#sxFilter');
     var count = $('#sxCount');
@@ -60,7 +60,7 @@
         var m = members[i];
         var t = (m.display_title || m.title || '').toLowerCase();
         if (q && t.indexOf(q) < 0) continue;
-        rows.push(familyItem(m, i));
+        rows.push(familyItem(m, i, noDl));
       }
       if (!rows.length) {
         list.innerHTML = '<li class="sx-empty">没有匹配的文档</li>';
@@ -94,9 +94,9 @@
     }
 
     if (info.expired) { msg('分享链接已过期', 'err'); return; }
-    if (info.max_downloads && info.downloads >= info.max_downloads) {
-      msg('下载次数已用完', 'err'); return;
-    }
+    // 次数用完只禁下载，在线浏览仍可用（后端也是这么判的）
+    var exhausted = !!(info.max_downloads && info.downloads >= info.max_downloads);
+    if (exhausted) { msg('下载次数已用完，仍可在线浏览', 'err'); }
 
     // 有密码且尚未校验：只给密码框，不显示内容清单
     if (info.has_password && info.locked) {
@@ -110,7 +110,9 @@
 
     var html = '';
     html += '<div class="sx-actions">' +
-      '<a class="share-btn" id="btnZip" href="' + PREFIX + '/api/s/' + TOKEN + '/zip">下载整个专题</a>' +
+      (exhausted
+        ? '<span class="share-btn is-disabled" aria-disabled="true">下载次数已用完</span>'
+        : '<a class="share-btn" id="btnZip" href="' + PREFIX + '/api/s/' + TOKEN + '/zip">下载整个专题</a>') +
       '<a class="share-btn ghost" id="btnView" href="' + PREFIX + '/s/' + TOKEN + '/view">在线浏览</a>' +
       '</div>';
     html += '<p class="share-meta" style="margin:14px 0 0">' + esc(footLine(info)) + '</p>';
@@ -120,7 +122,7 @@
       '</div>';
     html += '<ul class="sx-list" id="sxList"></ul>';
     $('#sBody').innerHTML = html;
-    bindFamilyList(info);
+    bindFamilyList(info, exhausted);
   }
 
   function footLine(info) {
@@ -169,9 +171,8 @@
 
     if (!d) { msg('该文件已被删除', 'err'); return; }
     if (info.expired) { msg('分享链接已过期', 'err'); return; }
-    if (info.max_downloads && info.downloads >= info.max_downloads) {
-      msg('下载次数已用完', 'err'); return;
-    }
+    var exhausted = !!(info.max_downloads && info.downloads >= info.max_downloads);
+    if (exhausted) { msg('下载次数已用完，仍可在线浏览', 'err'); }
 
     var left = '';
     if (info.max_downloads) {
@@ -180,7 +181,9 @@
     var expiry = info.permanent ? '永久有效' : ('有效期至 ' + (info.expires_at || '').slice(0, 10));
 
     var html = '';
-    if (info.has_password) {
+    if (exhausted) {
+      html += '<span class="share-btn is-disabled" aria-disabled="true">下载次数已用完</span>';
+    } else if (info.has_password) {
       html += '<div class="share-field"><input id="pw" type="password" placeholder="请输入提取密码" autocomplete="off"></div>' +
               '<button class="share-btn" id="btn">下载文件</button>';
     } else {
@@ -213,7 +216,8 @@
         });
     });
 
-    $('#btn').addEventListener('click', function () {
+    var dlBtn = $('#btn');
+    if (dlBtn) dlBtn.addEventListener('click', function () {
       var btn = this;
       var pw = info.has_password ? ($('#pw').value || '') : '';
       if (info.has_password && !pw) { msg('请输入密码', 'err'); return; }
