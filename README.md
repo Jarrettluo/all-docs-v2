@@ -60,7 +60,7 @@ FastAPI · PostgreSQL（tsvector + pg_trgm）· 原生 HTML/CSS/JS（零构建�
 - **类型**：课程 / 研讨 / 系列 / 项目 / 其他
 - **属性**：名称、简介、讲师、封面、可见性（内部可见 / 仅管理员）、成员分享开关、状态（正常 / 归档）
 - **排序**：手动排序或按时间；时间序列专题（日报类）在首页按月份分层
-- **页面**：书架按专题分组展示（默认展示近期几份，可展开）；专题总览页列出全部专题；专题页列出该专题全部文档
+- **页面**：书架按专题分组展示（每个专题默认展示 6 份，可展开）；专题总览页列出全部专题；专题页列出该专题全部文档
 - **列表**：未归类的文档单独成组；历史遗留的空专题可在专题页归档或删除（删除只解绑文档，不删文档）
 
 ### 🔍 全文检索
@@ -217,6 +217,7 @@ FastAPI · PostgreSQL（tsvector + pg_trgm）· 原生 HTML/CSS/JS（零构建�
 ### 📱 手机端与 PWA
 
 - 底部四个入口：书架 / 检索 / 入库 / 我的；侧栏为抽屉式
+- 桌面端侧栏可收起为图标栏，收起状态跨刷新保留
 - 上传面板：多文件选择、上传进度、解析进度跟踪
 - 文档详情在手机上为整页
 - 阅读器：点击屏幕切换工具栏、沉浸模式；原文模式支持全屏演示的滑动翻页与退出按钮
@@ -239,6 +240,8 @@ FastAPI · PostgreSQL（tsvector + pg_trgm）· 原生 HTML/CSS/JS（零构建�
 | **Docker Compose**（推荐） | 单机部署 | 约 5 分钟（首次拉镜像） |
 | 裸机 + systemd | 已有 PostgreSQL / S3 兼容存储 | 约 15 分钟 |
 | 只跑应用 | 使用托管数据库与对象存储 | 约 10 分钟 |
+
+**资源**：三个容器常驻约 400 MB 内存，建议单机至少 2 GB 可用内存（Word / PPT 转换时 LibreOffice 会短时占用数百 MB）；磁盘主要是镜像（约 1 GB）与文档本身。
 
 ---
 
@@ -283,6 +286,8 @@ docker compose logs -f app
 ### 3. 创建管理员
 
 打开 <http://localhost:7020>，点「注册」；第一个注册的账号自动成为管理员。
+
+账号填 11 位手机号或邮箱（如 `admin@example.com`），密码至少 6 位；填纯用户名会被拒绝。
 
 ### 4. 端口
 
@@ -526,8 +531,8 @@ all-docs-v2/
 │   ├── admin.html   系统管理
 │   ├── login.html · register.html · offline.html
 │   ├── app.css · reader.css · admin.css
-│   ├── js/          app.js · reader.js · admin.js · share.js · login.js · register.js · pwa.js
-│   ├── sw.js · manifest.webmanifest
+│   ├── js/          boot.js · app.js · reader.js · admin.js · share.js · login.js · register.js · pwa.js
+│   ├── sw.js · manifest.webmanifest · favicon.ico · icon-192.png · icon-512.png
 │   └── vendor/      pdf.js 6.5 · x-spreadsheet · yue.css（本地文件，无 CDN）
 ├── deploy/          systemd · nginx · 中文字体映射 · initdb
 ├── docs/            产品设计 · 截图
