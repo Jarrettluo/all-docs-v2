@@ -231,6 +231,43 @@ exports.runMeRoutes = async function (s, R, ctx) {
   await s.checkWithShot((collPage.title || '').includes('合集'),
     '合集子页标题正确', `实际 ${collPage.title}`);
 
+  // 我的分享：每行要能点进分享页、要有状态标签（有效/有密码/专题·N 份）、
+  // 剩余天数和下载次数要写清楚
+  await s.goto('/me/shares');
+  await s.wait(1800);
+  const sharePage = await s.page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.me-share')];
+    const first = rows[0];
+    return {
+      rows: rows.length,
+      meta: (document.getElementById('meSubMeta') || {}).textContent || '',
+      titleHref: first ? (first.querySelector('.ms-main') || {}).getAttribute('href') : '',
+      badges: first ? [...first.querySelectorAll('.ms-badge')].map(x => x.textContent.trim()) : [],
+      metaText: first ? (first.querySelector('.ms-meta') || {}).textContent || '' : '',
+      copyBtn: !!document.querySelector('[data-mecopy]'),
+      delBtn: !!document.querySelector('[data-medel]'),
+      dead: document.querySelectorAll('.me-share.is-dead').length,
+      sep: document.querySelectorAll('.ms-sep').length,
+    };
+  });
+  await s.checkWithShot(sharePage.rows > 0, '我的分享列出分享',
+    `实际 ${sharePage.rows} 行`);
+  await s.checkWithShot(/^\/s\/[a-z0-9]+$/.test(sharePage.titleHref || ''),
+    '分享标题可点进分享页', `href=${sharePage.titleHref}`);
+  await s.checkWithShot(sharePage.badges.some(x => /单份|专题/.test(x)),
+    '分享行标出范围（单份 / 专题·N 份）', JSON.stringify(sharePage.badges));
+  await s.checkWithShot(sharePage.badges.some(x => /有效|已过期|次数用完/.test(x)),
+    '分享行标出状态', JSON.stringify(sharePage.badges));
+  await s.checkWithShot(/有效期至|永久有效/.test(sharePage.metaText)
+      && /浏览 \d+ 次/.test(sharePage.metaText)
+      && /下载 \d+\/\S+/.test(sharePage.metaText),
+    '分享行写清有效期 / 浏览 / 下载次数', sharePage.metaText);
+  await s.checkWithShot(sharePage.copyBtn && sharePage.delBtn,
+    '分享行有复制链接与撤销按钮');
+  // 有失效项时必须出现「已失效」分隔（否则失效的混在有效里看不出来）
+  await s.checkWithShot(sharePage.dead === 0 ? sharePage.sep === 0 : sharePage.sep === 1,
+    '失效分享有独立分组', `dead=${sharePage.dead} sep=${sharePage.sep}`);
+
   // 账号设置是独立页面（不再是抽屉）
   await s.goto('/me/account');
   await s.wait(1400);

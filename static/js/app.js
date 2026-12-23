@@ -761,9 +761,13 @@
   function moreFamiliesHtml(more) {
     if (!more || !more.length) return '';
     return '<div class="group group-more">' +
-      '<div class="group-head static"><span class="g-name">其他专题</span>' +
+      // 这里原来是个 .static 的 div：写着「点开看 →」但没有任何点击行为，
+      // 用户点了没反应（2026-12-23 佳瑞报「点开看 点不动」）。
+      // 改成真按钮，点了进「专题总览」（单个专题仍点下面的胶囊）。
+      '<button class="group-head" data-topics-all="1">' +
+      '<span class="g-name">其他专题</span>' +
       '<span class="g-count">' + more.length + '</span>' +
-      '<span class="g-more">点开看 →</span></div>' +
+      '<span class="g-more">点开看 →</span></button>' +
       '<div class="more-list">' + more.map(function (f) {
         return '<a class="more-item" href="' + PREFIX + '/?topic=' + esc(f.id) + '">' +
           '<span class="mi-name">' + esc(f.key) + '</span>' +
@@ -1907,31 +1911,64 @@
   function renderMeShares() {
     return api('/me/shares?limit=100').then(function (r) {
       var items = r.items || [];
-      $('#meSubMeta').textContent = items.length + ' 个';
+      // 有效的排前面，失效/用完的沉到底并压暗 —— 一眼能看出哪个链接现在还能用
+      var alive = [], dead = [];
+      items.forEach(function (x) {
+        var spent = !!(x.max_downloads && x.downloads >= x.max_downloads);
+        if (x.expired || spent) dead.push(x); else alive.push(x);
+      });
+      $('#meSubMeta').textContent = items.length + ' 个' +
+        (dead.length ? '（' + dead.length + ' 个已失效）' : '');
       if (!items.length) {
         $('#meBody').innerHTML = emptyHtml('还没有分享过',
           '在文档详情里点分享图标，就能生成对外链接。');
         return;
       }
-      $('#meBody').innerHTML = items.map(function (x) {
-        var stateText = x.expired ? '已过期'
-          : (x.max_downloads && x.downloads >= x.max_downloads ? '次数用完' : '有效');
-        var exp = x.permanent ? '永久' : (x.expires_at || '').slice(0, 10);
+
+      function row(x) {
+        var spent = !!(x.max_downloads && x.downloads >= x.max_downloads);
+        var deadState = x.expired ? '已过期' : (spent ? '次数用完' : '');
         var url = location.origin + PREFIX + '/s/' + x.token;
-        return '<div class="me-share">' +
-          '<span class="ms-main"><span class="ms-title">' + esc(x.title || x.token) + '</span>' +
-          '<span class="ms-meta"><span>' + esc(exp) + '</span>' +
-          (x.has_password ? '<span>有密码</span>' : '') +
-          '<span>' + stateText + '</span>' +
-          '<span>' + (x.downloads || 0) + '/' + (x.max_downloads || '∞') + ' 次下载</span>' +
-          '</span></span>' +
-          '<span class="ms-side">' + (x.visits || 0) + ' 次看</span>' +
-          '<button class="icon-btn sm" data-mecopy="' + esc(url) + '" title="复制链接" aria-label="复制链接">' +
-          '<svg width="15" height="15" aria-hidden="true"><use href="#i-copy"/></svg></button>' +
-          '<button class="icon-btn sm danger" data-medel="' + esc(x.id) + '" title="撤销" aria-label="撤销">' +
-          '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
+
+        // 标题可点（新窗口打开发分享页）——原来标题是纯文本，想看一眼只能自己拼链接
+        var titleHref = PREFIX + '/s/' + x.token;
+        var meta = [];
+        if (x.permanent) meta.push('<span>永久有效</span>');
+        else {
+          var left = (x.days_left != null) ? '（剩 ' + x.days_left + ' 天）' : '';
+          meta.push('<span>有效期至 ' + ((x.expires_at_text || '').slice(0, 10) || '—') + left + '</span>');
+        }
+        meta.push('<span>创建 ' + ((x.created_at || '').slice(0, 16) || '—') + '</span>');
+        meta.push('<span>浏览 ' + (x.visits || 0) + ' 次</span>');
+        meta.push('<span>下载 ' + (x.downloads || 0) + '/' + (x.max_downloads || '∞') + '</span>');
+
+        return '<div class="me-share' + (deadState ? ' is-dead' : '') + '">' +
+          '<a class="ms-main" href="' + titleHref + '" target="_blank" rel="noopener">' +
+            '<span class="ms-title">' + esc(x.title || x.token) + '</span>' +
+            '<span class="ms-badges">' +
+              '<span class="ms-badge">' + (x.scope === 'family'
+                ? '专题 · ' + (x.doc_count || 0) + ' 份' : '单份') + '</span>' +
+              (x.has_password ? '<span class="ms-badge">有密码</span>' : '') +
+              (deadState ? '<span class="ms-badge bad">' + esc(deadState) + '</span>'
+                : '<span class="ms-badge ok">有效</span>') +
+            '</span>' +
+            '<span class="ms-meta">' + meta.join(' · ') + '</span>' +
+          '</a>' +
+          '<span class="ms-act">' +
+            '<button class="icon-btn sm" data-mecopy="' + esc(url) + '" title="复制链接" aria-label="复制链接">' +
+            '<svg width="15" height="15" aria-hidden="true"><use href="#i-copy"/></svg></button>' +
+            '<button class="icon-btn sm danger" data-medel="' + esc(x.id) + '" title="撤销" aria-label="撤销">' +
+            '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
+          '</span>' +
           '</div>';
-      }).join('');
+      }
+
+      var html = alive.map(row).join('');
+      if (dead.length) {
+        html += '<div class="ms-sep">已失效</div>' + dead.map(row).join('');
+      }
+      $('#meBody').innerHTML = html;
+
       $$('[data-mecopy]', $('#meBody')).forEach(function (b) {
         b.addEventListener('click', function () {
           try { navigator.clipboard.writeText(b.getAttribute('data-mecopy')); toast('已复制'); }
@@ -3135,6 +3172,13 @@
         state.unfiled = isOrphan ? 1 : 0;
         state.kind = '';
         renderSidebar(); doSearch();
+        return;
+      }
+      // 「其他专题 · 点开看」→ 专题总览
+      var allTopics = e.target.closest('[data-topics-all]');
+      if (allTopics) {
+        history.replaceState(null, '', PREFIX + '/');
+        showTopics();
       }
     });
     $('#docSheet').addEventListener('click', function (e) {

@@ -111,6 +111,37 @@ exports.run = async function (s, R, ctx) {
     await s.checkWithShot(closed && isClosed, '关闭按钮能收起抽屉');
   }
 
+  // 「其他专题 · 点开看 →」曾经是个 .static 的 div：写着能点、点了没反应。
+  // 现在应该是真按钮，点了进「专题总览」。
+  const moreHead = await s.page.evaluate(() => {
+    const b = document.querySelector('[data-topics-all]');
+    if (!b) return { found: false };
+    return { found: true, tag: b.tagName, cursor: getComputedStyle(b).cursor,
+             text: (b.textContent || '').replace(/\s+/g, ' ').trim() };
+  });
+  if (moreHead.found) {
+    await s.checkWithShot(moreHead.tag === 'BUTTON' && moreHead.cursor === 'pointer',
+      '「其他专题 · 点开看」是可点的按钮',
+      `tag=${moreHead.tag} cursor=${moreHead.cursor}`);
+    await s.page.evaluate(() => {
+      const b = document.querySelector('[data-topics-all]');
+      if (b) b.click();
+    });
+    await s.wait(1800);
+    const toTopics = await s.page.evaluate(() => ({
+      view: [...document.querySelectorAll('.view')].filter(v => !v.hidden).map(v => v.id),
+      rows: document.querySelectorAll('#topicsBody .topic-row').length,
+    }));
+    await s.checkWithShot(toTopics.view.includes('viewTopics') && toTopics.rows > 0,
+      '点「点开看」进入专题总览', JSON.stringify(toTopics));
+    // 回书架，后面的用例还要用首页
+    await s.goto('/');
+    await s.until('#groups', 12000);
+    await s.wait(1800);
+  } else {
+    await s.R.ok('书架没有「其他专题」块（跳过点开看用例）');
+  }
+
   R.section('U5. 批量选择与操作栏');
 
   // #btnPick 在「列表视图」(#viewList) 里，书架首页(#viewHome) 没有这个按钮。

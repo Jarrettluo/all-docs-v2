@@ -1892,18 +1892,33 @@ body.slim-side .side-all { display: none; }
   display: flex; align-items: center; gap: 12px;
   padding: 13px 2px; border-bottom: 1px solid var(--line);
 }
-.ms-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 整块可点（新窗口打开发分享页），hover 时标题变朱砂 */
+.ms-main {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+  text-decoration: none; color: inherit;
+}
+.ms-main:hover .ms-title { color: var(--cinnabar); }
 .ms-title {
   font-family: var(--serif); font-size: 14px; font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.ms-meta {
-  font-size: 12px; color: var(--ink-4);
-  display: flex; gap: 8px; flex-wrap: wrap;
+.ms-meta { font-size: 12px; color: var(--ink-4); }
+.ms-meta span { white-space: nowrap; }  /* 日期别被折成两行 */
+/* 状态/范围小标签：一眼看出这链接是专题还是单份、有没有密码、还能不能用 */
+.ms-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.ms-badge {
+  display: inline-block; font-size: 11px; line-height: 1.5; padding: 1px 7px;
+  border-radius: 999px; background: var(--paper-2); color: var(--ink-3);
+  border: 1px solid var(--line); white-space: nowrap;
 }
-.ms-side {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
-  font-family: var(--mono); font-size: 11px; color: var(--ink-4);
+.ms-badge.ok { color: var(--jade); border-color: color-mix(in srgb, var(--jade) 30%, transparent); background: transparent; }
+.ms-badge.bad { color: var(--cinnabar); border-color: color-mix(in srgb, var(--cinnabar) 30%, transparent); background: var(--cinnabar-wash); }
+.ms-act { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+/* 失效的沉到底并压暗：还能用的链接才是要盯的 */
+.me-share.is-dead { opacity: .62; }
+.ms-sep {
+  margin: 26px 0 2px; padding-top: 14px; border-top: 1px solid var(--line);
+  font-size: 11px; letter-spacing: .1em; color: var(--ink-4);
 }
 .me-share .icon-btn { flex: 0 0 auto; }
 
