@@ -267,47 +267,47 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
 
 /* ===== 侧栏瘦身模式（仅桌面端；手机抽屉永不瘦身）===== */
 @media (min-width: 861px) {
-body.slim-side { --side-w: 58px; }
-body.slim-side .shell { gap: 22px; }
-body.slim-side .sidebar { padding: 26px 0 60px; }
-body.slim-side .side-head { justify-content: center; }
-body.slim-side .side-label { display: none; }
+html.slim-side { --side-w: 58px; }
+html.slim-side .shell { gap: 22px; }
+html.slim-side .sidebar { padding: 26px 0 60px; }
+html.slim-side .side-head { justify-content: center; }
+html.slim-side .side-label { display: none; }
 
 /* 类型列表：只留图标圆点 + 计数 */
-body.slim-side .navlist button {
+html.slim-side .navlist button {
   justify-content: center; padding: 9px 4px; position: relative;
 }
-body.slim-side .navlist .nav-text { display: none; }
+html.slim-side .navlist .nav-text { display: none; }
 /* 瘦身态：圆点在上一行、计数在下一行，纵向排列。
    原先是绝对定位压在同一处，9x4px 重叠，看着像糊成一团。 */
-body.slim-side .navlist button {
+html.slim-side .navlist button {
   flex-direction: column; gap: 3px; padding: 8px 4px;
 }
-body.slim-side .navlist .n-dot {
+html.slim-side .navlist .n-dot {
   width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3);
   flex: 0 0 auto;
 }
-body.slim-side .navlist button.on .n-dot { background: var(--cinnabar); }
-body.slim-side .navlist .n-count {
+html.slim-side .navlist button.on .n-dot { background: var(--cinnabar); }
+html.slim-side .navlist .n-count {
   position: static; transform: none;
   font-size: 11px; line-height: 1; margin: 0; color: var(--ink-4);
 }
 
 /* 合集：只留文件夹图标 */
-body.slim-side .collist li { justify-content: center; }
-body.slim-side .collist li > button.c-open { justify-content: center; padding: 9px 4px; }
-body.slim-side .collist .c-name,
-body.slim-side .collist .f-count { display: none; }
-body.slim-side .collist li > button.c-open::before {
+html.slim-side .collist li { justify-content: center; }
+html.slim-side .collist li > button.c-open { justify-content: center; padding: 9px 4px; }
+html.slim-side .collist .c-name,
+html.slim-side .collist .f-count { display: none; }
+html.slim-side .collist li > button.c-open::before {
   content: ""; width: 16px; height: 16px; display: block;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M4 7.2a1.6 1.6 0 0 1 1.6-1.6h3.6l2 2.2h7.2A1.6 1.6 0 0 1 20 9.4v8.4a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 17.8Z' fill='none' stroke='black' stroke-width='1.6'/></svg>") center/contain no-repeat;
   mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M4 7.2a1.6 1.6 0 0 1 1.6-1.6h3.6l2 2.2h7.2A1.6 1.6 0 0 1 20 9.4v8.4a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 17.8Z' fill='none' stroke='black' stroke-width='1.6'/></svg>") center/contain no-repeat;
   opacity: .65;
 }
-body.slim-side .collist .c-del { display: none; }
-body.slim-side #btnNewColl { width: 100%; }
-body.slim-side .side-empty { display: none; }
+html.slim-side .collist .c-del { display: none; }
+html.slim-side #btnNewColl { width: 100%; }
+html.slim-side .side-empty { display: none; }
 
 
 }
@@ -402,22 +402,22 @@ body.slim-side .side-empty { display: none; }
 .famnav .n-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .famnav .side-empty { padding: 6px 10px; }
 /* 瘦身态：只留计数，不显示搜索框 */
-body.slim-side .side-search { display: none; }
+html.slim-side .side-search { display: none; }
 /* 瘦身态：完整名字放不下 → 换成首字。
    只留计数的话 13 个专题就是一串数字，根本分不出是哪个。 */
-body.slim-side .famnav .n-name { display: none; }
+html.slim-side .famnav .n-name { display: none; }
 /* 瘦身态：类型与专题都改用短标识。
    类型列表原来只剩一个圆点 + 计数，圆点没有区分作用，
    7 个类型全长得一样；专题只剩一串数字。两者都要短标识。 */
-body.slim-side .navlist .n-ini {
+html.slim-side .navlist .n-ini {
   display: block;
   font-size: 12px; line-height: 1.15; font-weight: 600;
   color: var(--ink-2); letter-spacing: 0;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-body.slim-side .navlist button.on .n-ini { color: var(--cinnabar); }
+html.slim-side .navlist button.on .n-ini { color: var(--cinnabar); }
 /* 瘦身态下圆点已无意义（短标识已经能区分），去掉省空间 */
-body.slim-side .navlist .n-dot { display: none; }
+html.slim-side .navlist .n-dot { display: none; }
 
 .main { min-width: 0; flex: 1 1 auto; padding: 0 0 100px; }
 
@@ -1868,7 +1868,7 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
 }
 .side-all:hover { color: var(--cinnabar); }
 /* 瘦身态下这行放不下，隐藏 */
-body.slim-side .side-all { display: none; }
+html.slim-side .side-all { display: none; }
 
 /* 手机端：侧栏是抽屉，这两个文字入口是唯一的发现路径，
    不能只是 12px 的小字（实测 22×16，远低于 36px 触摸下限）。

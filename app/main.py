@@ -373,8 +373,9 @@ def _page(filename: str, request: Request) -> HTMLResponse:
                             + "</head>", 1)
     # 给 css/js 加版本号，改版后浏览器一定拿新文件
     for asset in ("static/app.css", "static/reader.css", "static/admin.css",
-                  "static/js/app.js", "static/js/reader.js", "static/js/login.js",
-                  "static/js/register.js", "static/js/admin.js", "static/js/pwa.js"):
+                  "static/js/boot.js", "static/js/app.js", "static/js/reader.js",
+                  "static/js/login.js", "static/js/register.js",
+                  "static/js/admin.js", "static/js/pwa.js"):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     # HTML 不缓存：避免旧页面配合新脚本导致空白

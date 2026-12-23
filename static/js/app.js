@@ -17,7 +17,7 @@
     // 之前没记这个，导致切一下密度就退回「全部文档」。
     coll: '',
     // 首页每个专题默认显示几份，滚到底再加（持续加载）
-    homeLimit: 4,
+    homeLimit: 6,
     homeFamilies: [],
     // 各专题当前展开到多少份，键 = 专题名（未归类用 __orphan__）。
     // 用名字而不是下标：某次上传后专题按份数重排，下标会错位、张冠李戴。
@@ -735,8 +735,6 @@
     return Promise.all([api('/home'), loadCollections()]).then(function (res) {
       var h = res[0];
       state.stats = h.stats;
-      $('#homeMeta').textContent = h.stats.docs + ' 份 · ' +
-        (h.stats.pages || 0).toLocaleString() + ' 页 · ' + fmtSize(h.stats.bytes || 0);
 
       var cont = h.progress || [];
       $('#continueBlock').hidden = !cont.length;
@@ -798,7 +796,7 @@
         '<div class="group-docs" data-gdocs="' + i + '"></div>' +
         '<div class="group-foot" data-gfoot="' + i + '"></div></div>';
     }).join('') + moreFamiliesHtml(more);
-    // 每个专题各自决定展开多少份：默认 state.homeLimit（4），
+    // 每个专题各自决定展开多少份：默认 state.homeLimit（6），
     // 用户点该专题自己的「展开更多」才继续加下一批。
     // 页面高度只会在用户主动点击时增长 —— 不会再出现「滚到底 → 全站专题
     // 被自动连环展开 → 页面暴涨、往上拉不回开头」。
@@ -1125,10 +1123,10 @@
   function applySlim(on) {
     // 手机端（<=860px）侧栏是抽屉，不存在瘦身概念，强制关闭
     if (window.matchMedia('(max-width: 860px)').matches) on = false;
-    document.body.classList.toggle('slim-side', !!on);
+    document.documentElement.classList.toggle('slim-side', !!on);
     var btn = $('#btnSlim');
     if (btn) {
-      var isSlim = document.body.classList.contains('slim-side');
+      var isSlim = document.documentElement.classList.contains('slim-side');
       var icC = btn.querySelector('.ic-collapse');
       var icE = btn.querySelector('.ic-expand');
       setHidden(icC, isSlim);
@@ -3062,7 +3060,7 @@
     // ---- 侧栏瘦身 ----
     var btnSlim = $('#btnSlim');
     if (btnSlim) btnSlim.addEventListener('click', function () {
-      var on = !document.body.classList.contains('slim-side');
+      var on = !document.documentElement.classList.contains('slim-side');
       try { localStorage.setItem('ad-slim', on ? '1' : '0'); } catch (e) {}
       applySlim(on);
     });
@@ -3071,7 +3069,7 @@
       if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
       if (!window.matchMedia('(min-width: 821px)').matches) return;
       e.preventDefault();
-      var on = !document.body.classList.contains('slim-side');
+      var on = !document.documentElement.classList.contains('slim-side');
       try { localStorage.setItem('ad-slim', on ? '1' : '0'); } catch (e) {}
       applySlim(on);
     });
@@ -3288,7 +3286,7 @@
       scheduleBottomSync();
       // 跨断点时校正瘦身状态：窄屏一律不瘦身
       if (window.matchMedia('(max-width: 860px)').matches) {
-        document.body.classList.remove('slim-side');
+        document.documentElement.classList.remove('slim-side');
         if (!$('#sidebar').classList.contains('open')) closeSidebar();
       } else {
         try {
