@@ -29,6 +29,29 @@
 
   function kindLabel(k) { return KIND[k] || k || '文档'; }
 
+  // 一开头那行「谁 · 什么时候分享的」。
+  // 没有 created_by（v1 迁移的老分享）就只显示时间，不编名字。
+  function renderBy(info) {
+    var box = $('#sBy');
+    if (!box) return;
+    var name = info.created_by_name || '';
+    var t = info.created_at ? String(info.created_at).slice(0, 16) : '';
+    if (!name && !t) { box.hidden = true; return; }
+    var html = '';
+    if (name) {
+      // 用小人图标而不是姓名首字：中文名「罗佳瑞」旁边再放一个「罗」圆点
+      // 看着像名字重复了一遍（读起来是「罗罗佳瑞」）。
+      html += '<span class="share-av" aria-hidden="true">' +
+        '<svg viewBox="0 0 24 24" width="12" height="12"><circle cx="12" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.2 19.4c.9-3.2 3.5-4.9 6.8-4.9s5.9 1.7 6.8 4.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' +
+        '</span>';
+      html += '<b>' + esc(name) + '</b>';
+    }
+    if (name && t) html += '<span class="sby-sep">·</span>';
+    if (t) html += '<span class="sby-time">' + esc(t) + ' 分享</span>';
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
   // 专题分享的每一份文档：点标题进阅读器，右侧箭头单独下载。
   function familyItem(m, i, noDl) {
     var bits = [kindLabel(m.kind), fmtSize(m.size)];
@@ -80,6 +103,7 @@
   }
 
   function renderFamily(info) {
+    renderBy(info);
     var name = info.family || '专题';
     $('#sTitle').textContent = '专题：' + name;
     var total = 0;
@@ -109,7 +133,7 @@
     }
 
     var html = '';
-    html += '<div class="sx-actions">' +
+    html += '<div class="share-actions">' +
       (exhausted
         ? '<span class="share-btn is-disabled" aria-disabled="true">下载次数已用完</span>'
         : '<a class="share-btn" id="btnZip" href="' + PREFIX + '/api/s/' + TOKEN + '/zip">下载整个专题</a>') +
@@ -158,6 +182,7 @@
   }
 
   function renderDoc(info) {
+    renderBy(info);
     var d = info.doc;
     $('#sTitle').textContent = d ? (d.display_title || d.title) : '文件已删除';
     if (d) {
@@ -181,16 +206,16 @@
     var expiry = info.permanent ? '永久有效' : ('有效期至 ' + (info.expires_at || '').slice(0, 10));
 
     var html = '';
-    if (exhausted) {
-      html += '<span class="share-btn is-disabled" aria-disabled="true">下载次数已用完</span>';
-    } else if (info.has_password) {
-      html += '<div class="share-field"><input id="pw" type="password" placeholder="请输入提取密码" autocomplete="off"></div>' +
-              '<button class="share-btn" id="btn">下载文件</button>';
-    } else {
-      html += '<button class="share-btn" id="btn">下载文件</button>';
+    if (info.has_password) {
+      html += '<div class="share-field"><input id="pw" type="password" placeholder="请输入提取密码" autocomplete="off"></div>';
     }
-    // 在网页里直接看，不必先下载。复用阅读器（/s/{token}/view）。
-    html += '<button class="share-btn ghost" id="btnView">在线浏览</button>';
+    html += '<div class="share-actions">' +
+      (exhausted
+        ? '<span class="share-btn is-disabled" aria-disabled="true">下载次数已用完</span>'
+        : '<button class="share-btn" id="btn">下载文件</button>') +
+      // 在网页里直接看，不必先下载。复用阅读器（/s/{token}/view）。
+      '<button class="share-btn ghost" id="btnView">在线浏览</button>' +
+      '</div>';
     html += '<p class="share-meta" style="margin:14px 0 0">' + esc(expiry) + (left ? ' · ' + esc(left) : '') + '</p>';
     $('#sBody').innerHTML = html;
 

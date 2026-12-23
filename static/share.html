@@ -8,24 +8,43 @@
 <title>文件分享 · 全文档</title>
 <link rel="stylesheet" href="__PREFIX__/static/app.css">
 <style>
-  .share-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+  /* 文档分享与专题分享共用同一套版式：
+     都是 640 宽的纸卡、贴顶、左对齐、无大图标。
+     原来文档是 420 居中带图标、专题是 640 左对齐 —— 两套风格看着像两个站。 */
+  .share-wrap { min-height: 100vh; display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px 40px; }
   .share-card {
-    width: min(420px, 100%); background: var(--card); border: 1px solid var(--line);
-    border-radius: 14px; box-shadow: var(--shadow-md); padding: 30px 26px 24px; text-align: center;
+    width: min(640px, 100%); background: var(--card); border: 1px solid var(--line);
+    border-radius: 14px; box-shadow: var(--shadow-md); padding: 26px 24px 20px; text-align: left;
   }
-  .share-icon { color: var(--cinnabar); margin-bottom: 14px; }
-  .share-title { font-family: var(--serif); font-size: 19px; line-height: 1.45; margin: 0 0 8px; word-break: break-word; }
-  .share-meta { font-size: 12.5px; color: var(--ink-4); font-family: var(--mono); margin-bottom: 22px; }
+  .share-title { font-family: var(--serif); font-size: 20px; line-height: 1.45; margin: 0 0 6px; word-break: break-word; }
+  .share-meta { font-size: 12.5px; color: var(--ink-4); font-family: var(--mono); margin-bottom: 18px; }
   .share-note { font-size: 13px; color: var(--ink-3); margin: 0 0 18px; padding: 10px 12px; background: var(--paper-2); border-radius: 8px; text-align: left; }
+
+  /* 分享人 + 分享时间：一开头就能看出「谁什么时候发出来的」 */
+  .share-by {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--ink-4); margin-bottom: 14px;
+  }
+  .share-av {
+    flex: 0 0 auto; width: 22px; height: 22px; border-radius: 999px;
+    display: grid; place-items: center; background: var(--cinnabar-wash); color: var(--cinnabar);
+    font-size: 11px; font-weight: 600; line-height: 1;
+  }
+  .share-by b { color: var(--ink-2); font-weight: 600; }
+  .share-by .sby-sep { color: var(--line-2); }
+  .share-by .sby-time { font-family: var(--mono); font-size: 11.5px; }
+
   .share-field { display: flex; gap: 8px; margin-bottom: 14px; }
   .share-field input {
-    flex: 1; height: 42px; border: 1px solid var(--line-2); border-radius: 9px;
+    flex: 1; height: 40px; border: 1px solid var(--line-2); border-radius: 9px;
     background: var(--paper); color: var(--ink); padding: 0 13px; font-size: 15px; font-family: inherit; outline: 0;
   }
   .share-field input:focus { border-color: var(--cinnabar); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cinnabar) 10%, transparent); }
   .share-btn {
-    width: 100%; height: 44px; border: 0; border-radius: 9px; background: var(--cinnabar);
-    color: #fff; font-size: 15px; font-weight: 500; cursor: pointer; transition: opacity .15s;
+    display: flex; align-items: center; justify-content: center; text-decoration: none;
+    height: 40px; border: 0; border-radius: 9px; background: var(--cinnabar);
+    color: #fff; font-size: 14px; font-weight: 500; cursor: pointer; transition: opacity .15s;
+    font-family: inherit;
   }
   .share-btn:hover { opacity: .9; }
   .share-btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -33,10 +52,12 @@
   .share-btn.is-disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
   /* 次要动作：描边按钮，视觉上弱于「下载」 */
   .share-btn.ghost {
-    margin-top: 10px; background: transparent; color: var(--ink-2);
+    background: transparent; color: var(--ink-2);
     border: 1px solid var(--line-2);
   }
   .share-btn.ghost:hover { background: var(--paper-2); color: var(--ink); }
+  .share-actions { display: flex; gap: 10px; }
+  .share-actions .share-btn { flex: 1 1 0; min-width: 0; }
   .share-msg { font-size: 13px; margin-top: 14px; min-height: 20px; }
   .share-msg.err { color: var(--cinnabar); }
   .share-msg.ok { color: var(--jade); }
@@ -44,15 +65,7 @@
   .share-brand { color: var(--ink-3); text-decoration: none; }
   .share-brand:hover { color: var(--cinnabar); text-decoration: underline; }
 
-  /* 专题分享：像压缩包一样列内容。卡片变宽、贴顶、左对齐 */
-  body.is-family .share-wrap { align-items: flex-start; padding-top: 40px; }
-  body.is-family .share-card { width: min(640px, 100%); text-align: left; padding: 26px 22px 20px; }
-  body.is-family .share-icon { display: none; }
-  body.is-family .share-title { font-size: 20px; margin-bottom: 6px; }
-  body.is-family .share-btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-  .sx-actions { display: flex; gap: 10px; }
-  .sx-actions .share-btn { flex: 1; height: 40px; font-size: 14px; }
-  .sx-actions .share-btn.ghost { margin-top: 0; }
+  /* 专题：清单 */
   .sx-listhead { display: flex; align-items: center; gap: 10px; margin: 20px 0 8px; }
   .sx-count { font-size: 12px; color: var(--ink-4); font-family: var(--mono); flex: 0 0 auto; }
   .sx-filter {
@@ -75,7 +88,8 @@
   @media (max-width: 480px) {
     .sx-meta { display: none; }
     .sx-title { font-size: 13.5px; }
-    body.is-family .share-card { padding: 22px 16px 16px; }
+    .share-card { padding: 22px 16px 16px; }
+    .share-title { font-size: 18px; }
   }
 </style>
 </head>
@@ -83,13 +97,7 @@
 <div class="grain" aria-hidden="true"></div>
 <div class="share-wrap">
   <div class="share-card">
-    <div class="share-icon">
-      <svg viewBox="0 0 48 48" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.6">
-        <path d="M9 5h20l10 10v28a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" stroke-linejoin="round"/>
-        <path d="M29 5v10h10" stroke-linejoin="round"/>
-        <path d="M14 26h20M14 33h13" stroke-linecap="round"/>
-      </svg>
-    </div>
+    <div class="share-by" id="sBy"></div>
     <h1 class="share-title" id="sTitle">加载中…</h1>
     <p class="share-meta" id="sMeta"></p>
     <p class="share-note" id="sNote" hidden></p>

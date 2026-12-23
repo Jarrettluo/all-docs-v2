@@ -222,8 +222,8 @@ async function main() {
     R.check(!!seed.pdfMultiId, '播种多页 PDF（滑动翻页用例用）');
 
     // 等全部解析完成（最多 90 秒）
-    const ids = [seed.mdId, seed.txtId, seed.htmlId, seed.pdfId, seed.pdfMultiId]
-      .filter(Boolean);
+    const ids = [seed.mdId, seed.txtId, seed.htmlId, seed.pdfId, seed.pdfMultiId,
+      seed.familySeedDocId].filter(Boolean);
     const allReady = await setup.until(async (list) => {
       const r = await fetch('/api/doc-status?ids=' + list.join(','), { credentials: 'same-origin' });
       const j = await r.json();
@@ -244,6 +244,43 @@ async function main() {
     }, [seed.mdId, SHARE_PW]);
     seed.sharePassword = SHARE_PW;
     R.check(!!seed.shareToken, '创建带密码分享（供分享页用例）');
+
+    // 再造一个「专题分享」：落地页要能和文档分享对比样式（同宽、都有分享人行）
+    // 专题分享要有真实专题 + 至少一份文档：建一个专用的，避免动到通用种子
+    // （把 UI测试 的文档挪走会影响别的用例的分组断言）。
+    // ⚠️ 内容必须唯一：和已播种的 TXT_DOC 相同会被当重复文件返回旧文档 id，
+    // 那份不在新专题里 → 专题分享创建失败（400 该专题下没有文档）。
+    // 2026-12-23 实测踩到。
+    const UNIQUE_TXT = '专题落地页样式测试文档 ' + Date.now();
+    const famSeed = await adminPage.evaluate(async (txt) => {
+      const f = await fetch('/api/families', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin', body: JSON.stringify({ name: '落地页样式测试' }),
+      });
+      const fj = await f.json();
+      const fid = ((fj.data || {}).id) || '';
+      if (!fid) return { fid: '', docId: '' };
+      const fd = new FormData();
+      fd.append('files', new Blob([txt], { type: 'text/plain' }), '落地页样式测试.txt');
+      fd.append('family_id', fid);
+      const r = await fetch('/api/upload', { method: 'POST', body: fd, credentials: 'same-origin' });
+      const j = await r.json();
+      return { fid: fid, docId: (((j.data || {}).files || [])[0] || {}).id || '' };
+    }, UNIQUE_TXT);
+    seed.familySeedId = famSeed.fid;
+    seed.familySeedDocId = famSeed.docId;
+    R.check(!!famSeed.fid && !!famSeed.docId, '预置专题分享用的专题与文档');
+
+    seed.familyShareToken = await adminPage.evaluate(async (fidDoc) => {
+      const r = await fetch('/api/doc/' + fidDoc[1] + '/share', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ scope: 'family', family_id: fidDoc[0], days: 7 }),
+      });
+      const j = await r.json();
+      return ((j.data || {}).token) || '';
+    }, [famSeed.fid, famSeed.docId]);
+    R.check(!!seed.familyShareToken, '创建专题分享（供落地页样式对比）');
 
     await ctx.closeExtras();
     await setupCtx.close();

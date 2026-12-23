@@ -3226,11 +3226,19 @@ def share_info(token: str, request: Request, doc: str = ""):
 
     did = (doc or "").strip() or row["doc_id"]
     drow = db.doc_by_id(did) if share.allows_doc(dict(row), did) else None
+
+    # 分享人（昵称优先）与分享时间：落地页一开头就要展示「谁什么时候分享的」。
+    # 老数据 created_by 为空（v1 迁移过来的、后台代建的）→ 名字留空，时间照给。
+    _creator = users.by_id(row.get("created_by") or "") or {}
+    _creator_name = (_creator.get("nickname") or _creator.get("username") or "")
+
     return out({
         "token": token,
         "exists": True,
         "scope": scope,
         "family": row.get("family") or "",
+        "created_by_name": _creator_name,
+        "created_at": timeutil.fmt_ts(row.get("created_at")),
         "expired": share.is_expired(row),
         "has_password": has_pw,
         "unlocked": unlocked,

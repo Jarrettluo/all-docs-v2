@@ -153,6 +153,31 @@ exports.run = async function (s, R, ctx) {
   await sp.checkWithShot(/\.[A-Za-z0-9]{1,5}$/.test(sTitle),
     '分享页标题带扩展名', `实际 ${JSON.stringify(sTitle)}`);
 
+  // 一开头要写明「谁 · 什么时候分享的」
+  const byInfo = await sp.page.evaluate(() => {
+    const box = document.getElementById('sBy');
+    if (!box) return null;
+    const r = box.getBoundingClientRect();
+    const title = document.getElementById('sTitle').getBoundingClientRect();
+    return {
+      text: (box.textContent || '').replace(/\s+/g, ' ').trim(),
+      hidden: box.hidden,
+      aboveTitle: r.top < title.top,
+      h: Math.round(r.height),
+    };
+  });
+  await sp.checkWithShot(!!byInfo && !byInfo.hidden && byInfo.text.length > 0,
+    '分享页开头显示分享人与分享时间',
+    `实际 ${JSON.stringify(byInfo)}`);
+  await sp.checkWithShot(!!(byInfo && byInfo.aboveTitle),
+    '分享人一行在标题之上（一开头就能看到）');
+  await sp.checkWithShot(!!(byInfo && /\d{4}-\d{2}-\d{2}/.test(byInfo.text)),
+    '分享时间格式化为日期', `实际 ${byInfo && byInfo.text}`);
+
+  // 文档分享与专题分享的卡片宽度要一致（原来 420 vs 640，两套风格）
+  const docCardW = await sp.page.evaluate(() =>
+    Math.round(document.querySelector('.share-card').getBoundingClientRect().width));
+
   // 有密码时应有密码框 + 两个按钮
   const hasPw = await sp.count('#pw');
   await sp.checkWithShot(hasPw === 1, '带密码分享显示密码输入框');
@@ -178,6 +203,35 @@ exports.run = async function (s, R, ctx) {
   const navOk = await sp.until(() => location.pathname.includes('/view'), 15000);
   await sp.checkWithShot(navOk, '输对密码后进入在线阅读页',
     `实际 ${await sp.page.evaluate(() => location.pathname)}`);
+
+  // 专题分享落地页：同样的卡片宽度 + 也有分享人行
+  const ftok = ctx.seed.familyShareToken;
+  if (ftok) {
+    const fp = new Session(await ctx.newPage(), ctx.base, R);
+    await fp.goto('/s/' + ftok);
+    await fp.until('#sTitle', 12000);
+    await fp.wait(1400);
+    const famInfo = await fp.page.evaluate(() => {
+      const card = document.querySelector('.share-card');
+      const by = document.getElementById('sBy');
+      return {
+        cardW: Math.round(card.getBoundingClientRect().width),
+        byText: by ? (by.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        byHidden: by ? by.hidden : true,
+        title: (document.getElementById('sTitle').textContent || '').trim(),
+        items: document.querySelectorAll('.sx-item').length,
+      };
+    });
+    await fp.checkWithShot(famInfo.cardW === docCardW,
+      '专题分享与文档分享卡片同宽（风格一致）',
+      `文档 ${docCardW} / 专题 ${famInfo.cardW}`);
+    await fp.checkWithShot(!famInfo.byHidden && famInfo.byText.length > 0,
+      '专题分享页同样显示分享人与时间', JSON.stringify(famInfo.byText));
+    await fp.checkWithShot(famInfo.title.indexOf('专题') === 0,
+      '专题分享标题标出「专题：」', famInfo.title);
+  } else {
+    await s.R.ok('未播种专题分享（跳过专题落地页样式检查）');
+  }
 
   if (navOk) {
     await sp.wait(3000);
