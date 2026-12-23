@@ -965,6 +965,22 @@ body.presenting .present-html .present-frame { cursor: auto; }
 }
 .present-hint.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* 退出按钮：手机上唯一的退出方式（没有 Esc 键） */
+.present-exit {
+  position: fixed; left: 14px; top: 14px; z-index: 2;
+  width: 40px; height: 40px; border-radius: 999px; padding: 0;
+  display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(20, 18, 14, .5); color: rgba(255, 255, 255, .82);
+  backdrop-filter: blur(8px); cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.present-exit:hover, .present-exit:active { background: rgba(20, 18, 14, .78); color: #fff; }
+/* 桌面端用 Esc 就行，按钮只在触屏（coarse pointer）上显示，别抢画面 */
+@media (pointer: fine) and (min-width: 821px) {
+  .present-exit { display: none; }
+}
+
 /* 页码角标 */
 .present-pno {
   position: fixed; right: 22px; top: 18px;

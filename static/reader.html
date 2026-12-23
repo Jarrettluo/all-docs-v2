@@ -161,6 +161,11 @@
   <div class="present-html" id="presentHtml" hidden></div>
   <div class="present-hint" id="presentHint"></div>
   <div class="present-pno" id="presentPno"></div>
+  <!-- 退出按钮：手机上没有 Esc 键，iOS Safari 又不支持元素级全屏，
+       没有这个按钮就出不来了（全屏按钮一旦被拒，只剩覆盖层） -->
+  <button class="present-exit" id="presentExit" aria-label="退出演示" title="退出演示">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+  </button>
 </div>
 
 <!-- 原文模式缩放条 -->

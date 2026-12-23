@@ -1219,8 +1219,17 @@
       try { req.call(el).catch(function () {}); } catch (e) {}
     }
 
-    presentRender().then(function () { presentHint('← → 或空格翻页 · Esc 退出'); });
+    presentRender().then(function () { presentHint(presentHintText()); });
     presBindKeys(true);
+  }
+
+  // 演示模式的提示文案：手机上没有键盘，只说「滑动」；
+  // 桌面说键盘。别让手机用户看到「← → 或空格」然后发现划不动。
+  function presentHintText(html) {
+    if (html) return 'Esc 退出演示';
+    var touch = window.matchMedia('(pointer: coarse)').matches
+      || ('ontouchstart' in window && window.matchMedia('(max-width: 820px)').matches);
+    return touch ? '左右滑动翻页 · 点左上角退出' : '← → 或空格翻页 · Esc 退出';
   }
 
   // ---------- HTML 全屏演示 ----------
@@ -1262,7 +1271,7 @@
       try { req.call(el).catch(function () {}); } catch (e) {}
     }
     // HTML 没有「下一页」，键盘提示也不同
-    presentHint('Esc 退出演示');
+    presentHint(presentHintText(true));
     presBindKeys(true);
     var pno = $('#presentPno');
     if (pno) pno.textContent = '';
@@ -1388,11 +1397,16 @@
       e.stopPropagation();
       presentEnter();
     });
+    var exitBtn = $('#presentExit');
+    if (exitBtn) exitBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      presentExit();
+    });
     var layer = $('#presentLayer');
     if (layer) {
-      // 单击 → 1 秒提示（不退出；退出只认 Esc）
+      // 单击 → 1 秒提示（不退出；退出只认 Esc 或手机上的返回按钮）
       layer.addEventListener('click', function () {
-        presentHint('← → 或空格翻页 · Esc 退出');
+        presentHint(presentHintText());
       });
       // 双击/双指之类不做额外处理，避免误触
       layer.addEventListener('dblclick', function (e) { e.preventDefault(); });
@@ -1405,6 +1419,36 @@
         if (now - wheelLock < 260) return;
         wheelLock = now;
         presentGo(e.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
+
+      // 触屏左右滑动翻页（手机上只看得到「← → 或空格」，手指划不动等于没法翻）。
+      // 只认横向位移明显大于纵向的滑动：斜着划/上下划不触发，避免误翻。
+      // HTML 演示里页面自己可滚可交互，不接管手势。
+      var tx = 0, ty = 0, tt = 0, tracking = false;
+      layer.addEventListener('touchstart', function (e) {
+        if (PRES.html || !e.touches || e.touches.length !== 1) { tracking = false; return; }
+        var t = e.touches[0];
+        tx = t.clientX; ty = t.clientY; tt = Date.now(); tracking = true;
+      }, { passive: true });
+      layer.addEventListener('touchend', function (e) {
+        if (!tracking) return;
+        tracking = false;
+        if (PRES.html || !e.changedTouches || !e.changedTouches.length) return;
+        var t = e.changedTouches[0];
+        var dx = t.clientX - tx, dy = t.clientY - ty;
+        var dt = Date.now() - tt;
+        // 阈值：横向 > 44px、明显大于纵向、且不是慢拖（>800ms 当成拖拽）
+        if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.4 || dt > 800) return;
+        presentGo(dx < 0 ? 1 : -1);
+      }, { passive: true });
+      // 触摸时禁止浏览器把横向滑动当成页面回退/下拉刷新
+      layer.addEventListener('touchmove', function (e) {
+        if (PRES.html || !tracking) return;
+        var t = e.touches && e.touches[0];
+        if (!t) return;
+        if (Math.abs(t.clientX - tx) > Math.abs(t.clientY - ty)) {
+          if (e.cancelable) e.preventDefault();
+        }
       }, { passive: false });
     }
     // 用户按浏览器自身的退出全屏（或切走标签）时要同步收掉覆盖层

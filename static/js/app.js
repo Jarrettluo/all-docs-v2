@@ -3163,7 +3163,13 @@
       var act = b.getAttribute('data-act');
       if (act === 'home') loadHome();
       if (act === 'search') { showView('list'); $('#q').focus(); doSearch(); }
-      if (act === 'upload') $('#uploadSheet').hidden = false;
+      // 必须走 open()（上传面板的初始化入口）：它会重新拉专题列表并
+      // 填充「归入专题」下拉。原来直接写 hidden=false，下拉永远停在
+      // 初始那一个「未归类」选项 —— 手机上根本选不了专题。
+      if (act === 'upload') {
+        if (uploadSheetOpen) uploadSheetOpen();
+        else $('#uploadSheet').hidden = false;
+      }
       if (act === 'me') { location.href = PREFIX + '/me'; }
     });
   }

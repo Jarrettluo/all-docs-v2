@@ -51,6 +51,28 @@ const MIN_PDF = Buffer.from(
   + '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n'
   + 'trailer<</Root 1 0 R>>\n%%EOF\n', 'binary');
 
+/* 3 页 PDF：全屏演示的滑动翻页用例需要「真的能翻」，1 页的种子翻不动 */
+function multiPagePdf(n) {
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>'];
+  const kids = [];
+  for (let i = 0; i < n; i++) kids.push((3 + i) + ' 0 R');
+  objs.push('<</Type/Pages/Kids[' + kids.join(' ') + ']/Count ' + n + '>>');
+  for (let i = 0; i < n; i++) {
+    objs.push('<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents ' +
+      (3 + n + i) + ' 0 R/Resources<</Font<</F1 ' + (3 + 2 * n) + ' 0 R>>>>>>');
+  }
+  for (let i = 0; i < n; i++) {
+    const text = 'BT /F1 16 Tf 30 100 Td (Page ' + (i + 1) + ') Tj ET';
+    objs.push('<</Length ' + text.length + '>>stream\n' + text + '\nendstream');
+  }
+  objs.push('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
+  let out = '%PDF-1.4\n';
+  objs.forEach((o, i) => { out += (i + 1) + ' 0 obj' + o + 'endobj\n'; });
+  out += 'trailer<</Root 1 0 R>>\n%%EOF\n';
+  return Buffer.from(out, 'binary');
+}
+const MULTI_PDF = multiPagePdf(3);
+
 const MD_DOC = [
   '# UI 测试用 Markdown 文档',
   '',
@@ -183,13 +205,25 @@ async function main() {
       return (((j.data || {}).files || [])[0] || {}).id || '';
     }, Array.from(MIN_PDF));
 
+    seed.pdfMultiId = await adminPage.evaluate(async (arr) => {
+      const bytes = new Uint8Array(arr);
+      const fd = new FormData();
+      fd.append('files', new Blob([bytes], { type: 'application/pdf' }), 'UI测试多页.pdf');
+      fd.append('family', 'UI测试');
+      const r = await fetch('/api/upload', { method: 'POST', body: fd, credentials: 'same-origin' });
+      const j = await r.json();
+      return (((j.data || {}).files || [])[0] || {}).id || '';
+    }, Array.from(MULTI_PDF));
+
     R.check(!!seed.mdId, '播种 Markdown 文档');
     R.check(!!seed.txtId, '播种纯文本文档');
     R.check(!!seed.htmlId, '播种 HTML 文档');
     R.check(!!seed.pdfId, '播种 PDF 文档');
+    R.check(!!seed.pdfMultiId, '播种多页 PDF（滑动翻页用例用）');
 
     // 等全部解析完成（最多 90 秒）
-    const ids = [seed.mdId, seed.txtId, seed.htmlId, seed.pdfId].filter(Boolean);
+    const ids = [seed.mdId, seed.txtId, seed.htmlId, seed.pdfId, seed.pdfMultiId]
+      .filter(Boolean);
     const allReady = await setup.until(async (list) => {
       const r = await fetch('/api/doc-status?ids=' + list.join(','), { credentials: 'same-origin' });
       const j = await r.json();
