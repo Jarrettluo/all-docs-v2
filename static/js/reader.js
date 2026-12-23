@@ -18,6 +18,13 @@
     if (!SHARE) return url;
     return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'share=' + encodeURIComponent(SHARE);
   }
+
+  // 读另一份文档的地址。分享模式（专题分享 = 压缩包）里，
+  // 同专题的每一份都要走 /s/{token}/view?doc=id —— 走 /r/{id} 就是 302 去登录。
+  function readHref(id) {
+    if (SHARE) return PREFIX + '/s/' + SHARE + '/view?doc=' + encodeURIComponent(id);
+    return PREFIX + '/r/' + id;
+  }
   var doc = null;
   var pages = [];
   var curPage = 1;
@@ -394,7 +401,7 @@
     $('#sibBlock').hidden = !sibs.length;
     if (sibs.length) {
       $('#rdSibs').innerHTML = sibs.map(function (s, i) {
-        return '<a class="sib" href="' + PREFIX + '/r/' + s.id + '"><i>' + String(i + 1).padStart(2, '0') + '</i>' +
+        return '<a class="sib" href="' + readHref(s.id) + '"><i>' + String(i + 1).padStart(2, '0') + '</i>' +
           '<span>' + esc(s.title) + '</span></a>';
       }).join('');
     }
@@ -427,11 +434,11 @@
     nav.className = 'doc-nav';
     nav.innerHTML =
       (prev
-        ? '<a class="dn dn-prev" href="' + PREFIX + '/r/' + prev.id + '">' +
+        ? '<a class="dn dn-prev" href="' + readHref(prev.id) + '">' +
           '<span class="dn-k">← 上一篇</span><span class="dn-t">' + esc(prev.title) + '</span></a>'
         : '<span class="dn dn-empty"></span>') +
       (next
-        ? '<a class="dn dn-next" href="' + PREFIX + '/r/' + next.id + '">' +
+        ? '<a class="dn dn-next" href="' + readHref(next.id) + '">' +
           '<span class="dn-k">下一篇 →</span><span class="dn-t">' + esc(next.title) + '</span></a>'
         : '<span class="dn dn-empty"></span>');
     paper.appendChild(nav);
@@ -1828,7 +1835,18 @@
       var sub = [KIND_LABEL[d.kind] || d.kind, d.page_count ? d.page_count + ' 页' : '']
         .filter(Boolean).join(' · ');
       $('#rdSub').textContent = sub;
-      $('#btnDl').href = PREFIX + '/api/doc/' + d.id + '/download';
+      // 分享模式：下载走 /api/s/{token}/download?doc=…（要过分享凭证，
+      // 而且不能把站内的 /api/doc/{id}/download 暴露给未登录访客）
+      $('#btnDl').href = SHARE
+        ? (PREFIX + '/api/s/' + SHARE + '/download?doc=' + encodeURIComponent(d.id))
+        : (PREFIX + '/api/doc/' + d.id + '/download');
+      // 专题分享：返回按钮回专题清单，不是回书架（书架要登录）
+      var back = $('.rd-back');
+      if (SHARE && back) {
+        back.href = PREFIX + '/s/' + SHARE;
+        back.setAttribute('title', '返回专题');
+        back.setAttribute('aria-label', '返回专题');
+      }
 
       // 模式决策：
       // 0) HTML 一律先用原文版面 —— 它就是「网页」，重排出来只是把

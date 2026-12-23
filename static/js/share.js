@@ -20,13 +20,146 @@
     var m = $('#sMsg'); m.textContent = t || ''; m.className = 'share-msg ' + (cls || '');
   }
 
-  var KIND = { pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: '文本', image: '图片', other: '文档' };
+  var KIND = {
+    pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: '文本',
+    markdown: 'Markdown', html: '网页', image: '图片',
+    patent: '专利', standard: '标准', courseware: '课件', contract: '合同',
+    report: '报告', manual: '手册', other: '文档'
+  };
 
-  function render(info) {
+  function kindLabel(k) { return KIND[k] || k || '文档'; }
+
+  // 专题分享的每一份文档：点标题进阅读器，右侧箭头单独下载。
+  function familyItem(m, i) {
+    var bits = [kindLabel(m.kind), fmtSize(m.size)];
+    if (m.page_count) bits.push(m.page_count + ' 页');
+    var viewUrl = PREFIX + '/s/' + TOKEN + '/view?doc=' + encodeURIComponent(m.id);
+    var dlUrl = PREFIX + '/api/s/' + TOKEN + '/download?doc=' + encodeURIComponent(m.id);
+    return '<li class="sx-item">' +
+      '<a class="sx-main" href="' + viewUrl + '">' +
+        '<span class="sx-no">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="sx-title">' + esc(m.display_title || m.title) + '</span>' +
+        '<span class="sx-meta">' + esc(bits.join(' · ')) + '</span>' +
+      '</a>' +
+      '<a class="sx-dl" href="' + dlUrl + '" title="下载这一份" aria-label="下载这一份">' +
+        '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 4v10.5m0 0 3.8-3.8M12 14.5 8.2 10.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 18.6h14.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' +
+      '</a></li>';
+  }
+
+  function bindFamilyList(info) {
+    var list = $('#sxList');
+    var filter = $('#sxFilter');
+    var count = $('#sxCount');
+    var members = info.members || [];
+    if (filter) filter.hidden = members.length <= 12;
+
+    function paint(q) {
+      q = (q || '').trim().toLowerCase();
+      var rows = [];
+      for (var i = 0; i < members.length; i++) {
+        var m = members[i];
+        var t = (m.display_title || m.title || '').toLowerCase();
+        if (q && t.indexOf(q) < 0) continue;
+        rows.push(familyItem(m, i));
+      }
+      if (!rows.length) {
+        list.innerHTML = '<li class="sx-empty">没有匹配的文档</li>';
+      } else {
+        list.innerHTML = rows.join('');
+      }
+      if (count) {
+        count.textContent = q
+          ? ('匹配 ' + rows.length + ' / ' + members.length + ' 份')
+          : ('共 ' + members.length + ' 份');
+      }
+    }
+    paint('');
+    if (filter) {
+      filter.addEventListener('input', function () { paint(this.value); });
+    }
+  }
+
+  function renderFamily(info) {
+    var name = info.family || '专题';
+    $('#sTitle').textContent = '专题：' + name;
+    var total = 0;
+    (info.members || []).forEach(function (m) { total += Number(m.size || 0); });
+    var metaBits = [];
+    if (info.member_count) metaBits.push(info.member_count + ' 份文档');
+    if (total) metaBits.push(fmtSize(total));
+    $('#sMeta').textContent = metaBits.join(' · ');
+    if (info.note) { $('#sNote').hidden = false; $('#sNote').textContent = info.note; }
+    if (info.has_password && info.locked) {
+      $('#sMeta').textContent = '需要提取密码';
+    }
+
+    if (info.expired) { msg('分享链接已过期', 'err'); return; }
+    if (info.max_downloads && info.downloads >= info.max_downloads) {
+      msg('下载次数已用完', 'err'); return;
+    }
+
+    // 有密码且尚未校验：只给密码框，不显示内容清单
+    if (info.has_password && info.locked) {
+      $('#sBody').innerHTML =
+        '<div class="share-field"><input id="pw" type="password" placeholder="请输入提取密码" autocomplete="off"></div>' +
+        '<button class="share-btn" id="btnPw">查看专题内容</button>' +
+        '<p class="share-meta" style="margin:14px 0 0">' + esc(footLine(info)) + '</p>';
+      bindPw('');
+      return;
+    }
+
+    var html = '';
+    html += '<div class="sx-actions">' +
+      '<a class="share-btn" id="btnZip" href="' + PREFIX + '/api/s/' + TOKEN + '/zip">下载整个专题</a>' +
+      '<a class="share-btn ghost" id="btnView" href="' + PREFIX + '/s/' + TOKEN + '/view">在线浏览</a>' +
+      '</div>';
+    html += '<p class="share-meta" style="margin:14px 0 0">' + esc(footLine(info)) + '</p>';
+    html += '<div class="sx-listhead">' +
+      '<span class="sx-count" id="sxCount"></span>' +
+      '<input id="sxFilter" class="sx-filter" type="search" placeholder="筛选文档…" autocomplete="off">' +
+      '</div>';
+    html += '<ul class="sx-list" id="sxList"></ul>';
+    $('#sBody').innerHTML = html;
+    bindFamilyList(info);
+  }
+
+  function footLine(info) {
+    var bits = [];
+    bits.push(info.permanent ? '永久有效' : ('有效期至 ' + (info.expires_at || '').slice(0, 10)));
+    if (info.max_downloads) {
+      bits.push('剩余 ' + Math.max(0, info.max_downloads - info.downloads) + ' 次下载');
+    }
+    return bits.join(' · ');
+  }
+
+  function bindPw(goUrl) {
+    var btn = $('#btnPw');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var pw = ($('#pw').value || '').trim();
+      if (!pw) { msg('请输入提取密码', 'err'); return; }
+      btn.disabled = true; btn.textContent = '校验中…';
+      fetch(PREFIX + '/api/s/' + TOKEN + '/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw })
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (!res.ok) throw new Error(res.j.detail || res.j.msg || '密码不正确');
+          // 凭证已种进 cookie，重取一次信息即可拿到内容清单
+          return load();
+        })
+        .catch(function (e) {
+          msg(e.message || '无法打开', 'err');
+          btn.disabled = false; btn.textContent = '查看专题内容';
+        });
+    });
+  }
+
+  function renderDoc(info) {
     var d = info.doc;
     $('#sTitle').textContent = d ? (d.display_title || d.title) : '文件已删除';
     if (d) {
-      var bits = [KIND[d.kind] || d.kind, fmtSize(d.size)];
+      var bits = [kindLabel(d.kind), fmtSize(d.size)];
       if (d.page_count) bits.push(d.page_count + ' 页');
       $('#sMeta').textContent = bits.join(' · ');
     } else {
@@ -102,13 +235,27 @@
     });
   }
 
-  fetch(PREFIX + '/api/s/' + TOKEN).then(function (r) {
-    return r.json().then(function (j) { return { ok: r.ok, j: j }; });
-  }).then(function (res) {
-    if (!res.ok) throw new Error(res.j.detail || '链接不存在或已失效');
-    render(res.j.data);
-  }).catch(function (e) {
-    $('#sTitle').textContent = '无法打开';
-    msg(e.message, 'err');
-  });
+  function render(info) {
+    if (info.scope === 'family') {
+      document.body.classList.add('is-family');
+      renderFamily(info);
+    } else {
+      document.body.classList.remove('is-family');
+      renderDoc(info);
+    }
+  }
+
+  function load() {
+    return fetch(PREFIX + '/api/s/' + TOKEN).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error(res.j.detail || '链接不存在或已失效');
+      render(res.j.data);
+    }).catch(function (e) {
+      $('#sTitle').textContent = '无法打开';
+      msg(e.message, 'err');
+    });
+  }
+
+  load();
 })();

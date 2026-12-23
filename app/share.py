@@ -305,20 +305,74 @@ def tally(token: str) -> None:
     db.ex("UPDATE shares SET downloads=downloads+1, last_access=now() WHERE token=?", (token,))
 
 
-def download_url(row: dict) -> str:
-    """生成对象存储预签名直链。"""
-    doc = db.doc_by_id(row["doc_id"])
-    if not doc:
-        raise ValueError("文档已删除")
-    return store.presign_get(service.object_key(doc["stored"]), expires=900,
-                             filename=doc["title"], inline=False)
+def allows_doc(row: dict, doc_id: str) -> bool:
+    """这个分享是否能看到/下载指定的那一份文档。
+
+    单文档分享：只认它自己。
+    专题分享：认这个专题下所有存活文档 —— 分享的是「压缩包」，
+    包里的每一份都能单独打开，但不能借这个链接读包外的东西。
+    """
+    doc_id = (doc_id or "").strip()
+    if not doc_id:
+        return False
+    if (row.get("scope") or "doc") != "family":
+        return doc_id == row.get("doc_id")
+    fid = (row.get("family_id") or "").strip()
+    if fid:
+        r = db.q1(f"SELECT 1 x FROM docs WHERE id=? AND family_id=? AND {db.ALIVE}",
+                  (doc_id, fid))
+    else:
+        fam = row.get("family") or ""
+        if not fam:
+            return False
+        r = db.q1(f"SELECT 1 x FROM docs WHERE id=? AND family=? AND {db.ALIVE}",
+                  (doc_id, fam))
+    return bool(r)
 
 
-def preview_url(row: dict) -> str:
-    doc = db.doc_by_id(row["doc_id"])
+def _doc_for(row: dict, doc_id: str = "") -> dict:
+    """取分享范围内的一份文档；不在范围内直接报错。"""
+    did = (doc_id or "").strip() or (row.get("doc_id") or "")
+    if not allows_doc(row, did):
+        raise ValueError("文档不在这个分享里")
+    doc = db.doc_by_id(did)
     if not doc:
         raise ValueError("文档已删除")
+    return doc
+
+
+def file_name(doc: dict) -> str:
+    """下载文件名带扩展名（早期只给 title，存下来双击打不开）。"""
+    return db._with_ext(doc.get("title") or "document", doc.get("ext") or "")
+
+
+def download_url(row: dict, doc_id: str = "") -> str:
+    """生成对象存储预签名直链。doc_id 为空时用分享的代表文档。"""
+    doc = _doc_for(row, doc_id)
     return store.presign_get(service.object_key(doc["stored"]), expires=900,
-                             filename=doc["title"],
+                             filename=file_name(doc), inline=False)
+
+
+def preview_url(row: dict, doc_id: str = "") -> str:
+    doc = _doc_for(row, doc_id)
+    return store.presign_get(service.object_key(doc["stored"]), expires=900,
+                             filename=file_name(doc),
                              content_type=doc.get("mime") or "application/octet-stream",
                              inline=True)
+
+
+def verify_gate(row: dict, *, cookie: str = "", password: str = "") -> bool:
+    """打开这份分享的凭证校验：密码 Cookie 或明文密码，二者有其一即可。
+
+    落地页输完密码后会种 Cookie；专题分享里逐份下载/打包下载都是
+    普通导航（带不了自定义头），只能靠这个 Cookie 或 URL 上的 password。
+    无密码的分享直接放行。
+    """
+    if not row.get("password_hash"):
+        return True
+    tok = row.get("token") or ""
+    if cookie and check_access_value(tok, cookie):
+        return True
+    if password and _verify_password(password, row["password_hash"]):
+        return True
+    return False

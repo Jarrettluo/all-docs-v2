@@ -75,11 +75,11 @@ def _is_public(path: str) -> bool:
     return any(path.startswith(x) for x in PUBLIC_PREFIX)
 
 
-def _share_doc_id(request: Request) -> str:
-    """若请求带了有效且已通过的分享 token，返回它授权的 doc_id，否则空串。
+def _share_allows(request: Request, doc_id: str) -> bool:
+    """这个请求带的 share token 是否有权读 doc_id 这一份。
 
-    分享链接要能「浏览」而不只是下载，所以阅读页会以 ?share=<token>
-    调 /api/doc/{id}/* 只读接口。这里只放行该 token 绑定的那一份文档。
+    单文档分享只认它自己；专题分享认专题下全部文档（分享的是「压缩包」，
+    包里的每一份都能单独打开）。包外的文档一律不行。
 
     【安全】必须同时校验访问凭证（密码通过的 cookie），
     只校验 token 存在是不够的 —— 那样任何拿到链接的人都能
@@ -87,16 +87,16 @@ def _share_doc_id(request: Request) -> str:
     （2026-12-22 实测确认过这个绕过，已修。）
     """
     tok = (request.query_params.get("share") or "").strip()
-    if not tok:
-        return ""
+    if not tok or not doc_id:
+        return False
     row = share.get_by_token(tok)
-    if not row or share.is_expired(row):
-        return ""
+    if not row or share.is_expired(row) or int(row.get("revoked") or 0) == 1:
+        return False
     # 有密码的分享：必须已经通过 verify（凭证由 /api/s/{token}/verify 种下）
     if row.get("password_hash"):
         if not share.check_access_value(tok, request.cookies.get(share.cookie_name(tok), "")):
-            return ""
-    return row["doc_id"]
+            return False
+    return share.allows_doc(dict(row), doc_id)
 
 
 def _current_user(request: Request) -> dict | None:
@@ -141,7 +141,7 @@ def _authed(request: Request) -> bool:
         if len(seg) >= 4:
             doc_id = seg[3]
             allowed = request.method in ("GET", "HEAD") or path.endswith("/progress")
-            if allowed and _share_doc_id(request) == doc_id:
+            if allowed and _share_allows(request, doc_id):
                 return True
     return False
 
@@ -1514,6 +1514,20 @@ def doc_detail(doc_id: str, request: Request):
                 f"AND {db.ALIVE} ORDER BY created_at, title",
                 (d.get("family", ""), doc_id)) if d.get("family") else []
     d["siblings"] = [dict(s) for s in sibs]
+    # 分享模式（?share=token）：同专题列表以「这个分享能看到的范围」为准。
+    # 按 family 名字取会漏/多 —— 名字是快照，family_id 才是权威绑定。
+    _stok = (request.query_params.get("share") or "").strip()
+    if _stok and _share_allows(request, doc_id):
+        _srow = share.get_by_token(_stok)
+        if _srow and (_srow.get("scope") or "doc") == "family":
+            _ids = {m["id"] for m in share.members_of(dict(_srow))}
+            d["siblings"] = [dict(s) for s in sibs if s["id"] in _ids]
+            d["share_scope"] = "family"
+        else:
+            # 单文档分享：同专题其它文档本来就不在授权范围里，
+            # 侧栏/文末如果还列出它们，点进去只会 404/跳登录 —— 直接不给。
+            d["siblings"] = []
+            d["share_scope"] = "doc"
     # HTML 原件交给 iframe 渲染，给它签一个短期凭证
     if (row.get("ext") or "").lower() in ("html", "htm"):
         d["htmlToken"] = _html_token(doc_id)
@@ -1931,6 +1945,86 @@ def doc_download(doc_id: str, request: Request):
     return RedirectResponse(url, status_code=302)
 
 
+def _build_zip(rows: list[dict]) -> tuple[str, list[str], int]:
+    """把若干文档的原件写进一个临时 zip。
+
+    返回 (zip 路径, 实际入包的文件名列表, 总字节)。
+    内存策略：不整个读进内存 —— 先写临时文件，调用方流式发完再删。
+    这样 200MB 的包也只占磁盘不占内存。
+    """
+    used: dict[str, int] = {}
+    names: list[str] = []
+    fd, tmpzip = tempfile.mkstemp(suffix=".zip", prefix="all-docs-")
+    os.close(fd)
+    total_bytes = 0
+    try:
+        with zipfile.ZipFile(tmpzip, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=1) as zf:
+            for row in rows:
+                stored = row.get("stored") or ""
+                if not stored:
+                    continue
+                try:
+                    path = service.local_path(row)
+                except Exception:
+                    continue          # 单份取不到不该让整包失败
+                if not path or not os.path.exists(path):
+                    continue
+                name = _download_name(row)
+                # 同名加 (2)(3)
+                if name in used:
+                    used[name] += 1
+                    base, dot, ext = name.rpartition(".")
+                    name = (f"{base}({used[name]}).{ext}" if dot
+                            else f"{name}({used[name]})")
+                else:
+                    used[name] = 1
+                try:
+                    zf.write(path, arcname=name)
+                    names.append(name)
+                    total_bytes += os.path.getsize(path)
+                except OSError:
+                    continue
+
+        if not used:
+            raise HTTPException(404, "所选文档的原件都不可用")
+    except BaseException:
+        try:
+            os.unlink(tmpzip)
+        except OSError:
+            pass
+        raise
+    return tmpzip, names, total_bytes
+
+
+def _zip_response(tmpzip: str, fname: str):
+    """把临时 zip 流式发出去，发完（或客户端断开）删掉临时文件。"""
+    def stream_file():
+        try:
+            with open(tmpzip, "rb") as f:
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    yield chunk
+        finally:
+            try:
+                os.unlink(tmpzip)
+            except OSError:
+                pass
+
+    size = os.path.getsize(tmpzip)
+    # 文件名含中文，必须走 RFC 5987 编码，否则 header 直接报 latin-1 错误
+    quoted = urllib.parse.quote(fname)
+    return StreamingResponse(
+        stream_file(), media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+            "Content-Length": str(size),
+            "Cache-Control": "no-store",
+        })
+
+
 @app.post("/api/download-zip")
 async def download_zip(request: Request):
     """批量打包下载。
@@ -1938,11 +2032,6 @@ async def download_zip(request: Request):
     为什么要服务端打包：一次选 20 份逐个点下载，浏览器会弹 20 次
     「是否允许多文件下载」，很多浏览器默认拦截；而且用户还得自己
     建文件夹归档。打包成一个 zip 一次搞定。
-
-    内存策略：不整个读进内存。边写 zip 边吐给响应（StreamingResponse），
-    但 zip 需要中央目录在末尾，纯流式写不出可用的 zip。
-    折中：先写到临时文件，写完再流式发送并删除。
-    这样 200MB 的包也只占磁盘不占内存。
     """
     _require(request, "download")
 
@@ -1978,89 +2067,18 @@ async def download_zip(request: Request):
     if not rows:
         raise HTTPException(404, "没有可下载的文档")
 
-    # 文件名去重：同名文档在 zip 里会互相覆盖
-    used: dict[str, int] = {}
-    fd, tmpzip = tempfile.mkstemp(suffix=".zip", prefix="all-docs-")
-    os.close(fd)
-    try:
-        total_bytes = 0
-        with zipfile.ZipFile(tmpzip, "w", zipfile.ZIP_DEFLATED,
-                             compresslevel=1) as zf:
-            for row in rows:
-                stored = row.get("stored") or ""
-                if not stored:
-                    continue
-                try:
-                    path = service.local_path(row)
-                except Exception:
-                    continue          # 单份取不到不该让整包失败
-                if not path or not os.path.exists(path):
-                    continue
-                name = _download_name(row)
-                # 同名加 (2)(3)
-                if name in used:
-                    used[name] += 1
-                    base, dot, ext = name.rpartition(".")
-                    name = (f"{base}({used[name]}).{ext}" if dot
-                            else f"{name}({used[name]})")
-                else:
-                    used[name] = 1
-                try:
-                    zf.write(path, arcname=name)
-                    total_bytes += os.path.getsize(path)
-                except OSError:
-                    continue
+    tmpzip, names, total_bytes = _build_zip([dict(r) for r in rows])
 
-        if not used:
-            raise HTTPException(404, "所选文档的原件都不可用")
-
-        stamp = time.strftime("%Y%m%d-%H%M")
-        fname = f"文档打包-{stamp}.zip"
-
-        # 审计：整包算一次下载，detail 里记份数与总大小
-        if me_row:
-            audit.log(audit.DOWNLOAD, user_row=me_row, target_type="doc",
-                      target_id="", target_name=fname,
-                      ip=_client_ip(request),
-                      ua=(request.headers.get("user-agent") or "")[:200],
-                      detail=f"打包 {len(used)} 份，{total_bytes} 字节")
-
-        def stream_file():
-            try:
-                with open(tmpzip, "rb") as f:
-                    while True:
-                        chunk = f.read(1 << 20)
-                        if not chunk:
-                            break
-                        yield chunk
-            finally:
-                try:
-                    os.unlink(tmpzip)
-                except OSError:
-                    pass
-
-        size = os.path.getsize(tmpzip)
-        # 文件名含中文，必须走 RFC 5987 编码，否则 header 直接报 latin-1 错误
-        quoted = urllib.parse.quote(fname)
-        return StreamingResponse(
-            stream_file(), media_type="application/zip",
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
-                "Content-Length": str(size),
-                "Cache-Control": "no-store",
-            })
-    except HTTPException:
-        try:
-            os.unlink(tmpzip)
-        except OSError:
-            pass
-        raise
-    except Exception as e:
-        try:
-            os.unlink(tmpzip)
-        except OSError:
-            pass
-        raise HTTPException(500, f"打包失败：{type(e).__name__}")
+    stamp = time.strftime("%Y%m%d-%H%M")
+    fname = f"文档打包-{stamp}.zip"
+    # 审计：整包算一次下载，detail 里记份数与总大小
+    if me_row:
+        audit.log(audit.DOWNLOAD, user_row=me_row, target_type="doc",
+                  target_id="", target_name=fname,
+                  ip=_client_ip(request),
+                  ua=(request.headers.get("user-agent") or "")[:200],
+                  detail=f"打包 {len(names)} 份，{total_bytes} 字节")
+    return _zip_response(tmpzip, fname)
 
 
 @app.get("/api/doc/{doc_id}/thumb")
@@ -3096,10 +3114,39 @@ def share_revoke(sid: str, request: Request):
     return out({"revoked": True})
 
 
+def _share_live(token: str, *, downloads: bool = False) -> dict:
+    """取分享行并做「还活着吗」检查（存在 / 未过期 / 未吊销）。
+
+    downloads=True 时再判下载次数 —— 次数只约束下载，不该挡住在线浏览
+    （旧行为：次数用完后阅读页也应该还能打开）。
+    """
+    row = share.get_by_token(token)
+    if not row:
+        raise HTTPException(404, "链接不存在或已失效")
+    if share.is_expired(row) or int(row.get("revoked") or 0) == 1:
+        raise HTTPException(410, "链接不存在或已失效")
+    if downloads and row["max_downloads"] and row["downloads"] >= row["max_downloads"]:
+        raise HTTPException(410, "下载次数已用完")
+    return row
+
+
+def _share_has_access(row: dict, request: Request, password: str = "") -> bool:
+    """这次请求有没有打开这份分享的权限：密码凭证 cookie 或明文密码。"""
+    return share.verify_gate(
+        dict(row),
+        cookie=request.cookies.get(share.cookie_name(row["token"]), ""),
+        password=password,
+    )
+
+
+def _share_deny_if_locked(row: dict, request: Request, password: str = "") -> None:
+    if not _share_has_access(row, request, password):
+        raise HTTPException(403, "请输入提取密码")
+
+
 @app.get("/s/{token}", response_class=HTMLResponse)
 def share_page(token: str, request: Request):
-    """分享落地页：需要密码时先显示输入框，否则直接重定向到文件。"""
-    row = share.get_by_token(token)
+    """分享落地页：单份文档 → 下载/在线看；专题 → 像压缩包一样列出全部内容。"""
     html = open(os.path.join(STATIC_DIR, "share.html"), encoding="utf-8").read()
     html = html.replace("__PREFIX__", req_prefix(request)).replace("__TOKEN__", token)
     resp = HTMLResponse(html)
@@ -3108,15 +3155,16 @@ def share_page(token: str, request: Request):
 
 
 @app.get("/s/{token}/view", response_class=HTMLResponse)
-def share_view(token: str, request: Request):
+def share_view(token: str, request: Request, doc: str = ""):
     """分享链接的「浏览」入口：复用阅读页，但不需要登录。
 
     不把 token 塞进 /r/{id} 的路径里，是因为那样还得为它单独开口子；
     放在 /s/ 前缀下天然属于公开路径，且能明确绑定到这一份文档。
+
+    专题分享时 `?doc=<id>` 指定看哪一份（必须是这个专题里的）；
+    不传就看代表文档（专题里最早入库的那份）。
     """
-    row = share.get_by_token(token)
-    if not row or share.is_expired(row):
-        raise HTTPException(410, "链接不存在或已失效")
+    row = _share_live(token)
     if row["password_hash"]:
         # 有密码的分享：必须有 verify 种下的访问凭证才放行。
         # 原来这里是无条件 302 回落地页（注释写着「验证后再跳到这里」，
@@ -3126,8 +3174,12 @@ def share_view(token: str, request: Request):
         ok = share.check_access_value(token, request.cookies.get(share.cookie_name(token), ""))
         if not ok:
             return RedirectResponse(f"{req_prefix(request)}/s/{token}", status_code=302)
-    doc = db.doc_by_id(row["doc_id"])
-    if not doc:
+
+    did = (doc or "").strip() or row["doc_id"]
+    if not share.allows_doc(dict(row), did):
+        raise HTTPException(404, "这份文档不在分享里")
+    doc_row = db.doc_by_id(did)
+    if not doc_row:
         raise HTTPException(404, "文档已被删除")
 
     # 记一次访问：谁（ip/ua）在什么时候看了这个分享
@@ -3139,7 +3191,7 @@ def share_view(token: str, request: Request):
     html = html.replace('data-prefix="' + req_prefix(request) + '"',
                         'data-prefix="' + req_prefix(request) + '"'
                         ' data-share="' + token + '"'
-                        ' data-doc="' + row["doc_id"] + '"', 1)
+                        ' data-doc="' + did + '"', 1)
     for asset in ("static/reader.css", "static/js/reader.js"):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
@@ -3147,31 +3199,42 @@ def share_view(token: str, request: Request):
     return resp
 
 
+def _share_member_out(m: dict) -> dict:
+    return {
+        "id": m["id"], "title": m["title"], "kind": m.get("kind"),
+        "size": m.get("size"), "page_count": m.get("page_count"),
+        "ext": m.get("ext"), "created_at": m.get("created_at"),
+        "display_title": db._with_ext(m["title"] or "", m.get("ext") or ""),
+    }
+
+
 @app.get("/api/s/{token}")
-def share_info(token: str, request: Request):
+def share_info(token: str, request: Request, doc: str = ""):
     row = share.get_by_token(token)
     if not row:
         raise HTTPException(404, "链接不存在或已失效")
-    doc = db.doc_by_id(row["doc_id"])
     scope = row.get("scope") or "doc"
+    unlocked = _share_has_access(row, request)
+    has_pw = bool(row["password_hash"])
 
-    # 专题分享：把成员列表一起给出去，落地页和阅读页都要用
+    # 有密码且还没通过校验：不泄露专题内容清单（专题里有哪些文档也算内容）。
+    # 代表文档的标题/类型仍给 —— 落地页要显示"你要打开的是什么"。
+    locked = has_pw and not unlocked
     members = []
-    if scope == "family":
-        members = [{
-            "id": m["id"], "title": m["title"], "kind": m.get("kind"),
-            "size": m.get("size"), "page_count": m.get("page_count"),
-            "ext": m.get("ext"), "created_at": m.get("created_at"),
-            "display_title": db._with_ext(m["title"] or "", m.get("ext") or ""),
-        } for m in share.members_of(dict(row))]
+    if scope == "family" and not locked:
+        members = [_share_member_out(m) for m in share.members_of(dict(row))]
 
+    did = (doc or "").strip() or row["doc_id"]
+    drow = db.doc_by_id(did) if share.allows_doc(dict(row), did) else None
     return out({
         "token": token,
         "exists": True,
         "scope": scope,
         "family": row.get("family") or "",
         "expired": share.is_expired(row),
-        "has_password": bool(row["password_hash"]),
+        "has_password": has_pw,
+        "unlocked": unlocked,
+        "locked": locked,
         "max_downloads": row["max_downloads"],
         "downloads": row["downloads"],
         "views": row.get("views") or 0,
@@ -3179,14 +3242,14 @@ def share_info(token: str, request: Request):
         "expires_at": timeutil.iso_ts(row.get("expires_at")),
         "permanent": row["expires_at"] is None,
         "doc": {
-            "id": doc["id"], "title": doc["title"], "kind": doc["kind"],
-            "size": doc["size"], "page_count": doc["page_count"],
-            "ext": doc["ext"], "created_at": doc["created_at"],
+            "id": drow["id"], "title": drow["title"], "kind": drow["kind"],
+            "size": drow["size"], "page_count": drow["page_count"],
+            "ext": drow["ext"], "created_at": drow["created_at"],
             # 分享落地页也显示带扩展名的标题，和站内一致
-            "display_title": db._with_ext(doc["title"] or "", doc.get("ext") or ""),
-        } if doc else None,
+            "display_title": db._with_ext(drow["title"] or "", drow.get("ext") or ""),
+        } if drow else None,
         "members": members,
-        "member_count": len(members) if members else (1 if doc else 0),
+        "member_count": len(members) if members else (0 if locked else (1 if drow else 0)),
     })
 
 
@@ -3223,16 +3286,34 @@ def share_verify(token: str, request: Request, payload: dict = Body(default={}))
 
 
 @app.get("/api/s/{token}/download")
-def share_download(token: str, request: Request, password: str = Query("")):
-    """无密码分享可直接跳转下载。"""
-    row, err = share.check_access(token, password)
-    if err:
-        raise HTTPException(403 if "密码" in err else 410, err)
+def share_download(token: str, request: Request, password: str = Query(""), doc: str = Query("")):
+    """下载单份文档。doc 为空 = 分享的代表文档（单文档分享就是它自己）。"""
+    row = _share_live(token, downloads=True)
+    _share_deny_if_locked(row, request, password)
+    did = (doc or "").strip() or row["doc_id"]
+    if not share.allows_doc(dict(row), did):
+        raise HTTPException(404, "这份文档不在分享里")
     share.tally(token)
     share.record_visit(row, ip=_client_ip(request),
                        ua=(request.headers.get("user-agent") or "")[:200], action="download")
     try:
-        return RedirectResponse(share.download_url(row), status_code=302)
+        return RedirectResponse(share.download_url(dict(row), did), status_code=302)
     except Exception as e:
         raise HTTPException(502, str(e))
 
+
+@app.get("/api/s/{token}/zip")
+def share_zip(token: str, request: Request, password: str = Query("")):
+    """把专题分享里的全部文档打成一个 zip 下载（「整个压缩包」）。"""
+    row = _share_live(token, downloads=True)
+    _share_deny_if_locked(row, request, password)
+    rows = [dict(x) for x in share.members_of(dict(row))][:500]
+    if not rows:
+        raise HTTPException(404, "这个分享里没有可下载的文档")
+    tmpzip, names, total_bytes = _build_zip(rows)
+    share.tally(token)
+    share.record_visit(row, ip=_client_ip(request),
+                       ua=(request.headers.get("user-agent") or "")[:200], action="download")
+    stamp = time.strftime("%Y%m%d-%H%M")
+    base = re.sub(r'[\\/:*?"<>|\r\n]+', " ", row.get("family") or "专题").strip()[:60]
+    return _zip_response(tmpzip, f"{base}-{stamp}.zip")
