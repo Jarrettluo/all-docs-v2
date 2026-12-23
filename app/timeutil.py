@@ -20,12 +20,14 @@ psycopg 取回来是带 UTC 的 datetime。如果直接 `strftime()`，
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 try:
-    from zoneinfo import ZoneInfo
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 except ImportError:  # Python < 3.9
     ZoneInfo = None  # type: ignore
+    ZoneInfoNotFoundError = Exception  # type: ignore
 
 _TZ_NAME = os.environ.get("APP_TZ", "Asia/Shanghai").strip() or "Asia/Shanghai"
 
@@ -35,6 +37,40 @@ except Exception:
     # 时区名写错时不要让整个应用崩，退回 UTC 并留个记号
     APP_TZ = timezone.utc
     _TZ_NAME = "UTC"
+
+# 每个请求自己的时区：中间件按「登录用户设置 → X-Timezone 头 → APP_TZ」解析出来，
+# 放进这个 ContextVar。所有 fmt_ts / fmt_date / iso_ts 都读它，所以不需要改
+# 上百个调用点。默认值就是 APP_TZ（未设置时保持原行为）。
+_REQ_TZ: ContextVar = ContextVar("request_tz", default=None)
+
+
+def set_request_tz(name: str | None) -> None:
+    """设置当前请求的时区（中间件调用）。非法名字忽略，退回 APP_TZ。"""
+    tz = None
+    nm = (name or "").strip()
+    if nm and ZoneInfo is not None:
+        try:
+            tz = ZoneInfo(nm)
+        except Exception:
+            tz = None
+    _REQ_TZ.set(tz)
+
+
+def current_tz():
+    tz = _REQ_TZ.get()
+    return tz if tz is not None else APP_TZ
+
+
+def valid_tz(name: str) -> bool:
+    """校验时区名是否可用（供用户设置接口用）。"""
+    nm = (name or "").strip()
+    if not nm or ZoneInfo is None:
+        return False
+    try:
+        ZoneInfo(nm)
+        return True
+    except Exception:
+        return False
 
 
 def _as_dt(v) -> datetime | None:
@@ -62,11 +98,36 @@ def _as_dt(v) -> datetime | None:
 
 
 def to_app_tz(v):
-    """转成本地时区的 datetime；无法解析时返回 None。"""
+    """转成当前请求时区的 datetime；无法解析时返回 None。"""
     dt = _as_dt(v)
     if dt is None:
         return None
-    return dt.astimezone(APP_TZ)
+    return dt.astimezone(current_tz())
+
+
+def naive_from_app_tz(v):
+    """把「按 APP_TZ 写的裸时间串」（docs.created_at 这类 TEXT 字段）转成当前时区。
+
+    库里的这些字段是 db.now() 用服务器本地时间写进去的（无偏移），
+    所以不能当 UTC 解析，否则会偏一个时区差。同区时原样返回，保持字符串稳定。
+    """
+    if v is None or v == "":
+        return v
+    if isinstance(v, str):
+        try:
+            dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except ValueError:
+            return v
+    elif isinstance(v, datetime):
+        dt = v
+    else:
+        return v
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=APP_TZ)
+    tz = current_tz()
+    if dt.astimezone(tz).utcoffset() == dt.astimezone(APP_TZ).utcoffset():
+        return v if isinstance(v, str) else dt.astimezone(tz)
+    return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S" if isinstance(v, str) and len(v) > 10 else "%Y-%m-%d")
 
 
 def fmt_ts(v, default: str = "") -> str:
@@ -97,7 +158,11 @@ def iso_ts(v) -> str | None:
 
 
 def now_str() -> str:
-    """当前本地时间，格式同 fmt_ts。用于写 TEXT 类型的时间字段。"""
+    """当前时间（固定按 APP_TZ 存储时区），用于写 TEXT 类型的时间字段。
+
+    注意：不能用请求时区 —— 落库的裸时间串必须永远用同一个时区，
+    否则同一条记录换个人看会被再转一次。
+    """
     return datetime.now(APP_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 

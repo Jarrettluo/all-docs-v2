@@ -60,7 +60,7 @@
     if (pref.theme === 'dark') document.body.classList.add('theme-dark');
     $('#fsVal').textContent = pref.fs;
     $('#lhVal').textContent = pref.lh.toFixed(1);
-    $('#mwVal').textContent = ['窄', '中', '宽'][pref.mw] || '中';
+    $('#mwVal').textContent = [T("窄"), T("中"), T("宽")][pref.mw] || T("中");
   }
 
   function api(p) {
@@ -80,10 +80,10 @@
   }
 
   var KIND_LABEL = {
-    pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: '文本',
-    markdown: 'Markdown', html: '网页', image: '图片',
-    patent: '专利', standard: '标准', courseware: '课件', contract: '合同',
-    report: '报告', manual: '手册', other: '文档'
+    pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel', text: T("文本"),
+    markdown: 'Markdown', html: T("网页"), image: T("图片"),
+    patent: T("专利"), standard: T("标准"), courseware: T("课件"), contract: T("合同"),
+    report: T("报告"), manual: T("手册"), other: T("文档")
   };
 
   // ---------- 渲染重排版 ----------
@@ -104,7 +104,7 @@
     if (!blocks.length) {
       body.insertAdjacentHTML('beforeend',
         '<p class="noindent" style="color:var(--ink-4)">' +
-        (d.status === 'failed' ? '解析失败：' + esc(d.error || '') : '暂无可用文本内容。') + '</p>');
+        (d.status === 'failed' ? TF("解析失败：{0}", esc(d.error || '')) : T("暂无可用文本内容。")) + '</p>');
     }
 
     // 去重：同一页重复的“第 N 页”小标题只保留一个，且与后文合并为锚点
@@ -233,7 +233,7 @@
           var im = document.createElement('img');
           im.loading = 'lazy';
           im.src = withShare(PREFIX + '/api/doc/' + d.id + '/render/1');
-          im.alt = d.title || '图片';
+          im.alt = d.title || T("图片");
           fig.appendChild(im);
           body.appendChild(fig);
         }
@@ -292,7 +292,7 @@
       var js = document.createElement('script');
       js.src = base + 'xspreadsheet.js';
       js.onload = function () { resolve(window.x_spreadsheet); };
-      js.onerror = function () { XS_LOADING = null; reject(new Error('表格组件加载失败')); };
+      js.onerror = function () { XS_LOADING = null; reject(new Error(T("表格组件加载失败"))); };
       document.head.appendChild(js);
     });
     return XS_LOADING;
@@ -302,9 +302,7 @@
     document.body.classList.add('has-xlsx');
     var paper = $('#rdPaper');
     paper.innerHTML =
-      '<div class="sheet-mode" id="sheetMode">' +
-        '<div class="sheet-host" id="sheetHost"><div class="sheet-loading">正在装载表格…</div></div>' +
-      '</div>';
+      TH("<div class=\"sheet-mode\" id=\"sheetMode\"><div class=\"sheet-host\" id=\"sheetHost\"><div class=\"sheet-loading\">正在装载表格…</div></div></div>");
 
     ensureXSpreadsheet().then(function (xs) {
       var host = document.getElementById('sheetHost');
@@ -335,14 +333,14 @@
       });
     }).catch(function (e) {
       var host = document.getElementById('sheetHost');
-      if (host) host.innerHTML = '<div class="sheet-loading">表格装载失败：' + esc(e.message) + '</div>';
+      if (host) host.innerHTML = TH("<div class=\"sheet-loading\">表格装载失败：{0}</div>", esc(e.message));
     });
   }
 
   function buildToc(body) {
     var heads = $$('h2[data-lvl], h3[data-lvl], h4[data-lvl]', body).slice(0, 300);
     if (!heads.length) {
-      $('#rdToc').innerHTML = '<p style="font-size:12px;color:var(--ink-4);padding:4px 9px">无标题结构</p>';
+      $('#rdToc').innerHTML = TH("<p style=\"font-size:12px;color:var(--ink-4);padding:4px 9px\">无标题结构</p>");
       return;
     }
     // 同名标题只保留首个（PPT 多页常见同名）
@@ -356,7 +354,7 @@
       items.push({ id: h.id, lvl: Number(h.getAttribute('data-lvl')), txt: txt });
     });
     if (!items.length) {
-      $('#rdToc').innerHTML = '<p style="font-size:12px;color:var(--ink-4);padding:4px 9px">无标题结构</p>';
+      $('#rdToc').innerHTML = TH("<p style=\"font-size:12px;color:var(--ink-4);padding:4px 9px\">无标题结构</p>");
       return;
     }
     $('#rdToc').innerHTML = items.map(function (it) {
@@ -389,9 +387,9 @@
 
   function buildHeroMeta(d) {
     var facts = [
-      ['类型', KIND_LABEL[d.kind] || d.kind],
-      ['页数', d.page_count ? d.page_count + ' 页' : '—'],
-      ['入库', (d.created_at || '').slice(0, 10)]
+      [T("类型"), KIND_LABEL[d.kind] || d.kind],
+      [T("页数"), d.page_count ? TF("{0} 页", d.page_count) : '—'],
+      [T("入库"), (d.created_at || '').slice(0, 10)]
     ];
     $('#rdFacts').innerHTML = facts.map(function (f) {
       return '<dt>' + esc(f[0]) + '</dt><dd title="' + esc(f[1]) + '">' + esc(f[1]) + '</dd>';
@@ -434,12 +432,10 @@
     nav.className = 'doc-nav';
     nav.innerHTML =
       (prev
-        ? '<a class="dn dn-prev" href="' + readHref(prev.id) + '">' +
-          '<span class="dn-k">← 上一篇</span><span class="dn-t">' + esc(prev.title) + '</span></a>'
+        ? TH("<a class=\"dn dn-prev\" href=\"{0}\"><span class=\"dn-k\">← 上一篇</span><span class=\"dn-t\">{1}</span></a>", readHref(prev.id), esc(prev.title))
         : '<span class="dn dn-empty"></span>') +
       (next
-        ? '<a class="dn dn-next" href="' + readHref(next.id) + '">' +
-          '<span class="dn-k">下一篇 →</span><span class="dn-t">' + esc(next.title) + '</span></a>'
+        ? TH("<a class=\"dn dn-next\" href=\"{0}\"><span class=\"dn-k\">下一篇 →</span><span class=\"dn-t\">{1}</span></a>", readHref(next.id), esc(next.title))
         : '<span class="dn dn-empty"></span>');
     paper.appendChild(nav);
   }
@@ -473,7 +469,7 @@
   function renderOriginalHtml(d) {
     var paper = $('#rdPaper');
     if (!d.htmlToken) {
-      paper.innerHTML = '<div class="loading"><p>缺少预览凭证，请刷新页面重试</p></div>';
+      paper.innerHTML = TH("<div class=\"loading\"><p>缺少预览凭证，请刷新页面重试</p></div>");
       return;
     }
     var src = PREFIX + '/api/doc/' + d.id + '/raw-html?t=' + encodeURIComponent(d.htmlToken);
@@ -503,7 +499,7 @@
     var paper = $('#rdPaper');
     var total = d.page_count || 0;
     if (!total) {
-      paper.innerHTML = '<div class="loading"><p>此文档没有分页原文</p></div>';
+      paper.innerHTML = TH("<div class=\"loading\"><p>此文档没有分页原文</p></div>");
       return;
     }
 
@@ -521,9 +517,7 @@
     }
 
     paper.innerHTML =
-      '<div class="orig-wrap" id="origWrap">' +
-      '<div class="orig-loading" id="origLoading"><div class="spinner"></div><p>正在装载 PDF…</p></div>' +
-      '</div>';
+      TH("<div class=\"orig-wrap\" id=\"origWrap\"><div class=\"orig-loading\" id=\"origLoading\"><div class=\"spinner\"></div><p>正在装载 PDF…</p></div></div>");
     var wrap = $('#origWrap');
 
     PDF.docId = d.id;
@@ -582,8 +576,7 @@
     }).catch(function (e) {
       var box = $('#origLoading');
       if (box) {
-        box.innerHTML = '<p style="color:#a33">PDF 装载失败：' + esc(e && e.message || e) + '</p>' +
-          '<p style="font-size:12px;color:var(--ink-4)">可尝试切换到「重排阅读」</p>';
+        box.innerHTML = TH("<p style=\"color:#a33\">PDF 装载失败：{0}</p><p style=\"font-size:12px;color:var(--ink-4)\">可尝试切换到「重排阅读」</p>", esc(e && e.message || e));
       }
     });
 
@@ -617,7 +610,7 @@
       return mod;
     }).catch(function (e) {
       PDFJS_LOADING = null;
-      throw new Error('pdf.js ' + PDFJS_VER + ' 加载失败：' + (e && e.message || e));
+      throw new Error(TF("pdf.js {0} 加载失败：{1}", PDFJS_VER, e && e.message || e));
     });
     return PDFJS_LOADING;
   }
@@ -686,10 +679,7 @@
       div.style.width = sz.w + 'px';
       div.style.height = sz.h + 'px';
       div.innerHTML =
-        '<div class="pg-skel"><span>' + i + '</span></div>' +
-        '<span class="pno">' + i + ' / ' + total + '</span>' +
-        '<button class="ocrbtn" data-ocr="' + i + '">查看文字</button>' +
-        '<div class="ocrtxt" id="ocrtxt-' + i + '"></div>';
+        TH("<div class=\"pg-skel\"><span>{0}</span></div><span class=\"pno\">{1} / {2}</span><button class=\"ocrbtn\" data-ocr=\"{3}\">查看文字</button><div class=\"ocrtxt\" id=\"ocrtxt-{4}\"></div>", i, i, total, i, i);
       frag.appendChild(div);
     }
     wrap.appendChild(frag);
@@ -948,10 +938,10 @@
     if (!v) return;
     if (mode === 'original') {
       v.textContent = Math.round(PDF.zoom * 100) + '%';
-      v.title = '点击还原 100%';
+      v.title = T("点击还原 100%");
     } else {
       v.textContent = Math.round((pref.mwZoom || 1) * 100) + '%';
-      v.title = '版心宽度 · 点击还原 100%';
+      v.title = T("版心宽度 · 点击还原 100%");
     }
   }
 
@@ -963,7 +953,7 @@
     if (!box || !pageEl || !btn) return;
     if (pageEl.classList.contains('show-ocr')) {
       pageEl.classList.remove('show-ocr');
-      btn.textContent = '查看文字';
+      btn.textContent = T("查看文字");
       PDF.offsets = null;   // 高度变了，偏移表作废，回退到 DOM 实测
       return;
     }
@@ -996,7 +986,7 @@
         box.textContent = text;
       }
       pageEl.classList.add('show-ocr');
-      btn.textContent = '收起文字';
+      btn.textContent = T("收起文字");
       PDF.offsets = null;   // 同上：展开后这一页变高，等比偏移不再成立
     }
     if (box.getAttribute('data-loaded')) {
@@ -1004,11 +994,11 @@
       revealOcr(box);
       return;
     }
-    box.textContent = '加载中…';
+    box.textContent = T("加载中…");
     api('/doc/' + PDF.docId + '/page/' + pno).then(function (r) {
       box.setAttribute('data-loaded', '1');
-      box.setAttribute('data-text', r.text || '（本页无可提取文字）');
-      fill(r.text || '（本页无可提取文字）');
+      box.setAttribute('data-text', r.text || T("（本页无可提取文字）"));
+      fill(r.text || T("（本页无可提取文字）"));
       revealOcr(box);
     });
   }
@@ -1041,10 +1031,7 @@
       div.className = 'orig-page';
       div.id = 'op-' + i;
       div.setAttribute('data-page', i);
-      div.innerHTML = '<img loading="lazy" src="' +
-        withShare(PREFIX + '/api/doc/' + d.id + '/render/' + i + '?w=1400') +
-        '" alt="第 ' + i + ' 页">' +
-        '<span class="pno">' + i + ' / ' + total + '</span>';
+      div.innerHTML = TH("<img loading=\"lazy\" src=\"{0}\" alt=\"第 {1} 页\"><span class=\"pno\">{2} / {3}</span>", withShare(PREFIX + '/api/doc/' + d.id + '/render/' + i + '?w=1400'), i, i, total);
       frag.appendChild(div);
     }
     wrap.appendChild(frag);
@@ -1067,10 +1054,9 @@
     if (jumpPage > 0) hitSet[jumpPage] = 1;
     var html = '';
     for (var i = 1; i <= total; i++) {
-      html += '<a href="#op-' + i + '" class="pg' + (hitSet[i] ? ' hit' : '') + '" data-pg="' + i + '">' +
-        '<span class="pg-n">' + i + '</span><span class="pg-t">第 ' + i + ' 页</span></a>';
+      html += TH("<a href=\"#op-{0}\" class=\"pg{1}\" data-pg=\"{2}\"><span class=\"pg-n\">{3}</span><span class=\"pg-t\">第 {4} 页</span></a>", i, hitSet[i] ? ' hit' : '', i, i, i);
     }
-    $('#rdToc').innerHTML = html || '<p style="font-size:12px;color:var(--ink-4);padding:4px 9px">无分页</p>';
+    $('#rdToc').innerHTML = html || TH("<p style=\"font-size:12px;color:var(--ink-4);padding:4px 9px\">无分页</p>");
     $$('#rdToc a').forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1108,7 +1094,7 @@
   function updatePos() {
     if (mode === 'original' && isHtmlExt(doc && doc.ext)) {
       // HTML 是完整网页，页面自身滚动，没有"第 N 页"这回事
-      $('#posText').textContent = '整页';
+      $('#posText').textContent = T("整页");
       $('#miniBar').style.width = '100%';
       $('#rdBar').style.width = '100%';
       scheduleSave();
@@ -1118,7 +1104,7 @@
       // Office 的页数以转换后的 PDF 为准（库里记的是解析时的旧值，
       // 例如某个 docx 记为 1 页、实际转出 4 页）
       var total = PDF.total || (doc && doc.page_count) || 1;
-      $('#posText').textContent = curPage + ' / ' + total + ' 页';
+      $('#posText').textContent = TF("{0} / {1} 页", curPage, total);
       $('#miniBar').style.width = (curPage / total * 100) + '%';
       $('#rdBar').style.width = (curPage / total * 100) + '%';
     } else {
@@ -1192,13 +1178,13 @@
 
   function presentEnter() {
     if (!presentSupported()) {
-      toast('该文档暂不支持全屏演示');
+      toast(T("该文档暂不支持全屏演示"));
       return;
     }
     // HTML 文档：直接把原网页全屏，不经过 pdf.js
     if (isHtmlExt(doc.ext)) { presentEnterHtml(); return; }
     if (!PDF.doc) {
-      toast('该文档暂不支持全屏演示');
+      toast(T("该文档暂不支持全屏演示"));
       return;
     }
     PRES.on = true;
@@ -1226,10 +1212,10 @@
   // 演示模式的提示文案：手机上没有键盘，只说「滑动」；
   // 桌面说键盘。别让手机用户看到「← → 或空格」然后发现划不动。
   function presentHintText(html) {
-    if (html) return 'Esc 退出演示';
+    if (html) return T("Esc 退出演示");
     var touch = window.matchMedia('(pointer: coarse)').matches
       || ('ontouchstart' in window && window.matchMedia('(max-width: 820px)').matches);
-    return touch ? '左右滑动翻页 · 点左上角退出' : '← → 或空格翻页 · Esc 退出';
+    return touch ? T("左右滑动翻页 · 点左上角退出") : T("← → 或空格翻页 · Esc 退出");
   }
 
   // ---------- HTML 全屏演示 ----------
@@ -1243,7 +1229,7 @@
   function presentEnterHtml() {
     var token = doc.htmlToken;
     if (!token) {
-      toast('缺少预览凭证，请刷新页面后重试');
+      toast(T("缺少预览凭证，请刷新页面后重试"));
       return;
     }
     PRES.on = true;
@@ -1688,7 +1674,7 @@
     if (zv) zv.addEventListener('click', function (e) {
       e.stopPropagation();
       zoomReset();
-      toast(mode === 'original' ? '已还原 100%' : '版心已还原');
+      toast(mode === 'original' ? T("已还原 100%") : T("版心已还原"));
     });
     // 双击原文页面快速切换 100% / 适应宽度
     document.getElementById('rdMain').addEventListener('dblclick', function (e) {
@@ -1788,7 +1774,7 @@
     var off = (mode === 'original');
     b.disabled = off;
     b.classList.toggle('is-disabled', off);
-    b.title = off ? '原文版面不支持调整字号（切到重排阅读可用）' : '字号与版式';
+    b.title = off ? T("原文版面不支持调整字号（切到重排阅读可用）") : T("字号与版式");
     if (off) { var pop = $('#typePop'); if (pop) pop.hidden = true; }
   }
 
@@ -1807,7 +1793,7 @@
   function setMode(m, remember) {
     if (!doc) return;
     if (!hasOriginal(doc)) {
-      toast('该格式没有原文版面');
+      toast(T("该格式没有原文版面"));
       return;
     }
     mode = m === 'original' ? 'original' : 'reflow';
@@ -1828,7 +1814,7 @@
     syncTypeBtn();          // 切模式必须同步字号按钮可用性
     syncZoomBar();          // 两种模式的缩放数字不同，要跟着换
     syncPager();
-    if (remember) toast(mode === 'original' ? '原文版面' : '重排阅读');
+    if (remember) toast(mode === 'original' ? T("原文版面") : T("重排阅读"));
   }
 
   // ---------- 启动 ----------
@@ -1865,7 +1851,7 @@
 
     // 手机端：进入即沉浸（无干扰）
     if (isMobile) setChrome(true);
-    if (!docId) { $('#rdTitle').textContent = '缺少文档参数'; return; }
+    if (!docId) { $('#rdTitle').textContent = T("缺少文档参数"); return; }
 
     var sp = new URLSearchParams(location.search);
     var jumpQ = (sp.get('q') || '').trim();
@@ -1874,9 +1860,9 @@
     api('/doc/' + docId).then(function (d) {
       doc = d;
       // 浏览器标签也用带扩展名的标题，和书架保持一致
-      document.title = (d.display_title || d.title) + ' · 全文档';
+      document.title = TF("{0} · 全文档", d.display_title || d.title);
       $('#rdTitle').textContent = d.title;
-      var sub = [KIND_LABEL[d.kind] || d.kind, d.page_count ? d.page_count + ' 页' : '']
+      var sub = [KIND_LABEL[d.kind] || d.kind, d.page_count ? TF("{0} 页", d.page_count) : '']
         .filter(Boolean).join(' · ');
       $('#rdSub').textContent = sub;
       // 分享模式：下载走 /api/s/{token}/download?doc=…（要过分享凭证，
@@ -1888,8 +1874,8 @@
       var back = $('.rd-back');
       if (SHARE && back) {
         back.href = PREFIX + '/s/' + SHARE;
-        back.setAttribute('title', '返回专题');
-        back.setAttribute('aria-label', '返回专题');
+        back.setAttribute('title', T("返回专题"));
+        back.setAttribute('aria-label', T("返回专题"));
       }
 
       // 模式决策：
@@ -1955,13 +1941,13 @@
       if (jumpQ) {
         setTimeout(function () {
           var n = $$('#docBody mark, .ocrtxt mark').length;
-          var pg = jumpPage > 0 ? ('第 ' + jumpPage + ' 页') : '';
-          if (n) toast('已定位到「' + jumpQ + '」' + (pg ? ' · ' + pg : '') + ' · ' + n + ' 处高亮');
-          else if (pg) toast('已定位到「' + jumpQ + '」' + pg);
+          var pg = jumpPage > 0 ? (TF("第 {0} 页", jumpPage)) : '';
+          if (n) toast(TF("已定位到「{0}」{1} · {2} 处高亮", jumpQ, pg ? ' · ' + pg : '', n));
+          else if (pg) toast(TF("已定位到「{0}」{1}", jumpQ, pg));
         }, 1500);
       }
     }).catch(function (e) {
-      $('#rdPaper').innerHTML = '<div class="loading"><p>加载失败：' + esc(e.message) + '</p></div>';
+      $('#rdPaper').innerHTML = TH("<div class=\"loading\"><p>加载失败：{0}</p></div>", esc(e.message));
     });
   }
 

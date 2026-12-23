@@ -399,6 +399,9 @@ async function newPage(browserOrCtx, opts) {
     await page.setUserAgent(UA_DESKTOP);
   }
   page.setDefaultTimeout(15000);
+  // 固定界面语言为简体中文：用例断言的是中文文案（如「我上传的」「合集」），
+  // 浏览器默认 Accept-Language 是 en-US，会把界面切成英文。
+  await page.setExtraHTTPHeaders({ 'Accept-Language': 'zh-CN,zh;q=0.9' });
 
   // 双保险：即使浏览器没拦住 SW 注册，也在页面脚本执行前把
   // navigator.serviceWorker.register 变成空函数。

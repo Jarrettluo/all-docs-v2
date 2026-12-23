@@ -47,7 +47,7 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (j) {
-      if (j.code !== 0) throw new Error(j.msg || '请求失败');
+      if (j.code !== 0) throw new Error(j.msg || T("请求失败"));
       return j.data;
     });
   }
@@ -75,11 +75,11 @@
   }
   var KIND_LABEL = {
     pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel',
-    text: '文本', markdown: 'Markdown', html: '网页',
-    image: '图片', patent: '专利', standard: '标准',
-    courseware: '课件', contract: '合同', report: '报告', manual: '手册', other: '文档'
+    text: T("文本"), markdown: 'Markdown', html: T("网页"),
+    image: T("图片"), patent: T("专利"), standard: T("标准"),
+    courseware: T("课件"), contract: T("合同"), report: T("报告"), manual: T("手册"), other: T("文档")
   };
-  function kindLabel(k) { return KIND_LABEL[k] || (k || '文档').toUpperCase(); }
+  function kindLabel(k) { return KIND_LABEL[k] || (k || T("文档")).toUpperCase(); }
 
   /* 给一组名字生成「短标识」，用于 58px 宽的瘦身侧栏。
    *
@@ -175,14 +175,7 @@
       var wrap = document.createElement('div');
       wrap.className = 'share-modal';
       wrap.innerHTML =
-        '<div class="share-box ask-box" role="dialog" aria-modal="true">' +
-        '<div class="share-box-head"><h3>' + esc(opts.title || '') + '</h3>' +
-        '<button class="iconbtn" data-askclose="1" aria-label="关闭">×</button></div>' +
-        opts.body +
-        '<div class="share-actions">' +
-        '<button class="btn primary sm" data-askok="1">' + esc(opts.ok || '确定') + '</button>' +
-        '<button class="btn ghost sm" data-askclose="1">取消</button></div>' +
-        '<p class="acct-err" data-askerr="1"></p></div>';
+        TH("<div class=\"share-box ask-box\" role=\"dialog\" aria-modal=\"true\"><div class=\"share-box-head\"><h3>{0}</h3><button class=\"iconbtn\" data-askclose=\"1\" aria-label=\"关闭\">×</button></div>{1}<div class=\"share-actions\"><button class=\"btn primary sm\" data-askok=\"1\">{2}</button><button class=\"btn ghost sm\" data-askclose=\"1\">取消</button></div><p class=\"acct-err\" data-askerr=\"1\"></p></div>", esc(opts.title || ''), opts.body, esc(opts.ok || T("确定")));
       document.body.appendChild(wrap);
 
       var done = false;
@@ -225,11 +218,11 @@
       (o.hint ? '<p class="hint">' + esc(o.hint) + '</p>' : '') +
       '</div>';
     return askModal({
-      title: o.title, body: body, ok: o.ok || '确定',
+      title: o.title, body: body, ok: o.ok || T("确定"),
       onOk: function (wrap, finish) {
         var v = ($('.ask-input', wrap).value || '').trim();
         if (!v) {
-          $('[data-askerr]', wrap).textContent = o.required || '请填写内容';
+          $('[data-askerr]', wrap).textContent = o.required || T("请填写内容");
           $('.ask-input', wrap).focus();
           return;
         }
@@ -249,7 +242,7 @@
       (o.hint ? '<p class="hint">' + esc(o.hint) + '</p>' : '');
 
     return askModal({
-      title: o.title, body: body, ok: o.ok || '确定',
+      title: o.title, body: body, ok: o.ok || T("确定"),
       onOk: function (wrap, finish) {
         var sel = wrap.querySelector('.ask-item.on');
         finish(sel ? sel.getAttribute('data-pick') : null);
@@ -278,27 +271,17 @@
       : (d.excerpt
           ? '<span class="doc-excerpt">' + esc(d.excerpt) + '</span>'
           : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>');
-    var badge = d.hit_count ? '<span class="doc-badge">' + d.hit_count + ' 处</span>' : '';
+    var badge = d.hit_count ? TH("<span class=\"doc-badge\">{0} 处</span>", d.hit_count) : '';
     var snip = d.snippet ? '<p class="doc-snip">' + d.snippet + '</p>' : '';
     var metaBits = [];
-    if (d.page_count) metaBits.push(d.page_count + ' 页');
+    if (d.page_count) metaBits.push(TF("{0} 页", d.page_count));
     metaBits.push(fmtSize(d.size));
     var meta = metaBits.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('<i class="dot"></i>');
     var sel = state.selected && state.selected[d.id];
     var prog = d.pct && d.pct > 0
       ? '<div class="doc-progress"><i style="width:' + Math.min(d.pct, 100) + '%"></i></div>' : '';
 
-    return '<div class="doc-wrap' + (sel ? ' sel' : '') + '" data-wrap="' + d.id + '">' +
-      '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
-      '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-      '</button>' +
-      '<a class="doc" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(dt(d)) + '">' +
-      '<div class="doc-cover"><span class="doc-kind">' + esc(kindLabel(d.kind)) + '</span>' + badge + cover + '</div>' +
-      '<div class="doc-body"><div class="doc-title">' + esc(dt(d)) + '</div>' +
-      '<div class="doc-meta">' + meta + '</div>' + snip + prog + '</div>' +
-      '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
-      ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
-      '</a></div>';
+    return TH("<div class=\"doc-wrap{0}\" data-wrap=\"{1}\"><button class=\"doc-pick\" data-pick=\"{2}\" aria-label=\"选择\"><svg viewBox=\"0 0 16 16\" width=\"11\" height=\"11\"><path d=\"M3 8.5 6.2 12 13 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><a class=\"doc\" href=\"{3}/r/{4}{5}\" data-read=\"{6}\" aria-label=\"阅读：{7}\"><div class=\"doc-cover\"><span class=\"doc-kind\">{8}</span>{9}{10}</div><div class=\"doc-body\"><div class=\"doc-title\">{11}</div><div class=\"doc-meta\">{12}</div>{13}{14}</div><span class=\"doc-more\" data-doc=\"{15}\" role=\"button\" tabindex=\"0\" title=\"详情 / Details\" aria-label=\"查看详情\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-info\"/></svg></span></a></div>", sel ? ' sel' : '', d.id, d.id, PREFIX, d.id, readerQuery(d.id), d.id, esc(dt(d)), esc(kindLabel(d.kind)), badge, cover, esc(dt(d)), meta, snip, prog, d.id);
   }
 
   // 紧凑列表行：单行 46px，扫读效率优先
@@ -320,27 +303,15 @@
   function docRow(d) {
     var sel = state.selected && state.selected[d.id];
     var metaBits = [];
-    if (d.page_count) metaBits.push(d.page_count + ' 页');
+    if (d.page_count) metaBits.push(TF("{0} 页", d.page_count));
     metaBits.push(fmtSize(d.size));
     var meta = metaBits.join(' · ');
-    var hits = d.hit_count ? '<span class="dr-hits">' + d.hit_count + ' 处</span>' : '';
+    var hits = d.hit_count ? TH("<span class=\"dr-hits\">{0} 处</span>", d.hit_count) : '';
     var snip = d.snippet ? '<span class="dr-snip">' + d.snippet + '</span>' : '';
     var pct = d.pct && d.pct > 0
       ? '<span class="dr-prog"><i style="width:' + Math.min(d.pct, 100) + '%"></i></span>' : '';
 
-    return '<div class="doc-wrap row' + (sel ? ' sel' : '') + '" data-wrap="' + d.id + '">' +
-      '<button class="doc-pick" data-pick="' + d.id + '" aria-label="选择">' +
-      '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M3 8.5 6.2 12 13 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-      '</button>' +
-      '<a class="doc-row" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" data-read="' + d.id + '" aria-label="阅读：' + esc(dt(d)) + '">' +
-      '<span class="dr-icon k-' + fmtIcon(d.kind) + '"><svg width="20" height="20" aria-hidden="true"><use href="#i-fmt-' + fmtIcon(d.kind) + '"/></svg></span>' +
-      '<span class="dr-main"><span class="dr-title">' + esc(dt(d)) + '</span>' + snip + '</span>' +
-      hits +
-      '<span class="dr-meta">' + esc(meta) + '</span>' + pct +
-      '</a>' +
-      '<span class="doc-more" data-doc="' + d.id + '" role="button" tabindex="0"' +
-      ' title="详情 / Details" aria-label="查看详情"><svg width="15" height="15" aria-hidden="true"><use href="#i-info"/></svg></span>' +
-      '</div>';
+    return TH("<div class=\"doc-wrap row{0}\" data-wrap=\"{1}\"><button class=\"doc-pick\" data-pick=\"{2}\" aria-label=\"选择\"><svg viewBox=\"0 0 16 16\" width=\"11\" height=\"11\"><path d=\"M3 8.5 6.2 12 13 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><a class=\"doc-row\" href=\"{3}/r/{4}{5}\" data-read=\"{6}\" aria-label=\"阅读：{7}\"><span class=\"dr-icon k-{8}\"><svg width=\"20\" height=\"20\" aria-hidden=\"true\"><use href=\"#i-fmt-{9}\"/></svg></span><span class=\"dr-main\"><span class=\"dr-title\">{10}</span>{11}</span>{12}<span class=\"dr-meta\">{13}</span>{14}</a><span class=\"doc-more\" data-doc=\"{15}\" role=\"button\" tabindex=\"0\" title=\"详情 / Details\" aria-label=\"查看详情\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-info\"/></svg></span></div>", sel ? ' sel' : '', d.id, d.id, PREFIX, d.id, readerQuery(d.id), d.id, esc(dt(d)), fmtIcon(d.kind), fmtIcon(d.kind), esc(dt(d)), snip, hits, esc(meta), pct, d.id);
   }
 
   // ---------- 批量操作 ----------
@@ -350,16 +321,7 @@
     bar.id = 'bulkBar';
     bar.className = 'bulkbar';
     bar.hidden = true;
-    bar.innerHTML = '<span class="b-count"><b id="bulkCount">0</b> 项已选</span>' +
-      '<div class="b-actions">' +
-      '<button class="btn ghost sm" data-bulk="family">归入专题</button>' +
-      '<button class="btn ghost sm" data-bulk="batch">设批次</button>' +
-      '<button class="btn ghost sm" data-bulk="tags">加标签</button>' +
-      '<button class="btn ghost sm" data-bulk="collection">加入合集</button>' +
-      '<button class="btn ghost sm" data-bulk="zip">打包下载</button>' +
-      '<button class="btn ghost sm danger" data-bulk="delete">删除</button>' +
-      '<button class="btn ghost sm" data-bulk="clear">取消</button>' +
-      '</div>';
+    bar.innerHTML = TH("<span class=\"b-count\"><b id=\"bulkCount\">0</b> 项已选</span><div class=\"b-actions\"><button class=\"btn ghost sm\" data-bulk=\"family\">归入专题</button><button class=\"btn ghost sm\" data-bulk=\"batch\">设批次</button><button class=\"btn ghost sm\" data-bulk=\"tags\">加标签</button><button class=\"btn ghost sm\" data-bulk=\"collection\">加入合集</button><button class=\"btn ghost sm\" data-bulk=\"zip\">打包下载</button><button class=\"btn ghost sm danger\" data-bulk=\"delete\">删除</button><button class=\"btn ghost sm\" data-bulk=\"clear\">取消</button></div>");
     document.body.appendChild(bar);
     bar.addEventListener('click', function (e) {
       var b = e.target.closest('[data-bulk]');
@@ -370,7 +332,7 @@
         state.selected = {}; syncSelection();
         document.body.classList.remove('pick-mode');
         var pb = $('#btnPick');
-        if (pb) { pb.classList.remove('primary'); pb.title = '批量选择 / Select'; }
+        if (pb) { pb.classList.remove('primary'); pb.title = T("批量选择 / Select"); }
         return;
       }
       if (!ids.length) return;
@@ -388,15 +350,15 @@
         document.body.appendChild(f);
         f.submit();
         setTimeout(function () { f.remove(); }, 1000);
-        toast('正在打包 ' + ids.length + ' 份…');
+        toast(TF("正在打包 {0} 份…", ids.length));
         return;
       }
       if (act === 'delete') {
         // 说明「进回收站、可恢复」—— 不写的话用户以为删了就没了，不敢用；
         // 写清楚之后误删也能自己找回，不用来找管理员恢复备份。
-        if (!confirm('将 ' + ids.length + ' 份文档移入回收站？\n可在「系统管理 · 回收站」里恢复，30 天后自动彻底删除。')) return;
+        if (!confirm(TF("将 {0} 份文档移入回收站？\n可在「系统管理 · 回收站」里恢复，30 天后自动彻底删除。", ids.length))) return;
         post('/bulk', { ids: ids, action: 'delete' }).then(function () {
-          toast('已移入回收站 ' + ids.length + ' 份');
+          toast(TF("已移入回收站 {0} 份", ids.length));
           state.selected = {}; syncSelection(); loadFacets(); refresh();
         });
         return;
@@ -404,27 +366,27 @@
       if (act === 'collection') {
         if (!state.collections.length) {
           // 还没有合集：先建一个再加进去（一次弹窗做完，不让用户跑两趟）
-          askText({ title: '新建合集', label: '合集名称', ok: '创建并加入',
-            placeholder: '如：2026 年课件', required: '请输入合集名称' })
+          askText({ title: T("新建合集"), label: T("合集名称"), ok: T("创建并加入"),
+            placeholder: T("如：2026 年课件"), required: T("请输入合集名称") })
             .then(function (name) {
               if (!name) return;
               return post('/collections', { name: name }).then(function (r) {
                 return post('/bulk', { ids: ids, action: 'collection', value: r.id });
-              }).then(function () { toast('已创建并加入合集'); loadCollections(); });
+              }).then(function () { toast(T("已创建并加入合集")); loadCollections(); });
             });
           return;
         }
         // 改成列表选择：原来让人「输入序号」，序号会看错、合集多了还数不过来
         askPick({
-          title: '把这 ' + ids.length + ' 份加入合集',
+          title: TF("把这 {0} 份加入合集", ids.length),
           items: state.collections.map(function (c) {
             return { value: c.id, label: c.name,
-                     note: (c.docs ? c.docs.length : c.n || 0) + ' 份' };
+                     note: TF("{0} 份", c.docs ? c.docs.length : c.n || 0) };
           })
         }).then(function (cid) {
           if (!cid) return;
           post('/bulk', { ids: ids, action: 'collection', value: cid })
-            .then(function () { toast('已加入合集'); loadCollections(); });
+            .then(function () { toast(T("已加入合集")); loadCollections(); });
         });
         return;
       }
@@ -434,16 +396,16 @@
       }
       var isBatch = act === 'batch';
       askText({
-        title: isBatch ? '设置批次' : '追加标签',
-        label: isBatch ? '批次名' : '标签（逗号分隔）',
-        placeholder: isBatch ? '如：2026 秋' : '如：专利, 标准',
-        hint: isBatch ? '同一批次的文档会在书架里按批次归组。'
-                      : '多个标签用逗号分隔；已存在的标签会合并，不会重复。',
-        ok: '应用'
+        title: isBatch ? T("设置批次") : T("追加标签"),
+        label: isBatch ? T("批次名") : T("标签（逗号分隔）"),
+        placeholder: isBatch ? T("如：2026 秋") : T("如：专利, 标准"),
+        hint: isBatch ? T("同一批次的文档会在书架里按批次归组。")
+                      : T("多个标签用逗号分隔；已存在的标签会合并，不会重复。"),
+        ok: T("应用")
       }).then(function (val) {
         if (!val) return;
         return post('/bulk', { ids: ids, action: act, value: val }).then(function () {
-          toast('已更新 ' + ids.length + ' 份');
+          toast(TF("已更新 {0} 份", ids.length));
           state.selected = {}; syncSelection(); loadFacets(); refresh();
         });
       });
@@ -475,7 +437,7 @@
       var moon = tBtn.querySelector('.ic-moon');
       setHidden(sun, dark);
       setHidden(moon, !dark);
-      tBtn.title = dark ? '切换明亮 / Light' : '切换夜读 / Dark';
+      tBtn.title = dark ? T("切换明亮 / Light") : T("切换夜读 / Dark");
     }
     syncThemeIcon();
     tBtn.addEventListener('click', function () {
@@ -517,16 +479,15 @@
         var exp = $('#agentExpire');
         if (exp) {
           if (r.token_ready && r.expires_at) {
-            exp.textContent = '令牌有效期至 ' + String(r.expires_at).slice(0, 10) +
-              '，到期会自动续期。';
+            exp.textContent = TF("令牌有效期至 {0}，到期会自动续期。", String(r.expires_at).slice(0, 10));
           } else if (r.token_ready === false) {
-            exp.textContent = '当前账号不可用，无法生成令牌。';
+            exp.textContent = T("当前账号不可用，无法生成令牌。");
           } else {
             exp.textContent = '';
           }
         }
       }).catch(function (e) {
-        pre.textContent = '加载失败：' + e.message;
+        pre.textContent = TF("加载失败：{0}", e.message);
       });
     }
 
@@ -535,16 +496,16 @@
       api('/agent/calls?limit=40').then(function (r) {
         var calls = r.calls || [];
         if (!calls.length) {
-          box.innerHTML = '<p class="agent-empty">还没有调用记录。智能体第一次检索后会出现在这里。</p>';
+          box.innerHTML = TH("<p class=\"agent-empty\">还没有调用记录。智能体第一次检索后会出现在这里。</p>");
           return;
         }
         box.innerHTML = calls.map(function (c) {
           var t = (c.created_at || '').slice(5, 16).replace('T', ' ');
           var kind = c.kind || 'call';
           var text = c.query || c.detail || c.doc_id || '';
-          var n = kind === 'search' ? (c.results + ' 命中')
-                : kind === 'read' ? (c.results + ' 页')
-                : (c.status === 'denied' ? '拒绝' : '');
+          var n = kind === 'search' ? (TF("{0} 命中", c.results))
+                : kind === 'read' ? (TF("{0} 页", c.results))
+                : (c.status === 'denied' ? T("拒绝") : '');
           return '<div class="agent-call k-' + esc(kind) + '">' +
             '<span class="t">' + esc(t) + '</span>' +
             '<span class="k">' + esc(kind) + '</span>' +
@@ -552,7 +513,7 @@
             '<span class="n">' + esc(n) + '</span></div>';
         }).join('');
       }).catch(function (e) {
-        box.innerHTML = '<p class="agent-empty">加载失败：' + esc(e.message) + '</p>';
+        box.innerHTML = TH("<p class=\"agent-empty\">加载失败：{0}</p>", esc(e.message));
       });
     }
 
@@ -562,7 +523,7 @@
       function done() {
         var span = btn.querySelector('span');
         var old = span.textContent;
-        span.textContent = '已复制';
+        span.textContent = T("已复制");
         setTimeout(function () { span.textContent = old; }, 1600);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -577,7 +538,7 @@
         document.body.appendChild(ta);
         ta.select();
         try { document.execCommand('copy'); done(); }
-        catch (e) { toast('复制失败，请长按提示词手动选择'); }
+        catch (e) { toast(T("复制失败，请长按提示词手动选择")); }
         document.body.removeChild(ta);
       }
     });
@@ -586,15 +547,14 @@
     var rotBtn = $('#btnRotateToken');
     if (rotBtn) {
       rotBtn.addEventListener('click', function () {
-        if (!confirm('重置后旧提示词里的令牌会立即失效。\n' +
-                     '已经粘贴给智能体的那段需要换成新的。\n\n确定重置？')) return;
+        if (!confirm(TF("重置后旧提示词里的令牌会立即失效。\n已经粘贴给智能体的那段需要换成新的。\n\n确定重置？"))) return;
         rotBtn.disabled = true;
         post('/agent/tokens/rotate', {}).then(function () {
           // 清掉缓存标记，强制重新拉带新令牌的提示词
           $('#agentPrompt').setAttribute('data-loaded', '0');
           state.agentPrompt = '';
           return new Promise(function (res) {
-            $('#agentPrompt').textContent = '正在生成新令牌…';
+            $('#agentPrompt').textContent = T("正在生成新令牌…");
             res();
           });
         }).then(function () {
@@ -606,13 +566,12 @@
           state.agentPrompt = r.prompt || '';
           var exp = $('#agentExpire');
           if (exp && r.expires_at) {
-            exp.textContent = '令牌有效期至 ' + String(r.expires_at).slice(0, 10) +
-              '，到期会自动续期。';
+            exp.textContent = TF("令牌有效期至 {0}，到期会自动续期。", String(r.expires_at).slice(0, 10));
           }
-          toast('已重置，请重新复制提示词');
+          toast(T("已重置，请重新复制提示词"));
           rotBtn.disabled = false;
         }).catch(function (e) {
-          toast('重置失败：' + e.message);
+          toast(TF("重置失败：{0}", e.message));
           rotBtn.disabled = false;
         });
       });
@@ -620,9 +579,9 @@
 
     $('#btnClearCalls').addEventListener('click', function () {
       del('/agent/calls').then(function () {
-        toast('调用记录已清空');
+        toast(T("调用记录已清空"));
         loadCalls();
-      }).catch(function (e) { toast('清空失败：' + e.message); });
+      }).catch(function (e) { toast(TF("清空失败：{0}", e.message)); });
     });
   }
 
@@ -639,18 +598,14 @@
     var total = f.kinds.reduce(function (s, k) { return s + k.count; }, 0);
     // 瘦身态要用短标识，按「全部 + 各类型」一起算，保证彼此不重复
     var kindShort = shortLabels(
-      ['全部'].concat(f.kinds.map(function (k) { return kindLabel(k.key); })));
+      [T("全部")].concat(f.kinds.map(function (k) { return kindLabel(k.key); })));
 
     // 「全部」的高亮不能只看 state.kind 为空 —— 专题页 / 专题总览页下 kind 也是空，
     // 那样会出现「全部」和当前专题同时有选中背景，两处高亮互相打架。
     // 专题页不是「类型筛选」态，所以它不该高亮任何类型项。
     var inTopic = state.view === 'topic' || state.view === 'topics'
       || state.view === 'me' || state.view === 'meSub';
-    var html = '<button data-kind="" class="' +
-      ((!state.kind && !inTopic) ? 'on' : '') + '" title="全部 / All">' +
-      '<span class="n-ini" aria-hidden="true">' + esc(kindShort[0]) + '</span>' +
-      '<span class="n-dot"></span><span class="nav-text">全部</span>' +
-      '<span class="n-count">' + total + '</span></button>';
+    var html = TH("<button data-kind=\"\" class=\"{0}\" title=\"全部 / All\"><span class=\"n-ini\" aria-hidden=\"true\">{1}</span><span class=\"n-dot\"></span><span class=\"nav-text\">全部</span><span class=\"n-count\">{2}</span></button>", (!state.kind && !inTopic) ? 'on' : '', esc(kindShort[0]), total);
     f.kinds.forEach(function (k, ki) {
       var label = kindLabel(k.key);
       html += '<button data-kind="' + esc(k.key) + '" class="' + (state.kind === k.key ? 'on' : '') + '"' +
@@ -664,11 +619,8 @@
     renderFamNav();
 
     $('#collist').innerHTML = (state.collections || []).map(function (c) {
-      return '<li><button class="c-open" data-coll="' + c.id + '">' +
-        '<span class="c-name">' + esc(c.name) + '</span>' +
-        '<span class="f-count">' + (c.docs ? c.docs.length : c.n || 0) + '</span></button>' +
-        '<button class="c-del" data-coll-del="' + c.id + '" aria-label="删除合集">×</button></li>';
-    }).join('') || '<li class="side-empty">暂无合集</li>';
+      return TH("<li><button class=\"c-open\" data-coll=\"{0}\"><span class=\"c-name\">{1}</span><span class=\"f-count\">{2}</span></button><button class=\"c-del\" data-coll-del=\"{3}\" aria-label=\"删除合集\">×</button></li>", c.id, esc(c.name), c.docs ? c.docs.length : c.n || 0, c.id);
+    }).join('') || TH("<li class=\"side-empty\">暂无合集</li>");
   }
 
   // 侧栏「专题」目录：这里是完整清单（/api/facets 返回，最多 300 个），
@@ -684,9 +636,9 @@
       : fams;
     $('#famCount').textContent = fams.length ? fams.length : '';
 
-    if (!fams.length) { box.innerHTML = '<p class="side-empty">暂无专题</p>'; return; }
+    if (!fams.length) { box.innerHTML = TH("<p class=\"side-empty\">暂无专题</p>"); return; }
     if (!shown.length) {
-      box.innerHTML = '<p class="side-empty">没有匹配「' + esc(state.famFilter) + '」的专题</p>';
+      box.innerHTML = TH("<p class=\"side-empty\">没有匹配「{0}」的专题</p>", esc(state.famFilter));
       return;
     }
     // 短标识按「当前可见的这批」一起算，同首字会自动加长
@@ -699,13 +651,7 @@
         (!state.activeFamId && state.family === f.key && !state.unfiled) ? ' on' : '';
       // 带 id 就导航到专题页（现在专题是实体，有自己的页面）；
       // 没 id（老接口回退）才退回「按名字筛选」的老行为。
-      return '<button data-fam-pick="' + esc(f.key) + '"' +
-        (f.id ? ' data-fam-id="' + esc(f.id) + '"' : '') +
-        ' class="' + on.trim() +
-        '" title="' + esc(f.key) + '（' + f.count + ' 份）">' +
-        '<span class="n-ini" aria-hidden="true">' + esc(famShort[fi]) + '</span>' +
-        '<span class="n-name">' + esc(f.key) + '</span>' +
-        '<span class="n-count">' + f.count + '</span></button>';
+      return TH("<button data-fam-pick=\"{0}\"{1} class=\"{2}\" title=\"{3}（{4} 份）\"><span class=\"n-ini\" aria-hidden=\"true\">{5}</span><span class=\"n-name\">{6}</span><span class=\"n-count\">{7}</span></button>", esc(f.key), f.id ? ' data-fam-id="' + esc(f.id) + '"' : '', on.trim(), esc(f.key), f.count, esc(famShort[fi]), esc(f.key), f.count);
     }).join('');
   }
 
@@ -739,13 +685,9 @@
       var cont = h.progress || [];
       $('#continueBlock').hidden = !cont.length;
       $('#continueRail').innerHTML = cont.map(function (p) {
-        return '<button class="doc" data-doc="' + p.doc_id + '">' +
-          '<div class="doc-cover">' + (p.thumb
+        return TH("<button class=\"doc\" data-doc=\"{0}\"><div class=\"doc-cover\">{1}</div><div class=\"doc-body\"><div class=\"doc-title\">{2}</div><div class=\"doc-meta\"><span>读到 {3} / {4} 页</span></div><div class=\"doc-progress\"><i style=\"width:{5}%\"></i></div></div></button>", p.doc_id, p.thumb
             ? '<img loading="lazy" src="' + PREFIX + '/api/doc/' + p.doc_id + '/thumb" alt="">'
-            : '<span class="doc-glyph">' + esc(kindLabel(p.kind)) + '</span>') + '</div>' +
-          '<div class="doc-body"><div class="doc-title">' + esc(dt(p)) + '</div>' +
-          '<div class="doc-meta"><span>读到 ' + (p.page || 1) + ' / ' + (p.page_count || '?') + ' 页</span></div>' +
-          '<div class="doc-progress"><i style="width:' + Math.min(p.pct, 100) + '%"></i></div></div></button>';
+            : '<span class="doc-glyph">' + esc(kindLabel(p.kind)) + '</span>', esc(dt(p)), p.page || 1, p.page_count || '?', Math.min(p.pct, 100));
       }).join('');
 
       renderSidebar();
@@ -758,43 +700,26 @@
   // 单篇专题：不占一整行分组，收成一个紧凑目录块（点进去仍是各自的专题页）
   function moreFamiliesHtml(more) {
     if (!more || !more.length) return '';
-    return '<div class="group group-more">' +
-      // 这里原来是个 .static 的 div：写着「点开看 →」但没有任何点击行为，
-      // 用户点了没反应（2026-12-23 佳瑞报「点开看 点不动」）。
-      // 改成真按钮，点了进「专题总览」（单个专题仍点下面的胶囊）。
-      '<button class="group-head" data-topics-all="1">' +
-      '<span class="g-name">其他专题</span>' +
-      '<span class="g-count">' + more.length + '</span>' +
-      '<span class="g-more">点开看 →</span></button>' +
-      '<div class="more-list">' + more.map(function (f) {
+    return TH("<div class=\"group group-more\"><button class=\"group-head\" data-topics-all=\"1\"><span class=\"g-name\">其他专题</span><span class=\"g-count\">{0}</span><span class=\"g-more\">点开看 →</span></button><div class=\"more-list\">{1}</div></div>", more.length, more.map(function (f) {
         return '<a class="more-item" href="' + PREFIX + '/?topic=' + esc(f.id) + '">' +
           '<span class="mi-name">' + esc(f.key) + '</span>' +
           '<span class="mi-n">' + f.count + '</span></a>';
-      }).join('') + '</div></div>';
+      }).join(''));
   }
 
   function renderGroups(families, recent, more) {
     state.homeFamilies = families || [];
     if (!families || !families.length) {
       $('#groups').innerHTML = (recent && recent.length
-        ? '<div class="group"><div class="group-head"><span class="g-name">最近入库</span>' +
-          '<span class="g-count">' + recent.length + '</span></div><div class="group-docs">' +
-          recent.map(docCard).join('') + '</div></div>'
-        : emptyHtml('还没有文档', '点右上角「入库」，把课件、专利、标准批量拖进来。'))
+        ? TH("<div class=\"group\"><div class=\"group-head\"><span class=\"g-name\">最近入库</span><span class=\"g-count\">{0}</span></div><div class=\"group-docs\">{1}</div></div>", recent.length, recent.map(docCard).join(''))
+        : emptyHtml(T("还没有文档"), T("点右上角「入库」，把课件、专利、标准批量拖进来。")))
         + moreFamiliesHtml(more);
       return Promise.resolve();
     }
     groupGen++;
     $('#groups').innerHTML = families.map(function (f, i) {
-      var name = f.orphan ? '未归类' : f.key;
-      return '<div class="group">' +
-        '<button class="group-head" data-family="' + esc(f.key) + '" data-orphan="' + (f.orphan ? 1 : 0) + '">' +
-        '<span class="g-name">' + esc(name) + '</span>' +
-        '<span class="g-count">' + f.count + '</span>' +
-        '<span class="g-more">全部 →</span></button>' +
-        monthBar(f, i) +
-        '<div class="group-docs" data-gdocs="' + i + '"></div>' +
-        '<div class="group-foot" data-gfoot="' + i + '"></div></div>';
+      var name = f.orphan ? T("未归类") : f.key;
+      return TH("<div class=\"group\"><button class=\"group-head\" data-family=\"{0}\" data-orphan=\"{1}\"><span class=\"g-name\">{2}</span><span class=\"g-count\">{3}</span><span class=\"g-more\">全部 →</span></button>{4}<div class=\"group-docs\" data-gdocs=\"{5}\"></div><div class=\"group-foot\" data-gfoot=\"{6}\"></div></div>", esc(f.key), f.orphan ? 1 : 0, esc(name), f.count, monthBar(f, i), i, i);
     }).join('') + moreFamiliesHtml(more);
     // 每个专题各自决定展开多少份：默认 state.homeLimit（6），
     // 用户点该专题自己的「展开更多」才继续加下一批。
@@ -832,9 +757,8 @@
       return '<option value="' + esc(m.key) + '"' + (m.key === cur ? ' selected' : '') + '>' +
         esc(m.key) + '（' + m.count + '）</option>';
     }).join('');
-    opts += '<option value="*"' + (cur === '*' ? ' selected' : '') + '>全部月份（' + f.count + '）</option>';
-    return '<div class="month-bar"><label>按月份</label>' +
-      '<select data-gmonth="' + i + '">' + opts + '</select></div>';
+    opts += TH("<option value=\"*\"{0}>全部月份（{1}）</option>", cur === '*' ? ' selected' : '', f.count);
+    return TH("<div class=\"month-bar\"><label>按月份</label><select data-gmonth=\"{0}\">{1}</select></div>", i, opts);
   }
 
   // 每个专题底部的「展开更多」：只给这一个专题追加，其它专题一动不动
@@ -847,8 +771,7 @@
     var shown = box ? box.querySelectorAll('.doc-wrap').length : 0;
     var left = Math.max(monthCount(f) - shown, 0);
     if (!left) { foot.innerHTML = ''; return; }
-    foot.innerHTML = '<button class="btn ghost sm group-more" data-gmore="' + i + '">' +
-      '展开更多<span class="gm-left">还有 ' + left + ' 份</span></button>';
+    foot.innerHTML = TH("<button class=\"btn ghost sm group-more\" data-gmore=\"{0}\">展开更多<span class=\"gm-left\">还有 {1} 份</span></button>", i, left);
   }
 
   function switchMonth(i, val) {
@@ -879,7 +802,7 @@
       if (btn.disabled) return;
       btn.disabled = true;
       var lbl = btn.querySelector('.gm-left');
-      if (lbl) lbl.textContent = '加载中…';
+      if (lbl) lbl.textContent = T("加载中…");
     }
     loadGroupDocs(f, i, GROUP_PAGE, false).then(function () {
       updateGroupFoot(f, i);
@@ -1050,7 +973,7 @@
 
     window.addEventListener('drop', function (e) {
       if (!hasFiles(e)) return;
-      if (!can('upload')) { toast('你没有上传权限'); return; }
+      if (!can('upload')) { toast(T("你没有上传权限")); return; }
       e.preventDefault();
       depth = 0;
       zone.hidden = true;
@@ -1059,7 +982,7 @@
       // 松手后才打开抽屉，并把文件预填进去
       if (uploadSheetOpen) uploadSheetOpen();
       if (uploadAddFiles) uploadAddFiles(files);
-      toast('已添加 ' + files.length + ' 个文件，确认后开始入库');
+      toast(TF("已添加 {0} 个文件，确认后开始入库", files.length));
     });
 
     // Esc 取消拖拽态
@@ -1131,7 +1054,7 @@
       var icE = btn.querySelector('.ic-expand');
       setHidden(icC, isSlim);
       setHidden(icE, !isSlim);
-      btn.title = isSlim ? '展开侧栏 / Expand（[）' : '收起侧栏 / Collapse（[）';
+      btn.title = isSlim ? T("展开侧栏 / Expand（[）") : T("收起侧栏 / Collapse（[）");
       btn.setAttribute('aria-label', btn.title);
     }
   }
@@ -1145,7 +1068,7 @@
     var icGrid = btn.querySelector('.ic-grid');
     setHidden(icList, isList);
     setHidden(icGrid, !isList);
-    btn.title = isList ? '切换为卡片 / Cards' : '切换为列表 / List';
+    btn.title = isList ? T("切换为卡片 / Cards") : T("切换为列表 / List");
     btn.setAttribute('aria-label', btn.title);
   }
   function applyDensity() {
@@ -1205,7 +1128,7 @@
     clearCursor();
     $('#listBody').innerHTML = skeletonHtml(state.density === 'list' ? 8 : 6);
     return api('/search?' + qs).then(renderList).catch(function (e) {
-      $('#listBody').innerHTML = emptyHtml('检索出错了', e.message);
+      $('#listBody').innerHTML = emptyHtml(T("检索出错了"), e.message);
     });
   }
 
@@ -1222,15 +1145,15 @@
     // 标题：搜索词优先，其次当前唯一的筛选条件，最后「全部文档」
     // （只显示单一筛选，多条件同时存在时回到「全部文档」，避免标题过长）
     var activeConds = [
-      state.unfiled ? { text: '未归类', label: '专题' } : null,
-      state.family ? { text: state.family, label: '专题' } : null,
-      state.kind ? { text: kindLabel(state.kind), label: '类型' } : null,
-      state.batch ? { text: state.batch, label: '批次' } : null,
-      state.year ? { text: state.year, label: '年份' } : null,
-      state.tag ? { text: state.tag, label: '标签' } : null,
+      state.unfiled ? { text: T("未归类"), label: T("专题") } : null,
+      state.family ? { text: state.family, label: T("专题") } : null,
+      state.kind ? { text: kindLabel(state.kind), label: T("类型") } : null,
+      state.batch ? { text: state.batch, label: T("批次") } : null,
+      state.year ? { text: state.year, label: T("年份") } : null,
+      state.tag ? { text: state.tag, label: T("标签") } : null,
     ].filter(Boolean);
 
-    var title = '全部文档';
+    var title = T("全部文档");
     if (state.q) {
       title = '「' + state.q + '」';
     } else if (activeConds.length === 1) {
@@ -1239,15 +1162,15 @@
 
     $('#listTitle').textContent = title;
     $('#listMeta').textContent = state.q
-      ? r.total + ' 份 · ' + r.total_hits + ' 处命中'
-      : r.total + ' 份';
+      ? TF("{0} 份 · {1} 处命中", r.total, r.total_hits)
+      : TF("{0} 份", r.total);
     $('#filters').innerHTML = renderFilterChips();
     var fpApplyBtn = $('#fpApply');
-    if (fpApplyBtn) fpApplyBtn.textContent = '查看 ' + r.total + ' 份';
+    if (fpApplyBtn) fpApplyBtn.textContent = TF("查看 {0} 份", r.total);
 
     if (!r.total) {
-      $('#listBody').innerHTML = emptyHtml(state.q ? '没有找到匹配内容' : '这里还是空的',
-        state.q ? '试试更短的词或去掉筛选。' : '入库后即可浏览与检索。');
+      $('#listBody').innerHTML = emptyHtml(state.q ? T("没有找到匹配内容") : T("这里还是空的"),
+        state.q ? T("试试更短的词或去掉筛选。") : T("入库后即可浏览与检索。"));
       return;
     }
 
@@ -1262,11 +1185,7 @@
       html += '<div class="docs-grid">' + r.docs.map(docCard).join('') + '</div>';
     } else if (r.groups && r.groups.length) {
       html += r.groups.map(function (g) {
-        return '<div class="group"><button class="group-head" data-gkey="' + esc(g.key) + '">' +
-          '<span class="g-name">' + esc(g.label) + '</span>' +
-          '<span class="g-count">' + g.count + '</span>' +
-          '<span class="g-more">全部 →</span></button>' +
-          '<div class="group-docs">' + g.docs.slice(0, state.q ? 4 : 8).map(docCard).join('') + '</div></div>';
+        return TH("<div class=\"group\"><button class=\"group-head\" data-gkey=\"{0}\"><span class=\"g-name\">{1}</span><span class=\"g-count\">{2}</span><span class=\"g-more\">全部 →</span></button><div class=\"group-docs\">{3}</div></div>", esc(g.key), esc(g.label), g.count, g.docs.slice(0, state.q ? 4 : 8).map(docCard).join(''));
       }).join('');
     } else {
       html += '<div class="docs-grid">' + r.docs.map(docCard).join('') + '</div>';
@@ -1276,11 +1195,11 @@
 
   function renderFilterChips() {
     var out = [];
-    if (state.kind) out.push(chip('类型：' + kindLabel(state.kind), 'kind'));
-    if (state.family) out.push(chip('专题：' + state.family, 'family'));
-    if (state.batch) out.push(chip('批次：' + state.batch, 'batch'));
-    if (state.year) out.push(chip('年份：' + state.year, 'year'));
-    if (state.tag) out.push(chip('标签：' + state.tag, 'tag'));
+    if (state.kind) out.push(chip(TF("类型：{0}", kindLabel(state.kind)), 'kind'));
+    if (state.family) out.push(chip(TF("专题：{0}", state.family), 'family'));
+    if (state.batch) out.push(chip(TF("批次：{0}", state.batch), 'batch'));
+    if (state.year) out.push(chip(TF("年份：{0}", state.year), 'year'));
+    if (state.tag) out.push(chip(TF("标签：{0}", state.tag), 'tag'));
     return out.join('');
   }
   function chip(label, key) {
@@ -1306,14 +1225,14 @@
 
     showView('list');
     $('#listTitle').textContent = c.name;
-    $('#listMeta').textContent = (c.docs || []).length + ' 份';
+    $('#listMeta').textContent = TF("{0} 份", (c.docs || []).length);
     $('#filters').innerHTML = '';
     ensureBulkBar();
 
     var docs = c.docs || [];
     if (!docs.length) {
-      $('#listBody').innerHTML = emptyHtml('这个合集还是空的',
-        '在文档详情里点书签图标，就能把它收藏进来。');
+      $('#listBody').innerHTML = emptyHtml(T("这个合集还是空的"),
+        T("在文档详情里点书签图标，就能把它收藏进来。"));
       return;
     }
     // docCard 内部会按 state.density 决定渲染卡片还是列表行，
@@ -1326,15 +1245,15 @@
   // ---------- 专题（总览 + 单专题）----------
 
   var FAM_KINDS = [
-    { key: 'course', label: '课程' },
-    { key: 'seminar', label: '研讨' },
-    { key: 'series', label: '系列' },
-    { key: 'project', label: '项目' },
-    { key: 'misc', label: '其他' }
+    { key: 'course', label: T("课程") },
+    { key: 'seminar', label: T("研讨") },
+    { key: 'series', label: T("系列") },
+    { key: 'project', label: T("项目") },
+    { key: 'misc', label: T("其他") }
   ];
   function famKindLabel(k) {
     var hit = FAM_KINDS.filter(function (x) { return x.key === k; })[0];
-    return hit ? hit.label : '其他';
+    return hit ? hit.label : T("其他");
   }
 
   // 总览：按类型分组，每组一行目录。
@@ -1357,30 +1276,26 @@
       state.topicList = r.items || [];
       renderTopics(r.summary);
     }).catch(function (e) {
-      $('#topicsBody').innerHTML = emptyHtml('专题加载失败', e.message);
+      $('#topicsBody').innerHTML = emptyHtml(T("专题加载失败"), e.message);
     });
   }
 
   function renderTopics(summary) {
     var items = state.topicList || [];
     $('#topicsMeta').textContent = items.length
-      ? items.length + ' 个专题 · ' + items.reduce(function (s, f) { return s + f.count; }, 0) + ' 份'
+      ? TF("{0} 个专题 · {1} 份", items.length, items.reduce(function (s, f) { return s + f.count; }, 0))
       : '';
 
     if (!items.length) {
-      $('#topicsBody').innerHTML = emptyHtml('还没有专题',
-        '专题用来归档一门课程、一次研讨会的材料。上传时选一个，或让管理员创建。');
+      $('#topicsBody').innerHTML = emptyHtml(T("还没有专题"),
+        T("专题用来归档一门课程、一次研讨会的材料。上传时选一个，或让管理员创建。"));
       return;
     }
 
     var html = '';
     // 概览数字：只要总数、未归类、可疑 —— 多一个都是干扰
     if (summary) {
-      var sum = '<div class="topics-sum">' +
-        '<div class="ts-item"><b class="ts-n">' + summary.total + '</b><span class="ts-l">个专题</span></div>' +
-        '<div class="ts-item"><b class="ts-n">' + summary.docs + '</b><span class="ts-l">份已归档</span></div>' +
-        '<div class="ts-item"><b class="ts-n">' + summary.unfiled + '</b><span class="ts-l">份未归类</span></div>' +
-        '</div>';
+      var sum = TH("<div class=\"topics-sum\"><div class=\"ts-item\"><b class=\"ts-n\">{0}</b><span class=\"ts-l\">个专题</span></div><div class=\"ts-item\"><b class=\"ts-n\">{1}</b><span class=\"ts-l\">份已归档</span></div><div class=\"ts-item\"><b class=\"ts-n\">{2}</b><span class=\"ts-l\">份未归类</span></div></div>", summary.total, summary.docs, summary.unfiled);
       html += sum;
     }
 
@@ -1400,13 +1315,13 @@
 
   function topicRow(f) {
     var meta = [];
-    meta.push('<span class="tr-count"><b>' + f.count + '</b> 份</span>');
+    meta.push(TH("<span class=\"tr-count\"><b>{0}</b> 份</span>", f.count));
     if (f.latest) meta.push('<span>' + esc(fmtDate(f.latest)) + '</span>');
     var suspect = f.auto && f.count <= 1;
     return '<button class="topic-row' + (suspect ? ' is-suspect' : '') + '" data-topic="' + esc(f.id) + '">' +
       '<span class="tr-main">' +
       '<span class="tr-name">' + esc(f.name) +
-      (suspect ? ' <span class="tr-flag">待归类</span>' : '') + '</span>' +
+      (suspect ? TH(" <span class=\"tr-flag\">待归类</span>") : '') + '</span>' +
       (f.description ? '<span class="tr-desc">' + esc(f.description) + '</span>' : '') +
       '</span>' +
       '<span class="tr-side">' + meta.join('') + '</span>' +
@@ -1423,7 +1338,7 @@
     state.activeFamId = fid;
     // 同上：类型区与专题区的高亮要一起重算，不能只刷一半
     renderSidebar();
-    $('#topicTitle').textContent = '专题';
+    $('#topicTitle').textContent = T("专题");
     $('#topicMeta').textContent = '';
     $('#topicDesc').hidden = true;
     $('#topicBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
@@ -1432,16 +1347,16 @@
     return api('/families/' + fid + qs).then(function (r) {
       renderTopic(r);
     }).catch(function (e) {
-      $('#topicBody').innerHTML = emptyHtml('打不开这个专题', e.message);
+      $('#topicBody').innerHTML = emptyHtml(T("打不开这个专题"), e.message);
     });
   }
 
   function renderTopic(r) {
     var f = r.family || {};
     state.topicFamily = f;
-    document.title = f.name + ' · 全文档';
-    $('#topicTitle').textContent = f.name || '专题';
-    $('#topicMeta').textContent = (r.total || 0) + ' 份';
+    document.title = TF("{0} · 全文档", f.name);
+    $('#topicTitle').textContent = f.name || T("专题");
+    $('#topicMeta').textContent = TF("{0} 份", r.total || 0);
 
     // 简介与讲师：有才显示，没有就不占位置（空行比没行更难看）
     var descParts = [];
@@ -1449,7 +1364,7 @@
     var facts = [];
     if (f.lecturer) facts.push(f.lecturer);
     facts.push(famKindLabel(f.kind));
-    if (f.updated_at) facts.push('更新于 ' + fmtDate(f.updated_at));
+    if (f.updated_at) facts.push(TF("更新于 {0}", fmtDate(f.updated_at)));
     var descBox = $('#topicDesc');
     if (descParts.length || facts.length) {
       descBox.hidden = false;
@@ -1467,19 +1382,17 @@
     // 月份折叠：只在确实跨多个月的专题（日报类）出现
     var months = r.months || [];
     if (months.length > 2) {
-      html += '<div class="topic-months">' +
-        '<button class="tm-btn' + (topicMonth ? '' : ' on') + '" data-tmonth="">全部</button>' +
-        months.slice(0, 12).map(function (m) {
+      html += TH("<div class=\"topic-months\"><button class=\"tm-btn{0}\" data-tmonth=\"\">全部</button>{1}</div>", topicMonth ? '' : ' on', months.slice(0, 12).map(function (m) {
           return '<button class="tm-btn' + (topicMonth === m.key ? ' on' : '') +
             '" data-tmonth="' + esc(m.key) + '">' + esc(m.key.slice(2)) + ' · ' + m.count + '</button>';
-        }).join('') + '</div>';
+        }).join(''));
     }
 
     var docs = r.docs || [];
     state.topicDocs = docs;
     state.topicTotal = r.total || docs.length;
     if (!docs.length) {
-      html += emptyHtml('这个专题还是空的', '上传时在「归入专题」里选它，就能放进来。');
+      html += emptyHtml(T("这个专题还是空的"), T("上传时在「归入专题」里选它，就能放进来。"));
     } else {
       html += '<div class="topic-docs">' + (state.density === 'list'
         ? '<div class="doc-list">' + docs.map(docCard).join('') + '</div>'
@@ -1487,9 +1400,7 @@
       // 分页：日报类专题动辄两百多份，一次全渲染既慢又长。
       // 先给 60 份，剩下的按需追加。
       if (state.topicTotal > docs.length) {
-        html += '<div class="topic-more" id="topicMore">' +
-          '<button class="btn ghost sm" data-topicmore="1">载入更多（已显示 ' +
-          docs.length + ' / ' + state.topicTotal + '）</button></div>';
+        html += TH("<div class=\"topic-more\" id=\"topicMore\"><button class=\"btn ghost sm\" data-topicmore=\"1\">载入更多（已显示 {0} / {1}）</button></div>", docs.length, state.topicTotal);
       }
     }
     $('#topicBody').innerHTML = html;
@@ -1501,7 +1412,7 @@
     if (!fid) return;
     var offset = (state.topicDocs || []).length;
     btn.disabled = true;
-    btn.textContent = '载入中…';
+    btn.textContent = T("载入中…");
     var qs = '?limit=60&offset=' + offset + '&sort=' + encodeURIComponent(topicSort || 'old') +
       (topicMonth ? '&month=' + encodeURIComponent(topicMonth) : '');
     api('/families/' + fid + qs).then(function (r) {
@@ -1516,12 +1427,12 @@
         if (wrap) wrap.remove();
       } else {
         btn.disabled = false;
-        btn.textContent = '载入更多（已显示 ' + shown + ' / ' + total + '）';
+        btn.textContent = TF("载入更多（已显示 {0} / {1}）", shown, total);
       }
     }).catch(function (e) {
       btn.disabled = false;
-      btn.textContent = '载入更多';
-      toast('加载失败：' + e.message);
+      btn.textContent = T("载入更多");
+      toast(TF("加载失败：{0}", e.message));
     });
   }
 
@@ -1537,28 +1448,8 @@
     var wrap = document.createElement('div');
     wrap.className = 'share-modal';
     wrap.innerHTML =
-      '<div class="share-box">' +
-      '<div class="share-box-head"><h3>' + (isNew ? '新建专题' : '编辑专题') + '</h3>' +
-      '<button class="iconbtn" data-fclose="1" aria-label="关闭">×</button></div>' +
-      '<div class="fam-form">' +
-      '<label>名称<input id="fName" maxlength="60" value="' + esc(fam.name || '') + '" placeholder="如：工业视觉 2026 秋"></label>' +
-      '<label>类型<div class="fam-kinds" id="fKinds">' + kinds + '</div></label>' +
-      '<label>简介<textarea id="fDesc" maxlength="600" placeholder="选填，一句话说明这个专题收什么">' + esc(fam.description || '') + '</textarea></label>' +
-      '<label>讲师 / 主办<input id="fLect" maxlength="80" value="' + esc(fam.lecturer || '') + '" placeholder="选填"></label>' +
-      '<div class="frow"><input type="checkbox" id="fShare"' + (fam.allow_member_share ? ' checked' : '') + '>' +
-      '<label for="fShare" style="flex-direction:row;gap:7px;align-items:center">允许成员分享这个专题</label></div>' +
-      '</div>' +
-      '<div class="share-actions">' +
-      '<button class="btn primary sm" id="fSave">' + (isNew ? '创建' : '保存') + '</button>' +
-      '<button class="btn ghost sm" id="fCancel">取消</button>' +
-      '</div>' +
-      (isNew ? '' :
-        '<div class="fam-danger">' +
-        '<span class="fh">删除专题不会删文档，里面的文档会回到「未归类」。</span>' +
-        '<button class="btn ghost sm" id="fArchive">' + (fam.status === 'archived' ? '恢复' : '归档') + '</button>' +
-        '<button class="btn ghost sm danger" id="fDelete">删除专题</button>' +
-        '</div>') +
-      '</div>';
+      TH("<div class=\"share-box\"><div class=\"share-box-head\"><h3>{0}</h3><button class=\"iconbtn\" data-fclose=\"1\" aria-label=\"关闭\">×</button></div><div class=\"fam-form\"><label>名称<input id=\"fName\" maxlength=\"60\" value=\"{1}\" placeholder=\"如：工业视觉 2026 秋\"></label><label>类型<div class=\"fam-kinds\" id=\"fKinds\">{2}</div></label><label>简介<textarea id=\"fDesc\" maxlength=\"600\" placeholder=\"选填，一句话说明这个专题收什么\">{3}</textarea></label><label>讲师 / 主办<input id=\"fLect\" maxlength=\"80\" value=\"{4}\" placeholder=\"选填\"></label><div class=\"frow\"><input type=\"checkbox\" id=\"fShare\"{5}><label for=\"fShare\" style=\"flex-direction:row;gap:7px;align-items:center\">允许成员分享这个专题</label></div></div><div class=\"share-actions\"><button class=\"btn primary sm\" id=\"fSave\">{6}</button><button class=\"btn ghost sm\" id=\"fCancel\">取消</button></div>{7}</div>", isNew ? T("新建专题") : T("编辑专题"), esc(fam.name || ''), kinds, esc(fam.description || ''), esc(fam.lecturer || ''), fam.allow_member_share ? ' checked' : '', isNew ? T("创建") : T("保存"), isNew ? '' :
+        TH("<div class=\"fam-danger\"><span class=\"fh\">删除专题不会删文档，里面的文档会回到「未归类」。</span><button class=\"btn ghost sm\" id=\"fArchive\">{0}</button><button class=\"btn ghost sm danger\" id=\"fDelete\">删除专题</button></div>", fam.status === 'archived' ? T("恢复") : T("归档")));
     document.body.appendChild(wrap);
 
     var pickedKind = fam.kind || 'misc';
@@ -1576,42 +1467,42 @@
     $('#fSave', wrap).addEventListener('click', function () {
       var btn = this;
       var name = $('#fName', wrap).value.trim();
-      if (!name) { toast('请填写专题名'); return; }
+      if (!name) { toast(T("请填写专题名")); return; }
       var payload = {
         name: name, kind: pickedKind,
         description: $('#fDesc', wrap).value.trim(),
         lecturer: $('#fLect', wrap).value.trim(),
         allow_member_share: $('#fShare', wrap).checked
       };
-      btn.disabled = true; btn.textContent = '保存中…';
+      btn.disabled = true; btn.textContent = T("保存中…");
       var p = isNew ? post('/families', payload) : post('/families/' + fam.id + '/update', payload);
       p.then(function (r) {
-        toast(isNew ? '已创建' : '已保存');
+        toast(isNew ? T("已创建") : T("已保存"));
         close();
         loadFacets();
         if (isNew) { showTopic(r.id); history.replaceState(null, '', PREFIX + '/?topic=' + r.id); }
         else showTopic(fam.id);
       }).catch(function (e) {
-        btn.disabled = false; btn.textContent = isNew ? '创建' : '保存';
-        toast('保存失败：' + e.message);
+        btn.disabled = false; btn.textContent = isNew ? T("创建") : T("保存");
+        toast(TF("保存失败：{0}", e.message));
       });
     });
 
     var delBtn = $('#fDelete', wrap);
     if (delBtn) delBtn.addEventListener('click', function () {
-      if (!confirm('删除专题「' + fam.name + '」？\n文档不会被删除，只会回到「未归类」。')) return;
+      if (!confirm(TF("删除专题「{0}」？\n文档不会被删除，只会回到「未归类」。", fam.name))) return;
       del('/families/' + fam.id).then(function () {
-        toast('已删除，文档回到未归类');
+        toast(T("已删除，文档回到未归类"));
         close(); loadFacets(); showTopics();
-      }).catch(function (e) { toast('删除失败：' + e.message); });
+      }).catch(function (e) { toast(TF("删除失败：{0}", e.message)); });
     });
     var arcBtn = $('#fArchive', wrap);
     if (arcBtn) arcBtn.addEventListener('click', function () {
       var next = fam.status === 'archived' ? 'active' : 'archived';
       post('/families/' + fam.id + '/update', { status: next }).then(function () {
-        toast(next === 'archived' ? '已归档' : '已恢复');
+        toast(next === 'archived' ? T("已归档") : T("已恢复"));
         close(); loadFacets(); showTopics();
-      }).catch(function (e) { toast('操作失败：' + e.message); });
+      }).catch(function (e) { toast(TF("操作失败：{0}", e.message)); });
     });
     setTimeout(function () { var n = $('#fName', wrap); if (n && isNew) n.focus(); }, 60);
   }
@@ -1629,21 +1520,9 @@
     var wrap = document.createElement('div');
     wrap.className = 'share-modal';
     wrap.innerHTML =
-      '<div class="share-box">' +
-      '<div class="share-box-head"><h3>把 ' + ids.length + ' 份归入专题</h3>' +
-      '<button class="iconbtn" data-pclose="1" aria-label="关闭">×</button></div>' +
-      '<div class="fam-form">' +
-      '<label>专题<select id="pFam">' +
-      '<option value="">取消归类（移到未归类）</option>' +
-      fams.map(function (f) {
+      TH("<div class=\"share-box\"><div class=\"share-box-head\"><h3>把 {0} 份归入专题</h3><button class=\"iconbtn\" data-pclose=\"1\" aria-label=\"关闭\">×</button></div><div class=\"fam-form\"><label>专题<select id=\"pFam\"><option value=\"\">取消归类（移到未归类）</option>{1}</select></label>{2}</div><div class=\"share-actions\"><button class=\"btn primary sm\" id=\"pGo\">确定</button><button class=\"btn ghost sm\" data-pclose=\"1\">取消</button></div></div>", ids.length, fams.map(function (f) {
         return '<option value="' + esc(f.id) + '">' + esc(f.name || f.key) + '</option>';
-      }).join('') +
-      '</select></label>' +
-      (fams.length ? '' : '<p class="hint">还没有专题，先让管理员建一个。</p>') +
-      '</div>' +
-      '<div class="share-actions">' +
-      '<button class="btn primary sm" id="pGo">确定</button>' +
-      '<button class="btn ghost sm" data-pclose="1">取消</button></div></div>';
+      }).join(''), fams.length ? '' : TH("<p class=\"hint\">还没有专题，先让管理员建一个。</p>"));
     document.body.appendChild(wrap);
 
     function close() { wrap.remove(); }
@@ -1653,14 +1532,14 @@
     $('#pGo', wrap).addEventListener('click', function () {
       var btn = this;
       var fid = $('#pFam', wrap).value;
-      btn.disabled = true; btn.textContent = '处理中…';
+      btn.disabled = true; btn.textContent = T("处理中…");
       post('/bulk', { ids: ids, action: 'family', value: fid }).then(function (r) {
-        toast('已处理 ' + (r.done || 0) + ' 份');
+        toast(TF("已处理 {0} 份", r.done || 0));
         state.selected = {}; syncSelection();
         close(); loadFacets(); refresh();
       }).catch(function (e) {
-        btn.disabled = false; btn.textContent = '确定';
-        toast('失败：' + e.message);
+        btn.disabled = false; btn.textContent = T("确定");
+        toast(TF("失败：{0}", e.message));
       });
     });
   }
@@ -1670,20 +1549,7 @@
     var wrap = document.createElement('div');
     wrap.className = 'share-modal';
     wrap.innerHTML =
-      '<div class="share-box">' +
-      '<div class="share-box-head"><h3>分享专题「' + esc(fam.name) + '」</h3>' +
-      '<button class="iconbtn" data-sclose="1" aria-label="关闭">×</button></div>' +
-      '<p class="hint" style="margin:0 0 4px">拿到链接的人能看到这个专题下的全部 ' + fam.count + ' 份文档。</p>' +
-      '<div class="share-form">' +
-      '<label>有效期<select id="fshDays">' +
-      '<option value="0">永久有效</option><option value="1">1 天</option>' +
-      '<option value="7" selected>7 天</option><option value="30">30 天</option></select></label>' +
-      '<label>提取密码<input id="fshPw" placeholder="留空则无需密码" autocomplete="new-password"></label>' +
-      '</div>' +
-      '<div class="share-actions">' +
-      '<button class="btn primary sm" id="fshGo">生成链接</button>' +
-      '<button class="btn ghost sm" data-sclose="1">关闭</button></div>' +
-      '<div class="share-result" id="fshResult"></div></div>';
+      TH("<div class=\"share-box\"><div class=\"share-box-head\"><h3>分享专题「{0}」</h3><button class=\"iconbtn\" data-sclose=\"1\" aria-label=\"关闭\">×</button></div><p class=\"hint\" style=\"margin:0 0 4px\">拿到链接的人能看到这个专题下的全部 {1} 份文档。</p><div class=\"share-form\"><label>有效期<select id=\"fshDays\"><option value=\"0\">永久有效</option><option value=\"1\">1 天</option><option value=\"7\" selected>7 天</option><option value=\"30\">30 天</option></select></label><label>提取密码<input id=\"fshPw\" placeholder=\"留空则无需密码\" autocomplete=\"new-password\"></label></div><div class=\"share-actions\"><button class=\"btn primary sm\" id=\"fshGo\">生成链接</button><button class=\"btn ghost sm\" data-sclose=\"1\">关闭</button></div><div class=\"share-result\" id=\"fshResult\"></div></div>", esc(fam.name), fam.count);
     document.body.appendChild(wrap);
     function close() { wrap.remove(); }
     wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
@@ -1691,7 +1557,7 @@
 
     $('#fshGo', wrap).addEventListener('click', function () {
       var btn = this;
-      btn.disabled = true; btn.textContent = '生成中…';
+      btn.disabled = true; btn.textContent = T("生成中…");
       // doc_id 传专题里第一份（后端也会自己取，这里只是占位）
       var first = (state.topicDocs && state.topicDocs[0]) || {};
       post('/doc/' + (first.id || fam.id) + '/share', {
@@ -1699,24 +1565,19 @@
         days: parseInt($('#fshDays', wrap).value, 10) || 0,
         password: $('#fshPw', wrap).value.trim()
       }).then(function (r) {
-        btn.disabled = false; btn.textContent = '生成链接';
+        btn.disabled = false; btn.textContent = T("生成链接");
         var url = location.origin + PREFIX + '/s/' + r.token;
         $('#fshResult', wrap).innerHTML =
-          '<div class="share-linkbox"><p class="d-label">分享链接</p>' +
-          '<div class="share-linkrow"><input id="fshUrl" readonly value="' + esc(url) + '">' +
-          '<button class="btn primary sm" id="fshCopy">复制</button></div>' +
-          '<p class="share-extra">' +
-          esc(($('#fshPw', wrap).value.trim() ? '密码：' + $('#fshPw', wrap).value.trim() + ' · ' : '') +
-            (r.expires_at ? '有效期至 ' + r.expires_at.slice(0, 10) : '永久有效')) +
-          '</p></div>';
+          TH("<div class=\"share-linkbox\"><p class=\"d-label\">分享链接</p><div class=\"share-linkrow\"><input id=\"fshUrl\" readonly value=\"{0}\"><button class=\"btn primary sm\" id=\"fshCopy\">复制</button></div><p class=\"share-extra\">{1}</p></div>", esc(url), esc(($('#fshPw', wrap).value.trim() ? TF("密码：{0} · ", $('#fshPw', wrap).value.trim()) : '') +
+            (r.expires_at ? TF("有效期至 {0}", r.expires_at.slice(0, 10)) : T("永久有效"))));
         $('#fshCopy', wrap).addEventListener('click', function () {
           var i = $('#fshUrl', wrap); i.select(); i.setSelectionRange(0, 99999);
-          try { document.execCommand('copy'); toast('已复制'); }
-          catch (e) { toast('请手动复制'); }
+          try { document.execCommand('copy'); toast(T("已复制")); }
+          catch (e) { toast(T("请手动复制")); }
         });
       }).catch(function (e) {
-        btn.disabled = false; btn.textContent = '生成链接';
-        toast('生成失败：' + e.message);
+        btn.disabled = false; btn.textContent = T("生成链接");
+        toast(TF("生成失败：{0}", e.message));
       });
     });
   }
@@ -1754,7 +1615,7 @@
     state.coll = '';
     state.activeFamId = '';
     renderSidebar();
-    document.title = '我的 · 全文档';
+    document.title = T("我的 · 全文档");
     var body = $('#meMenu');
     if (body) body.innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
     return api('/me/overview').then(function (r) {
@@ -1764,19 +1625,19 @@
       var disp = u.display || u.nickname || u.username || '';
       $('#meName').textContent = disp;
       $('#meRole').textContent = u.role_label || '';
-      $('#meAvatar').textContent = (disp || '我').slice(0, 1);
+      $('#meAvatar').textContent = (disp || T("我")).slice(0, 1);
       $('#meSum').innerHTML = [
-        ['uploads', '上传'],
-        ['reading', '读过'],
-        ['shares', '分享'],
-        ['collections', '合集']
+        ['uploads', T("上传")],
+        ['reading', T("读过")],
+        ['shares', T("分享")],
+        ['collections', T("合集")]
       ].map(function (x) {
         return '<div class="me-stat"><b class="ms-n">' + (s[x[0]] || 0) +
           '</b><span class="ms-l">' + x[1] + '</span></div>';
       }).join('');
       renderMeMenu(r);
     }).catch(function (e) {
-      $('#meMenu').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meMenu').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
@@ -1794,35 +1655,32 @@
     }
 
     var list = [
-      row({ href: PREFIX + '/me/docs', icon: 'folder', t: '我上传的', n: s.uploads || 0 }),
-      row({ href: PREFIX + '/me/shares', icon: 'share', t: '我的分享', n: s.shares || 0 }),
-      row({ href: PREFIX + '/me/reading', icon: 'read', t: '我读过的', n: s.reading || 0 }),
+      row({ href: PREFIX + '/me/docs', icon: 'folder', t: T("我上传的"), n: s.uploads || 0 }),
+      row({ href: PREFIX + '/me/shares', icon: 'share', t: T("我的分享"), n: s.shares || 0 }),
+      row({ href: PREFIX + '/me/reading', icon: 'read', t: T("我读过的"), n: s.reading || 0 }),
       // 合集只在家首页侧栏有入口，手机上得先开侧栏抽屉才找得到；
       // 「我的」里补一行，四个统计数字里「合集」也就有了落点。
-      row({ href: PREFIX + '/me/collections', icon: 'bookmark', t: '我的合集',
+      row({ href: PREFIX + '/me/collections', icon: 'bookmark', t: T("我的合集"),
             n: s.collections || 0 }),
     ].join('');
 
     var acct = [
-      row({ href: PREFIX + '/me/account', icon: 'user', t: '账号设置',
+      row({ href: PREFIX + '/me/account', icon: 'user', t: T("账号设置"),
             sub: (me && (me.display || me.username)) || '' }),
     ];
     if (can('manage')) {
-      acct.push(row({ href: PREFIX + '/admin', icon: 'shield', t: '系统管理',
-                      sub: '用户 · 审计 · 回收站' }));
+      acct.push(row({ href: PREFIX + '/admin', icon: 'shield', t: T("系统管理"),
+                      sub: T("用户 · 审计 · 回收站") }));
     }
     // 退出不是导航，是动作 —— 单独一个按钮，别混在链接里
-    acct.push('<button class="me-row me-row-danger" id="btnLogout">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-logout"/></svg>' +
-      '<span class="mr-t">退出登录</span></button>');
+    acct.push(TH("<button class=\"me-row me-row-danger\" id=\"btnLogout\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-logout\"/></svg><span class=\"mr-t\">退出登录</span></button>"));
 
     $('#meMenu').innerHTML =
-      '<p class="me-sec">内容</p>' + list +
-      '<p class="me-sec">账号</p>' + acct.join('');
+      TH("<p class=\"me-sec\">内容</p>{0}<p class=\"me-sec\">账号</p>{1}", list, acct.join(''));
 
     var lo = $('#btnLogout');
     if (lo) lo.addEventListener('click', function () {
-      if (!confirm('退出登录？')) return;
+      if (!confirm(T("退出登录？"))) return;
       post('/logout').then(function () {
         location.replace(PREFIX + '/login');
       }).catch(function () { location.replace(PREFIX + '/login'); });
@@ -1831,11 +1689,11 @@
 
   // 子页：返回箭头 + 标题 + 内容
   var ME_SUB = {
-    docs: { title: '我上传的', render: renderMeDocs },
-    shares: { title: '我的分享', render: renderMeShares },
-    reading: { title: '我读过的', render: renderMeReading },
-    collections: { title: '我的合集', render: renderMeCollections },
-    account: { title: '账号设置', render: renderMeAccount }
+    docs: { title: T("我上传的"), render: renderMeDocs },
+    shares: { title: T("我的分享"), render: renderMeShares },
+    reading: { title: T("我读过的"), render: renderMeReading },
+    collections: { title: T("我的合集"), render: renderMeCollections },
+    account: { title: T("账号设置"), render: renderMeAccount }
   };
 
   function showMeSub(sub) {
@@ -1846,7 +1704,7 @@
     state.coll = '';
     state.activeFamId = '';
     renderSidebar();
-    document.title = conf.title + ' · 全文档';
+    document.title = TF("{0} · 全文档", conf.title);
     $('#meSubTitle').textContent = conf.title;
     $('#meSubMeta').textContent = '';
     $('#meBody').innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
@@ -1857,7 +1715,7 @@
     $('#meSubMeta').textContent = '';
     return api('/me/docs?limit=100').then(function (r) {
       var docs = r.docs || [];
-      $('#meSubMeta').textContent = (r.total || docs.length) + ' 份';
+      $('#meSubMeta').textContent = TF("{0} 份", r.total || docs.length);
       // 存量无归属的提示（仅管理员）
       var btn = $('#btnClaimOrphan');
       var ov = state.meStats || {};
@@ -1865,44 +1723,35 @@
       if (!docs.length) {
         if (ov.can_claim && ov.orphan > 0) {
           $('#meBody').innerHTML =
-            '<div class="me-note">库里有 <b>' + ov.orphan + '</b> 份早期文档还没有归属人' +
-            '（从旧版迁过来的），所以这里看不到它们。' +
-            '<button class="btn primary sm" id="meClaim2">认领到我的名下</button></div>';
+            TH("<div class=\"me-note\">库里有 <b>{0}</b> 份早期文档还没有归属人（从旧版迁过来的），所以这里看不到它们。<button class=\"btn primary sm\" id=\"meClaim2\">认领到我的名下</button></div>", ov.orphan);
           var b2 = $('#meClaim2');
           if (b2) b2.addEventListener('click', doClaimOrphans);
           return;
         }
-        $('#meBody').innerHTML = emptyHtml('还没有上传过文档', '在右上角点「入库」传第一份。');
+        $('#meBody').innerHTML = emptyHtml(T("还没有上传过文档"), T("在右上角点「入库」传第一份。"));
         return;
       }
       $('#meBody').innerHTML = state.density === 'list'
         ? '<div class="doc-list">' + docs.map(docCard).join('') + '</div>'
         : '<div class="docs-grid">' + docs.map(docCard).join('') + '</div>';
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meBody').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
   function renderMeReading() {
     return api('/me/reading?limit=100').then(function (r) {
       var items = r.items || [];
-      $('#meSubMeta').textContent = (r.total || items.length) + ' 篇';
+      $('#meSubMeta').textContent = TF("{0} 篇", r.total || items.length);
       if (!items.length) {
-        $('#meBody').innerHTML = emptyHtml('还没有阅读记录', '打开一份文档读几页，这里就会记下来。');
+        $('#meBody').innerHTML = emptyHtml(T("还没有阅读记录"), T("打开一份文档读几页，这里就会记下来。"));
         return;
       }
       $('#meBody').innerHTML = items.map(function (p) {
-        return '<button class="topic-row" data-doc="' + esc(p.doc_id) + '">' +
-          '<span class="tr-main">' +
-          '<span class="tr-name">' + esc(dt(p)) + '</span>' +
-          '<span class="tr-desc">读到 ' + (p.page || 1) + ' / ' +
-          (p.page_count || '?') + ' 页' +
-          (p.family_name ? ' · ' + esc(p.family_name) : '') + '</span></span>' +
-          '<span class="tr-side"><span class="tr-count"><b>' +
-          Math.round(p.pct || 0) + '%</b></span></span></button>';
+        return TH("<button class=\"topic-row\" data-doc=\"{0}\"><span class=\"tr-main\"><span class=\"tr-name\">{1}</span><span class=\"tr-desc\">读到 {2} / {3} 页{4}</span></span><span class=\"tr-side\"><span class=\"tr-count\"><b>{5}%</b></span></span></button>", esc(p.doc_id), esc(dt(p)), p.page || 1, p.page_count || '?', p.family_name ? ' · ' + esc(p.family_name) : '', Math.round(p.pct || 0));
       }).join('');
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meBody').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
@@ -1915,74 +1764,57 @@
         var spent = !!(x.max_downloads && x.downloads >= x.max_downloads);
         if (x.expired || spent) dead.push(x); else alive.push(x);
       });
-      $('#meSubMeta').textContent = items.length + ' 个' +
-        (dead.length ? '（' + dead.length + ' 个已失效）' : '');
+      $('#meSubMeta').textContent = TF("{0} 个{1}", items.length, dead.length ? TF("（{0} 个已失效）", dead.length) : '');
       if (!items.length) {
-        $('#meBody').innerHTML = emptyHtml('还没有分享过',
-          '在文档详情里点分享图标，就能生成对外链接。');
+        $('#meBody').innerHTML = emptyHtml(T("还没有分享过"),
+          T("在文档详情里点分享图标，就能生成对外链接。"));
         return;
       }
 
       function row(x) {
         var spent = !!(x.max_downloads && x.downloads >= x.max_downloads);
-        var deadState = x.expired ? '已过期' : (spent ? '次数用完' : '');
+        var deadState = x.expired ? T("已过期") : (spent ? T("次数用完") : '');
         var url = location.origin + PREFIX + '/s/' + x.token;
 
         // 标题可点（新窗口打开发分享页）——原来标题是纯文本，想看一眼只能自己拼链接
         var titleHref = PREFIX + '/s/' + x.token;
         var meta = [];
-        if (x.permanent) meta.push('<span>永久有效</span>');
+        if (x.permanent) meta.push(TH("<span>永久有效</span>"));
         else {
-          var left = (x.days_left != null) ? '（剩 ' + x.days_left + ' 天）' : '';
-          meta.push('<span>有效期至 ' + ((x.expires_at_text || '').slice(0, 10) || '—') + left + '</span>');
+          var left = (x.days_left != null) ? TF("（剩 {0} 天）", x.days_left) : '';
+          meta.push(TH("<span>有效期至 {0}{1}</span>", (x.expires_at_text || '').slice(0, 10) || '—', left));
         }
-        meta.push('<span>创建 ' + ((x.created_at || '').slice(0, 16) || '—') + '</span>');
-        meta.push('<span>浏览 ' + (x.visits || 0) + ' 次</span>');
-        meta.push('<span>下载 ' + (x.downloads || 0) + '/' + (x.max_downloads || '∞') + '</span>');
+        meta.push(TH("<span>创建 {0}</span>", (x.created_at || '').slice(0, 16) || '—'));
+        meta.push(TH("<span>浏览 {0} 次</span>", x.visits || 0));
+        meta.push(TH("<span>下载 {0}/{1}</span>", x.downloads || 0, x.max_downloads || '∞'));
 
-        return '<div class="me-share' + (deadState ? ' is-dead' : '') + '">' +
-          '<a class="ms-main" href="' + titleHref + '" target="_blank" rel="noopener">' +
-            '<span class="ms-title">' + esc(x.title || x.token) + '</span>' +
-            '<span class="ms-badges">' +
-              '<span class="ms-badge">' + (x.scope === 'family'
-                ? '专题 · ' + (x.doc_count || 0) + ' 份' : '单份') + '</span>' +
-              (x.has_password ? '<span class="ms-badge">有密码</span>' : '') +
-              (deadState ? '<span class="ms-badge bad">' + esc(deadState) + '</span>'
-                : '<span class="ms-badge ok">有效</span>') +
-            '</span>' +
-            '<span class="ms-meta">' + meta.join(' · ') + '</span>' +
-          '</a>' +
-          '<span class="ms-act">' +
-            '<button class="icon-btn sm" data-mecopy="' + esc(url) + '" title="复制链接" aria-label="复制链接">' +
-            '<svg width="15" height="15" aria-hidden="true"><use href="#i-copy"/></svg></button>' +
-            '<button class="icon-btn sm danger" data-medel="' + esc(x.id) + '" title="撤销" aria-label="撤销">' +
-            '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
-          '</span>' +
-          '</div>';
+        return TH("<div class=\"me-share{0}\"><a class=\"ms-main\" href=\"{1}\" target=\"_blank\" rel=\"noopener\"><span class=\"ms-title\">{2}</span><span class=\"ms-badges\"><span class=\"ms-badge\">{3}</span>{4}{5}</span><span class=\"ms-meta\">{6}</span></a><span class=\"ms-act\"><button class=\"icon-btn sm\" data-mecopy=\"{7}\" title=\"复制链接\" aria-label=\"复制链接\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-copy\"/></svg></button><button class=\"icon-btn sm danger\" data-medel=\"{8}\" title=\"撤销\" aria-label=\"撤销\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-trash\"/></svg></button></span></div>", deadState ? ' is-dead' : '', titleHref, esc(x.title || x.token), x.scope === 'family'
+                ? TF("专题 · {0} 份", x.doc_count || 0) : T("单份"), x.has_password ? TH("<span class=\"ms-badge\">有密码</span>") : '', deadState ? '<span class="ms-badge bad">' + esc(deadState) + '</span>'
+                : TH("<span class=\"ms-badge ok\">有效</span>"), meta.join(' · '), esc(url), esc(x.id));
       }
 
       var html = alive.map(row).join('');
       if (dead.length) {
-        html += '<div class="ms-sep">已失效</div>' + dead.map(row).join('');
+        html += TH("<div class=\"ms-sep\">已失效</div>{0}", dead.map(row).join(''));
       }
       $('#meBody').innerHTML = html;
 
       $$('[data-mecopy]', $('#meBody')).forEach(function (b) {
         b.addEventListener('click', function () {
-          try { navigator.clipboard.writeText(b.getAttribute('data-mecopy')); toast('已复制'); }
-          catch (e) { toast('请手动复制'); }
+          try { navigator.clipboard.writeText(b.getAttribute('data-mecopy')); toast(T("已复制")); }
+          catch (e) { toast(T("请手动复制")); }
         });
       });
       $$('[data-medel]', $('#meBody')).forEach(function (b) {
         b.addEventListener('click', function () {
-          if (!confirm('撤销这个分享链接？拿到链接的人就再也打不开了。')) return;
+          if (!confirm(T("撤销这个分享链接？拿到链接的人就再也打不开了。"))) return;
           del('/shares/' + b.getAttribute('data-medel')).then(function () {
-            toast('已撤销'); renderMeShares();
+            toast(T("已撤销")); renderMeShares();
           });
         });
       });
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meBody').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
@@ -1991,10 +1823,10 @@
     return api('/collections').then(function (r) {
       var items = r.items || [];
       state.collections = items;
-      $('#meSubMeta').textContent = items.length + ' 个';
+      $('#meSubMeta').textContent = TF("{0} 个", items.length);
       if (!items.length) {
-        $('#meBody').innerHTML = emptyHtml('还没有合集',
-          '在文档详情里点书签图标，就能把它收藏进合集。');
+        $('#meBody').innerHTML = emptyHtml(T("还没有合集"),
+          T("在文档详情里点书签图标，就能把它收藏进合集。"));
         return;
       }
       $('#meBody').innerHTML = items.map(function (c) {
@@ -2002,14 +1834,8 @@
         var names = docs.slice(0, 3).map(function (d) {
           return esc(d.title || d.name || '');
         }).join('、');
-        var more = docs.length > 3 ? ' 等 ' + docs.length + ' 份' : '';
-        return '<button class="topic-row" data-mecoll="' + esc(c.id) + '">' +
-          '<span class="tr-main">' +
-          '<span class="tr-name">' + esc(c.name) + '</span>' +
-          '<span class="tr-desc">' +
-          (docs.length ? names + more : '还是空的') + '</span></span>' +
-          '<span class="tr-side"><span class="tr-count"><b>' +
-          docs.length + '</b> 份</span></span></button>';
+        var more = docs.length > 3 ? TF(" 等 {0} 份", docs.length) : '';
+        return TH("<button class=\"topic-row\" data-mecoll=\"{0}\"><span class=\"tr-main\"><span class=\"tr-name\">{1}</span><span class=\"tr-desc\">{2}</span></span><span class=\"tr-side\"><span class=\"tr-count\"><b>{3}</b> 份</span></span></button>", esc(c.id), esc(c.name), docs.length ? names + more : T("还是空的"), docs.length);
       }).join('');
       $$('[data-mecoll]', $('#meBody')).forEach(function (b) {
         b.addEventListener('click', function () {
@@ -2021,7 +1847,7 @@
         });
       });
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meBody').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
@@ -2030,43 +1856,38 @@
     return api('/me').then(function (u) {
       var labels = u.perm_labels || {};
       $('#meBody').innerHTML =
-        '<dl class="acct-facts">' +
-        '<dt>用户名</dt><dd>' + esc(u.username || '') + '</dd>' +
-        '<dt>昵称</dt><dd>' + esc(u.nickname || '—') + '</dd>' +
-        '<dt>角色</dt><dd>' + esc(u.role_label || '') + '</dd>' +
-        '<dt>权限</dt><dd>' + esc((u.perms || []).map(function (p) {
+        TH("<dl class=\"acct-facts\"><dt>用户名</dt><dd>{0}</dd><dt>昵称</dt><dd>{1}</dd><dt>角色</dt><dd>{2}</dd><dt>权限</dt><dd>{3}</dd><dt>上次登录</dt><dd>{4}</dd></dl><div class=\"acct-pref\">{5}</div><div class=\"acct-pw\">{6}</div>", esc(u.username || ''), esc(u.nickname || '—'), esc(u.role_label || ''), esc((u.perms || []).map(function (p) {
           return labels[p] || p;
-        }).join('、')) + '</dd>' +
-        '<dt>上次登录</dt><dd>' + esc(u.last_login || '—') + '</dd>' +
-        '</dl>' +
-        '<div class="acct-pw">' + ACCT_PW_HTML + '</div>';
+        }).join('、')), esc(u.last_login || '—'), ACCT_PREF_HTML, ACCT_PW_HTML);
+
+      initPrefControls(u);
 
       $('#btnPwSave').addEventListener('click', function () {
         var oldPw = $('#acctOld').value;
         var a = $('#acctNew').value, b = $('#acctNew2').value;
         var errBox = $('#acctErr');
-        if (!oldPw) { errBox.textContent = '请输入当前密码'; return; }
-        if (a.length < 6) { errBox.textContent = '新密码至少 6 位'; return; }
-        if (a !== b) { errBox.textContent = '两次输入的新密码不一致'; return; }
+        if (!oldPw) { errBox.textContent = T("请输入当前密码"); return; }
+        if (a.length < 6) { errBox.textContent = T("新密码至少 6 位"); return; }
+        if (a !== b) { errBox.textContent = T("两次输入的新密码不一致"); return; }
         errBox.textContent = '';
         post('/me/password', { old: oldPw, new: a }).then(function () {
-          toast('密码已更新');
+          toast(T("密码已更新"));
           $('#acctOld').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
         }).catch(function (e) {
-          errBox.textContent = e.message || '修改失败';
+          errBox.textContent = e.message || T("修改失败");
         });
       });
     }).catch(function (e) {
-      $('#meBody').innerHTML = emptyHtml('加载失败', e.message);
+      $('#meBody').innerHTML = emptyHtml(T("加载失败"), e.message);
     });
   }
 
   function doClaimOrphans() {
-    if (!confirm('把这批无归属的早期文档全部划到你名下？\n这会让它们出现在「我的上传」里，以后其他人就不能随便删改它们。')) return;
+    if (!confirm(T("把这批无归属的早期文档全部划到你名下？\n这会让它们出现在「我的上传」里，以后其他人就不能随便删改它们。"))) return;
     post('/me/claim-orphans', {}).then(function (r) {
-      toast('已认领 ' + (r.claimed || 0) + ' 份');
+      toast(TF("已认领 {0} 份", r.claimed || 0));
       renderMeDocs();
-    }).catch(function (e) { toast('失败：' + e.message); });
+    }).catch(function (e) { toast(TF("失败：{0}", e.message)); });
   }
 
   // ---------- 上传 ----------
@@ -2083,12 +1904,11 @@
       var fams = (state.topicList && state.topicList.length)
         ? state.topicList
         : ((state.facets && state.facets.families) || []);
-      var opts = ['<option value="">未归类（待分配）</option>'];
+      var opts = [TH("<option value=\"\">未归类（待分配）</option>")];
       fams.forEach(function (f) {
         var id = f.id || '';
         if (!id) return;   // 老接口没 id 时不能选（选了也挂不上）
-        opts.push('<option value="' + esc(id) + '">' + esc(f.name || f.key) +
-          '（' + (f.count || 0) + ' 份）</option>');
+        opts.push(TH("<option value=\"{0}\">{1}（{2} 份）</option>", esc(id), esc(f.name || f.key), f.count || 0));
       });
       sel.innerHTML = opts.join('');
       if (keep && Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) {
@@ -2133,7 +1953,7 @@
         state.files.push({
           f: f, uid: ++uidSeq, pct: 0,
           status: empty ? 'err' : 'idle',
-          msg: empty ? '空文件，先到「文件」App 下载' : ''
+          msg: empty ? T("空文件，先到「文件」App 下载") : ''
         });
       });
       renderUpList();
@@ -2143,16 +1963,10 @@
     function rowHtml(x, i) {
       var pct = Math.round((x.pct || 0) * 100);
       var stateText = {
-        idle: '待上传', busy: '上传中 ' + pct + '%',
-        ok: '已入库', dup: '重复，已跳过', err: (x.msg || '失败')
-      }[x.status] || '待上传';
-      return '<div class="upitem is-' + x.status + '" data-uid="' + x.uid + '">' +
-        '<span class="u-name" title="' + esc(x.f.name) + '">' + esc(x.f.name) + '</span>' +
-        '<span class="u-bar"><i style="width:' + pct + '%"></i></span>' +
-        '<span class="u-size">' + fmtSize(x.f.size) + '</span>' +
-        '<span class="u-state">' + esc(stateText) + '</span>' +
-        '<button class="iconbtn" data-rm="' + x.uid + '" aria-label="移除" ' +
-        'style="width:24px;height:24px;font-size:15px">×</button></div>';
+        idle: T("待上传"), busy: TF("上传中 {0}%", pct),
+        ok: T("已入库"), dup: T("重复，已跳过"), err: (x.msg || T("失败"))
+      }[x.status] || T("待上传");
+      return TH("<div class=\"upitem is-{0}\" data-uid=\"{1}\"><span class=\"u-name\" title=\"{2}\">{3}</span><span class=\"u-bar\"><i style=\"width:{4}%\"></i></span><span class=\"u-size\">{5}</span><span class=\"u-state\">{6}</span><button class=\"iconbtn\" data-rm=\"{7}\" aria-label=\"移除\" style=\"width:24px;height:24px;font-size:15px\">×</button></div>", x.status, x.uid, esc(x.f.name), esc(x.f.name), pct, fmtSize(x.f.size), esc(stateText), x.uid);
     }
 
     function renderUpList() {
@@ -2160,7 +1974,7 @@
       $('#btnDoUpload').disabled = !state.files.length || uploading;
       var n = state.files.length;
       var bad = state.files.filter(function (x) { return x.status === 'err' && !x.msg.match(/空文件/); }).length;
-      $('#upHint').textContent = n ? (n + ' 个文件' + (bad ? '，' + bad + ' 个上次失败可重试' : '')) : '支持批量拖入';
+      $('#upHint').textContent = n ? (TF("{0} 个文件{1}", n, bad ? TF("，{0} 个上次失败可重试", bad) : '')) : T("支持批量拖入");
       $$('[data-rm]', $('#upList')).forEach(function (b) {
         b.addEventListener('click', function () {
           if (uploading) return;
@@ -2180,8 +1994,8 @@
       if (bar) bar.style.width = pct + '%';
       var st = el.querySelector('.u-state');
       if (st) st.textContent = {
-        idle: '待上传', busy: '上传中 ' + pct + '%',
-        ok: '已入库', dup: '重复，已跳过', err: (x.msg || '失败')
+        idle: T("待上传"), busy: TF("上传中 {0}%", pct),
+        ok: T("已入库"), dup: T("重复，已跳过"), err: (x.msg || T("失败"))
       }[x.status] || '';
     }
 
@@ -2204,18 +2018,18 @@
         };
         xhr.onload = function () {
           if (xhr.status < 200 || xhr.status >= 300) {
-            return reject(new Error('服务器 ' + xhr.status));
+            return reject(new Error(TF("服务器 {0}", xhr.status)));
           }
           try {
             var j = JSON.parse(xhr.responseText);
             var r = (j.data && j.data.files && j.data.files[0]) || {};
             if (r.error) return reject(new Error(String(r.error).slice(0, 40)));
-            if (!r.id) return reject(new Error('返回异常'));
+            if (!r.id) return reject(new Error(T("返回异常")));
             resolve(r);
-          } catch (e) { reject(new Error('返回异常')); }
+          } catch (e) { reject(new Error(T("返回异常"))); }
         };
-        xhr.onerror = function () { reject(new Error('网络中断')); };
-        xhr.ontimeout = function () { reject(new Error('超时')); };
+        xhr.onerror = function () { reject(new Error(T("网络中断"))); };
+        xhr.ontimeout = function () { reject(new Error(T("超时"))); };
         xhr.send(fd);
       });
     }
@@ -2224,7 +2038,7 @@
       if (!state.files.length || uploading) return;
       uploading = true;
       var btn = $('#btnDoUpload');
-      btn.disabled = true; btn.textContent = '上传中…';
+      btn.disabled = true; btn.textContent = T("上传中…");
 
       var ok = 0, dup = 0, fail = 0;
       // 逐个上传：iOS 上并发多个大文件容易整批崩，且能逐条报告失败原因
@@ -2232,7 +2046,7 @@
         var x = state.files[i];
         if (x.status === 'ok' || x.status === 'dup') continue;
         if (!x.f.size) {  // 空文件不再发送，避免拖垮整批
-          x.status = 'err'; x.msg = '空文件，先到「文件」App 下载';
+          x.status = 'err'; x.msg = T("空文件，先到「文件」App 下载");
           fail++; setRow(x); continue;
         }
         x.status = 'busy'; x.pct = 0; setRow(x);
@@ -2245,19 +2059,19 @@
             x.docId = r.id;      // 留着做解析进度跟踪
           }
         } catch (e) {
-          x.status = 'err'; x.msg = e.message || '失败'; fail++;
+          x.status = 'err'; x.msg = e.message || T("失败"); fail++;
         }
         setRow(x);
       }
 
       uploading = false;
-      btn.textContent = '开始入库'; btn.disabled = false;
+      btn.textContent = T("开始入库"); btn.disabled = false;
 
       var parts = [];
-      if (ok) parts.push('已入库 ' + ok + ' 个');
-      if (dup) parts.push('跳过重复 ' + dup + ' 个');
-      if (fail) parts.push('失败 ' + fail + ' 个');
-      toast(parts.join('，') || '没有可上传的文件');
+      if (ok) parts.push(TF("已入库 {0} 个", ok));
+      if (dup) parts.push(TF("跳过重复 {0} 个", dup));
+      if (fail) parts.push(TF("失败 {0} 个", fail));
+      toast(parts.join('，') || T("没有可上传的文件"));
 
       // 已入库的 id 留着做解析进度跟踪
       var newIds = state.files.filter(function (x) { return x.status === 'ok' && x.docId; })
@@ -2309,10 +2123,8 @@
       var pct = total ? Math.round(done / total * 100) : 100;
       if (!left) {
         el.innerHTML = failed.length
-          ? '<span class="pb-text">' + done + ' 份就绪，' + failed.length +
-            ' 份解析失败</span><button class="pb-x" aria-label="关闭">×</button>'
-          : '<span class="pb-text">' + total + ' 份已就绪</span>' +
-            '<button class="pb-x" aria-label="关闭">×</button>';
+          ? TH("<span class=\"pb-text\">{0} 份就绪，{1} 份解析失败</span><button class=\"pb-x\" aria-label=\"关闭\">×</button>", done, failed.length)
+          : TH("<span class=\"pb-text\">{0} 份已就绪</span><button class=\"pb-x\" aria-label=\"关闭\">×</button>", total);
         el.classList.add('is-done');
         var x = el.querySelector('.pb-x');
         if (x) x.addEventListener('click', function () { el.hidden = true; });
@@ -2325,9 +2137,7 @@
       }
       // 超过 8 秒还没好，说明在排队（队列只有 2 线程），给个心理预期
       var waiting = Date.now() - started > 8000;
-      el.innerHTML = '<span class="pb-text">解析中 ' + done + '/' + total +
-        (waiting ? '（队列繁忙，稍候）' : '') + '</span>' +
-        '<span class="pb-track"><i style="width:' + pct + '%"></i></span>';
+      el.innerHTML = TH("<span class=\"pb-text\">解析中 {0}/{1}{2}</span><span class=\"pb-track\"><i style=\"width:{3}%\"></i></span>", done, total, waiting ? T("（队列繁忙，稍候）") : '', pct);
     }
 
     function poll() {
@@ -2342,7 +2152,7 @@
           if (i >= 0) pending.splice(i, 1);
           done++;
           if (it.status === 'failed') {
-            failed.push((it.title || it.id) + '：' + (it.error || '解析失败'));
+            failed.push((it.title || it.id) + '：' + (it.error || T("解析失败")));
           }
         });
         paint();
@@ -2363,7 +2173,7 @@
   function openDoc(id) {
     var sheet = $('#docSheet');
     sheet.hidden = false;
-    $('#docSheetBody').innerHTML = '<div class="detail"><p class="loadline">加载中…</p></div>';
+    $('#docSheetBody').innerHTML = TH("<div class=\"detail\"><p class=\"loadline\">加载中…</p></div>");
     api('/doc/' + id).then(renderDetail);
   }
   function closeDoc() { $('#docSheet').hidden = true; }
@@ -2375,22 +2185,15 @@
       var items = d.items || [];
       if (!items.length) { box.innerHTML = ''; return; }
       box.innerHTML =
-        '<p class="d-label" style="margin-top:18px">历史版本 ' + items.length +
-          ' 个<span class="d-ver-hint">最多保留 ' + d.keep + ' 个</span></p>' +
-        items.map(function (v) {
-          return '<div class="d-ver-row">' +
-            '<span class="dv-time">' + esc(fmtDate(v.created_at)) + '</span>' +
-            '<span class="dv-size">' + fmtSize(v.size) + ' · ' + (v.page_count || 0) + ' 页</span>' +
-            '<span class="dv-note">' + esc(v.note || '') + '</span>' +
-            '<button class="btn ghost sm" data-vres="' + esc(v.id) + '">回滚</button>' +
-            '</div>';
-        }).join('');
+        TH("<p class=\"d-label\" style=\"margin-top:18px\">历史版本 {0} 个<span class=\"d-ver-hint\">最多保留 {1} 个</span></p>{2}", items.length, d.keep, items.map(function (v) {
+          return TH("<div class=\"d-ver-row\"><span class=\"dv-time\">{0}</span><span class=\"dv-size\">{1} · {2} 页</span><span class=\"dv-note\">{3}</span><button class=\"btn ghost sm\" data-vres=\"{4}\">回滚</button></div>", esc(fmtDate(v.created_at)), fmtSize(v.size), v.page_count || 0, esc(v.note || ''), esc(v.id));
+        }).join(''));
       $$('[data-vres]', box).forEach(function (b) {
         b.addEventListener('click', function () {
-          if (!confirm('回滚到这个版本？\n当前内容会先自动归档，回滚后需要重新解析。')) return;
+          if (!confirm(T("回滚到这个版本？\n当前内容会先自动归档，回滚后需要重新解析。"))) return;
           post('/doc/' + docId + '/versions/' + b.getAttribute('data-vres') + '/restore', {})
             .then(function () {
-              toast('已回滚，正在重新解析');
+              toast(T("已回滚，正在重新解析"));
               closeDoc();
               setTimeout(function () { loadFacets(); refresh(); }, 1500);
             }).catch(function (e) { toast(e.message); });
@@ -2404,15 +2207,15 @@
   function replaceDoc(docId, file) {
     var fd = new FormData();
     fd.append('files', file);
-    toast('正在替换…');
+    toast(T("正在替换…"));
     fetch(PREFIX + '/api/doc/' + docId + '/replace', {
       method: 'POST', body: fd, credentials: 'same-origin'
     }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j.code !== 0) throw new Error(j.msg || '替换失败');
-      toast('已替换，旧版已归档');
+      if (j.code !== 0) throw new Error(j.msg || T("替换失败"));
+      toast(T("已替换，旧版已归档"));
       closeDoc();
       setTimeout(function () { loadFacets(); refresh(); }, 1500);
-    }).catch(function (e) { toast(e.message || '替换失败'); });
+    }).catch(function (e) { toast(e.message || T("替换失败")); });
   }
 
   function renderDetail(d) {
@@ -2422,21 +2225,19 @@
       : '<span class="doc-glyph">' + esc(kindLabel(d.kind)) + '</span>';
 
     var facts = [];
-    if (d.page_count) facts.push(d.page_count + ' 页');
+    if (d.page_count) facts.push(TF("{0} 页", d.page_count));
     facts.push(fmtSize(d.size));
-    if (d.char_count) facts.push(d.char_count.toLocaleString() + ' 字');
+    if (d.char_count) facts.push(TF("{0} 字", d.char_count.toLocaleString()));
     facts.push(fmtDate(d.created_at));
-    if (d.status !== 'ready') facts.push(d.status === 'failed' ? '解析失败' : '解析中…');
+    if (d.status !== 'ready') facts.push(d.status === 'failed' ? T("解析失败") : T("解析中…"));
 
     var preview = '';
     if (d.blocks && d.blocks.length) {
       var txt = d.blocks.filter(function (b) { return b.text; }).slice(0, 30)
         .map(function (b) { return b.text; }).join('\n');
-      preview = '<div class="d-text"><p class="d-label">内容预览</p><div class="d-preview">' +
-        esc(txt.slice(0, 900)) + '</div></div>';
+      preview = TH("<div class=\"d-text\"><p class=\"d-label\">内容预览</p><div class=\"d-preview\">{0}</div></div>", esc(txt.slice(0, 900)));
     } else if (d.status === 'failed') {
-      preview = '<div class="d-text"><p class="d-label">解析失败</p><div class="d-preview d-err">' +
-        esc(d.error || '未知错误') + '</div></div>';
+      preview = TH("<div class=\"d-text\"><p class=\"d-label\">解析失败</p><div class=\"d-preview d-err\">{0}</div></div>", esc(d.error || T("未知错误")));
     }
 
     var sibs = (d.siblings || []).map(function (s, i) {
@@ -2449,7 +2250,7 @@
     // 原来这里是一个 input，随便敲什么名字都能存进 docs.family。
     // 专题实体化之后那么干会造出孤儿（文档的 family 叫 X，但没有专题叫 X），
     // 在专题页与侧栏都看不到。下拉从源头上就选不到不存在的专题。
-    var famOpts = ['<option value="">未归类</option>'];
+    var famOpts = [TH("<option value=\"\">未归类</option>")];
     var curFid = d.family_id || '';
     var famList = (state.topicList && state.topicList.length)
       ? state.topicList
@@ -2464,53 +2265,11 @@
     // 老数据兜底：文档有 family 名字但查不到对应实体（回填前的过渡态），
     // 先把它显示出来、标成「待整理」，不让用户以为它被凭空改了
     if (!matched && d.family) {
-      famOpts.splice(1, 0, '<option value="" selected>' + esc(d.family) +
-        '（待整理）</option>');
+      famOpts.splice(1, 0, TH("<option value=\"\" selected>{0}（待整理）</option>", esc(d.family)));
     }
-    var famSelect = '<div class="d-field"><label>专题</label>' +
-      '<select id="d_family">' + famOpts.join('') + '</select></div>';
+    var famSelect = TH("<div class=\"d-field\"><label>专题</label><select id=\"d_family\">{0}</select></div>", famOpts.join(''));
 
-    var html = '<div class="sheet-head"><h2>文档详情</h2>' +
-      '<button class="iconbtn" data-docclose="1" aria-label="关闭">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
-      '<div class="detail">' +
-      '<div class="d-head"><div class="d-cover">' + cover + '</div>' +
-      '<div class="d-titlewrap"><div class="d-title">' + esc(dt(d)) + '</div>' +
-      '<div class="d-facts">' + facts.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('') + '</div>' +
-      '<div class="d-actions">' +
-      '<a class="icon-btn primary" href="' + PREFIX + '/r/' + d.id + readerQuery(d.id) + '" title="阅读 / Read" aria-label="阅读">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-read"/></svg></a>' +
-      '<a class="icon-btn" href="' + PREFIX + '/api/doc/' + d.id + '/download" title="下载 / Download" aria-label="下载">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg></a>' +
-      '<button class="icon-btn" data-addcoll="' + d.id + '" title="收藏 / Save" aria-label="收藏">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-bookmark"/></svg></button>' +
-      '<button class="icon-btn" data-share="' + d.id + '" title="分享 / Share" aria-label="分享">' +
-      '<svg width="18" height="18" aria-hidden="true"><use href="#i-share"/></svg></button>' +
-      '</div></div></div>' +
-      preview +
-      '<details class="d-more"><summary>更多信息与设置</summary>' +
-      '<div class="d-grid">' +
-      field('标题', 'title', d.title) +
-      field('批次', 'batch', d.batch) +
-      field('编号', 'doc_no', d.doc_no) +
-      field('年份', 'year', d.year) +
-      field('发布方', 'publisher', d.publisher) +
-      '</div>' +
-      famSelect +
-      '<div class="d-field"><label>标签（逗号分隔）</label>' +
-      '<input id="dTags" value="' + esc((d.tags || []).join(', ')) + '"></div>' +
-      (sibs ? '<p class="d-label" style="margin-top:18px">同专题 ' + (d.siblings.length + 1) + ' 份</p>' + sibs : '') +
-      '<div class="d-ver" id="dVer"></div>' +
-      '<div class="d-more-actions">' +
-      '<button class="btn primary sm" id="dSave">保存</button>' +
-      '<button class="icon-btn" id="dReplace" title="替换文件（保留阅读进度与分享）" aria-label="替换文件">' +
-      '<svg width="17" height="17" aria-hidden="true"><use href="#i-upload"/></svg></button>' +
-      '<input type="file" id="dReplaceFile" hidden>' +
-      '<button class="icon-btn" id="dReparse" title="重新解析 / Reparse" aria-label="重新解析">' +
-      '<svg width="17" height="17" aria-hidden="true"><use href="#i-refresh"/></svg></button>' +
-      '<button class="icon-btn danger" id="dDelete" title="删除 / Delete" aria-label="删除">' +
-      '<svg width="17" height="17" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
-      '</div></details></div>';
+    var html = TH("<div class=\"sheet-head\"><h2>文档详情</h2><button class=\"iconbtn\" data-docclose=\"1\" aria-label=\"关闭\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-x\"/></svg></button></div><div class=\"detail\"><div class=\"d-head\"><div class=\"d-cover\">{0}</div><div class=\"d-titlewrap\"><div class=\"d-title\">{1}</div><div class=\"d-facts\">{2}</div><div class=\"d-actions\"><a class=\"icon-btn primary\" href=\"{3}/r/{4}{5}\" title=\"阅读 / Read\" aria-label=\"阅读\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-read\"/></svg></a><a class=\"icon-btn\" href=\"{6}/api/doc/{7}/download\" title=\"下载 / Download\" aria-label=\"下载\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-download\"/></svg></a><button class=\"icon-btn\" data-addcoll=\"{8}\" title=\"收藏 / Save\" aria-label=\"收藏\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-bookmark\"/></svg></button><button class=\"icon-btn\" data-share=\"{9}\" title=\"分享 / Share\" aria-label=\"分享\"><svg width=\"18\" height=\"18\" aria-hidden=\"true\"><use href=\"#i-share\"/></svg></button></div></div></div>{10}<details class=\"d-more\"><summary>更多信息与设置</summary><div class=\"d-grid\">{11}{12}{13}{14}{15}</div>{16}<div class=\"d-field\"><label>标签（逗号分隔）</label><input id=\"dTags\" value=\"{17}\"></div>{18}<div class=\"d-ver\" id=\"dVer\"></div><div class=\"d-more-actions\"><button class=\"btn primary sm\" id=\"dSave\">保存</button><button class=\"icon-btn\" id=\"dReplace\" title=\"替换文件（保留阅读进度与分享）\" aria-label=\"替换文件\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\"><use href=\"#i-upload\"/></svg></button><input type=\"file\" id=\"dReplaceFile\" hidden><button class=\"icon-btn\" id=\"dReparse\" title=\"重新解析 / Reparse\" aria-label=\"重新解析\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\"><use href=\"#i-refresh\"/></svg></button><button class=\"icon-btn danger\" id=\"dDelete\" title=\"删除 / Delete\" aria-label=\"删除\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\"><use href=\"#i-trash\"/></svg></button></div></details></div>", cover, esc(dt(d)), facts.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join(''), PREFIX, d.id, readerQuery(d.id), PREFIX, d.id, d.id, d.id, preview, field(T("标题"), 'title', d.title), field(T("批次"), 'batch', d.batch), field(T("编号"), 'doc_no', d.doc_no), field(T("年份"), 'year', d.year), field(T("发布方"), 'publisher', d.publisher), famSelect, esc((d.tags || []).join(', ')), sibs ? TH("<p class=\"d-label\" style=\"margin-top:18px\">同专题 {0}{1} 份</p>{2}", d.siblings.length, 1, sibs) : '');
 
     $('#docSheetBody').innerHTML = html;
     $('#docSheetBody').scrollTop = 0;
@@ -2527,23 +2286,23 @@
       if (famEl) payload.family_id = famEl.value;
       payload.tags = $('#dTags').value;
       post('/doc/' + d.id + '/update', payload).then(function () {
-        toast('已保存'); loadFacets(); closeDoc(); refresh();
+        toast(T("已保存")); loadFacets(); closeDoc(); refresh();
       });
     });
     $('#dReplace').addEventListener('click', function () { $('#dReplaceFile').click(); });
     $('#dReplaceFile').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
       if (!f) return;
-      if (!confirm('用《' + f.name + '》替换当前内容？\n当前版本会自动归档，可随时回滚。')) return;
+      if (!confirm(TF("用《{0}》替换当前内容？\n当前版本会自动归档，可随时回滚。", f.name))) return;
       replaceDoc(d.id, f);
     });
     $('#dReparse').addEventListener('click', function () {
-      post('/doc/' + d.id + '/reparse', {}).then(function () { toast('已重新排队解析'); });
+      post('/doc/' + d.id + '/reparse', {}).then(function () { toast(T("已重新排队解析")); });
     });
     $('#dDelete').addEventListener('click', function () {
-      if (!confirm('将《' + d.title + '》移入回收站？\n30 天内可在「系统管理 · 回收站」恢复。')) return;
+      if (!confirm(TF("将《{0}》移入回收站？\n30 天内可在「系统管理 · 回收站」恢复。", d.title))) return;
       del('/doc/' + d.id).then(function () {
-        toast('已移入回收站'); closeDoc(); loadFacets(); refresh();
+        toast(T("已移入回收站")); closeDoc(); loadFacets(); refresh();
       });
     });
     var addBtn = $('[data-addcoll]');
@@ -2557,27 +2316,7 @@
     var wrap = document.createElement('div');
     wrap.className = 'share-modal';
     wrap.innerHTML =
-      '<div class="share-box">' +
-      '<div class="share-box-head"><h3>分享「' + esc(dt(d)) + '」</h3>' +
-      '<button class="iconbtn" data-shareclose="1" aria-label="关闭">×</button></div>' +
-      '<div class="share-form">' +
-      '<label>有效期<select id="shDays">' +
-      '<option value="0">永久有效</option>' +
-      '<option value="1">1 天</option>' +
-      '<option value="7" selected>7 天</option>' +
-      '<option value="30">30 天</option>' +
-      '</select></label>' +
-      '<label>提取密码<input id="shPw" placeholder="留空则无需密码" autocomplete="new-password"></label>' +
-      '<label>下载次数上限<input id="shMax" type="number" min="0" placeholder="0 = 不限" value="0"></label>' +
-      '<label>备注<input id="shNote" placeholder="可选，如「给张三的课件」"></label>' +
-      '</div>' +
-      '<div class="share-actions">' +
-      '<button class="btn primary sm" id="shCreate">生成链接</button>' +
-      '<button class="btn ghost sm" id="shClose2">关闭</button>' +
-      '</div>' +
-      '<div class="share-result" id="shResult"></div>' +
-      '<div class="share-existing" id="shExisting"></div>' +
-      '</div>';
+      TH("<div class=\"share-box\"><div class=\"share-box-head\"><h3>分享「{0}」</h3><button class=\"iconbtn\" data-shareclose=\"1\" aria-label=\"关闭\">×</button></div><div class=\"share-form\"><label>有效期<select id=\"shDays\"><option value=\"0\">永久有效</option><option value=\"1\">1 天</option><option value=\"7\" selected>7 天</option><option value=\"30\">30 天</option></select></label><label>提取密码<input id=\"shPw\" placeholder=\"留空则无需密码\" autocomplete=\"new-password\"></label><label>下载次数上限<input id=\"shMax\" type=\"number\" min=\"0\" placeholder=\"0 = 不限\" value=\"0\"></label><label>备注<input id=\"shNote\" placeholder=\"可选，如「给张三的课件」\"></label></div><div class=\"share-actions\"><button class=\"btn primary sm\" id=\"shCreate\">生成链接</button><button class=\"btn ghost sm\" id=\"shClose2\">关闭</button></div><div class=\"share-result\" id=\"shResult\"></div><div class=\"share-existing\" id=\"shExisting\"></div></div>", esc(dt(d)));
     document.body.appendChild(wrap);
 
     function close() {
@@ -2593,45 +2332,40 @@
 
     $('#shCreate').addEventListener('click', function () {
       var btn = this;
-      btn.disabled = true; btn.textContent = '生成中…';
+      btn.disabled = true; btn.textContent = T("生成中…");
       post('/doc/' + d.id + '/share', {
         days: parseInt($('#shDays').value, 10) || 0,
         password: $('#shPw').value.trim(),
         max_downloads: parseInt($('#shMax').value, 10) || 0,
         note: $('#shNote').value.trim(),
       }).then(function (r) {
-        btn.disabled = false; btn.textContent = '生成链接';
+        btn.disabled = false; btn.textContent = T("生成链接");
         showShareLink(r, $('#shPw').value.trim());
         loadExistingShares(d.id);
-        toast('分享链接已生成');
+        toast(T("分享链接已生成"));
       }).catch(function (e) {
-        btn.disabled = false; btn.textContent = '生成链接';
-        toast('生成失败：' + e.message);
+        btn.disabled = false; btn.textContent = T("生成链接");
+        toast(TF("生成失败：{0}", e.message));
       });
     });
 
     function showShareLink(r, pw) {
       var url = location.origin + PREFIX + '/s/' + r.token;
       var extra = [];
-      if (pw) extra.push('密码：' + pw);
-      if (r.expires_at) extra.push('有效期至 ' + r.expires_at.slice(0, 10));
-      else extra.push('永久有效');
+      if (pw) extra.push(TF("密码：{0}", pw));
+      if (r.expires_at) extra.push(TF("有效期至 {0}", r.expires_at.slice(0, 10)));
+      else extra.push(T("永久有效"));
       $('#shResult').innerHTML =
-        '<div class="share-linkbox">' +
-        '<p class="d-label">分享链接</p>' +
-        '<div class="share-linkrow"><input id="shUrl" readonly value="' + esc(url) + '">' +
-        '<button class="btn primary sm" id="shCopy">复制</button></div>' +
-        (extra.length ? '<p class="share-extra">' + esc(extra.join(' · ')) + '</p>' : '') +
-        '</div>';
+        TH("<div class=\"share-linkbox\"><p class=\"d-label\">分享链接</p><div class=\"share-linkrow\"><input id=\"shUrl\" readonly value=\"{0}\"><button class=\"btn primary sm\" id=\"shCopy\">复制</button></div>{1}</div>", esc(url), extra.length ? '<p class="share-extra">' + esc(extra.join(' · ')) + '</p>' : '');
       $('#shCopy').addEventListener('click', function () {
         var inp = $('#shUrl');
         inp.select(); inp.setSelectionRange(0, 99999);
         var ok = false;
         try { ok = document.execCommand('copy'); } catch (e) {}
         if (!ok && navigator.clipboard) {
-          navigator.clipboard.writeText(url).then(function () { toast('已复制'); });
+          navigator.clipboard.writeText(url).then(function () { toast(T("已复制")); });
         } else {
-          toast(ok ? '已复制' : '请手动复制');
+          toast(ok ? T("已复制") : T("请手动复制"));
         }
       });
     }
@@ -2644,35 +2378,25 @@
           return;
         }
         $('#shExisting').innerHTML =
-          '<p class="d-label" style="margin-top:16px">已生成的分享</p>' +
-          items.map(function (x) {
-            var state = x.expired ? '已过期'
-              : (x.max_downloads && x.downloads >= x.max_downloads ? '次数用完' : '有效');
-            var exp = x.permanent ? '永久' : (x.expires_at || '').slice(0, 10);
-            return '<div class="share-item' + (x.expired ? ' dead' : '') + '">' +
-              '<span class="si-token">' + esc(x.token) + '</span>' +
-              '<span class="si-meta">' + esc(exp) + (x.has_password ? ' · 密码' : '') +
-              ' · ' + x.downloads + '/' + (x.max_downloads || '∞') +
-              ' · ' + state + '</span>' +
-              '<button class="icon-btn sm" data-sharecopy="' + esc(x.token) + '" title="复制链接 / Copy">' +
-              '<svg width="15" height="15" aria-hidden="true"><use href="#i-share"/></svg></button>' +
-              '<button class="icon-btn sm danger" data-sharerevoke="' + x.id + '" title="撤销 / Revoke">' +
-              '<svg width="15" height="15" aria-hidden="true"><use href="#i-trash"/></svg></button>' +
-              '</div>';
-          }).join('');
+          TH("<p class=\"d-label\" style=\"margin-top:16px\">已生成的分享</p>{0}", items.map(function (x) {
+            var state = x.expired ? T("已过期")
+              : (x.max_downloads && x.downloads >= x.max_downloads ? T("次数用完") : T("有效"));
+            var exp = x.permanent ? T("永久") : (x.expires_at || '').slice(0, 10);
+            return TH("<div class=\"share-item{0}\"><span class=\"si-token\">{1}</span><span class=\"si-meta\">{2}{3} · {4}/{5} · {6}</span><button class=\"icon-btn sm\" data-sharecopy=\"{7}\" title=\"复制链接 / Copy\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-share\"/></svg></button><button class=\"icon-btn sm danger\" data-sharerevoke=\"{8}\" title=\"撤销 / Revoke\"><svg width=\"15\" height=\"15\" aria-hidden=\"true\"><use href=\"#i-trash\"/></svg></button></div>", x.expired ? ' dead' : '', esc(x.token), esc(exp), x.has_password ? T(" · 密码") : '', x.downloads, x.max_downloads || '∞', state, esc(x.token), x.id);
+          }).join(''));
         $$('[data-sharecopy]', $('#shExisting')).forEach(function (b) {
           b.addEventListener('click', function () {
             var t = b.getAttribute('data-sharecopy');
             var u = location.origin + PREFIX + '/s/' + t;
             try { navigator.clipboard.writeText(u); } catch (e) {}
-            toast('已复制链接');
+            toast(T("已复制链接"));
           });
         });
         $$('[data-sharerevoke]', $('#shExisting')).forEach(function (b) {
           b.addEventListener('click', function () {
-            if (!confirm('撤销这个分享链接？')) return;
+            if (!confirm(T("撤销这个分享链接？"))) return;
             del('/shares/' + b.getAttribute('data-sharerevoke')).then(function () {
-              toast('已撤销');
+              toast(T("已撤销"));
               loadExistingShares(docId);
             });
           });
@@ -2704,26 +2428,13 @@
     var wrap = document.createElement('div');
     wrap.className = 'coll-modal';
     wrap.innerHTML =
-      '<div class="coll-box">' +
-        '<div class="coll-head"><h3>收藏到合集</h3>' +
-        '<button class="iconbtn" data-collclose="1" aria-label="关闭">' +
-        '<svg width="17" height="17" aria-hidden="true"><use href="#i-x"/></svg></button></div>' +
-        '<p class="coll-sub">可多选；已在的合集已勾上，取消勾选即移出</p>' +
-        '<div class="coll-list" id="collList"></div>' +
-        '<div class="coll-new">' +
-          '<input id="collNewName" placeholder="新建合集…" maxlength="40">' +
-          '<button id="collNewBtn" disabled>创建</button>' +
-        '</div>' +
-        '<div class="d-more-actions" style="margin-top:14px">' +
-          '<button class="btn primary sm" id="collSave" style="flex:1">保存</button>' +
-        '</div>' +
-      '</div>';
+      TH("<div class=\"coll-box\"><div class=\"coll-head\"><h3>收藏到合集</h3><button class=\"iconbtn\" data-collclose=\"1\" aria-label=\"关闭\"><svg width=\"17\" height=\"17\" aria-hidden=\"true\"><use href=\"#i-x\"/></svg></button></div><p class=\"coll-sub\">可多选；已在的合集已勾上，取消勾选即移出</p><div class=\"coll-list\" id=\"collList\"></div><div class=\"coll-new\"><input id=\"collNewName\" placeholder=\"新建合集…\" maxlength=\"40\"><button id=\"collNewBtn\" disabled>创建</button></div><div class=\"d-more-actions\" style=\"margin-top:14px\"><button class=\"btn primary sm\" id=\"collSave\" style=\"flex:1\">保存</button></div></div>");
     document.body.appendChild(wrap);
 
     function renderList() {
       var box = $('#collList', wrap);
       if (!state.collections.length) {
-        box.innerHTML = '<p class="coll-empty">还没有合集，在下面新建一个吧</p>';
+        box.innerHTML = TH("<p class=\"coll-empty\">还没有合集，在下面新建一个吧</p>");
         return;
       }
       box.innerHTML = state.collections.map(function (c) {
@@ -2768,7 +2479,7 @@
           inp.value = '';
           renderList();
         });
-      }).catch(function (e) { toast('创建失败：' + e.message); })
+      }).catch(function (e) { toast(TF("创建失败：{0}", e.message)); })
         .then(function () { newBtn.disabled = !inp.value.trim(); });
     });
 
@@ -2787,11 +2498,11 @@
       });
       if (!jobs.length) { close(); return; }
       Promise.all(jobs).then(function () {
-        toast('已保存');
+        toast(T("已保存"));
         close();
         loadCollections();
       }).catch(function (e) {
-        toast('保存失败：' + e.message);
+        toast(TF("保存失败：{0}", e.message));
         btn.disabled = false;
       });
     });
@@ -2835,15 +2546,69 @@
   // —— 也就是侧栏的「查找专题」，用户一进首页就发现框里有自己的账号名。
   // autocomplete="new-password" 也挡不住（实测），只能让字段首屏不存在。
   var ACCT_PW_HTML =
-    '<h3 class="acct-h3">修改密码</h3>' +
-    '<label class="acct-field"><span>当前密码</span>' +
-      '<input type="password" id="acctOld" autocomplete="current-password" placeholder="当前密码"></label>' +
-    '<label class="acct-field"><span>新密码</span>' +
-      '<input type="password" id="acctNew" autocomplete="new-password" placeholder="至少 6 位"></label>' +
-    '<label class="acct-field"><span>确认新密码</span>' +
-      '<input type="password" id="acctNew2" autocomplete="new-password" placeholder="再输入一次"></label>' +
-    '<p class="acct-err" id="acctErr"></p>' +
-    '<button class="btn primary" id="btnPwSave">保存新密码</button>';
+    TH("<h3 class=\"acct-h3\">修改密码</h3><label class=\"acct-field\"><span>当前密码</span><input type=\"password\" id=\"acctOld\" autocomplete=\"current-password\" placeholder=\"当前密码\"></label><label class=\"acct-field\"><span>新密码</span><input type=\"password\" id=\"acctNew\" autocomplete=\"new-password\" placeholder=\"至少 6 位\"></label><label class=\"acct-field\"><span>确认新密码</span><input type=\"password\" id=\"acctNew2\" autocomplete=\"new-password\" placeholder=\"再输入一次\"></label><p class=\"acct-err\" id=\"acctErr\"></p><button class=\"btn primary\" id=\"btnPwSave\">保存新密码</button>");
+
+  // 界面语言与时区：用户没选过就跟随浏览器（空串 = 跟随）
+  var ACCT_PREF_HTML =
+    TH("<h3 class=\"acct-h3\">界面语言与时区</h3><label class=\"acct-field\"><span>界面语言</span><select id=\"acctLang\"></select></label><label class=\"acct-field\"><span>时区</span><select id=\"acctTz\"></select></label><p class=\"acct-err\" id=\"acctPrefErr\"></p><button class=\"btn primary\" id=\"btnPrefSave\">保存</button>");
+
+  function tzList() {
+    var list = [];
+    try {
+      if (Intl.supportedValuesOf) list = Intl.supportedValuesOf('timeZone') || [];
+    } catch (e) { list = []; }
+    if (!list.length) {
+      list = ['Asia/Shanghai', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Singapore',
+        'Asia/Hong_Kong', 'Asia/Taipei', 'Europe/Moscow', 'Europe/London',
+        'Europe/Paris', 'Europe/Berlin', 'America/New_York', 'America/Chicago',
+        'America/Denver', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
+    }
+    return list;
+  }
+
+  function tzOffset(name) {
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: name, timeZoneName: 'shortOffset'
+      }).formatToParts(new Date());
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].type === 'timeZoneName') return parts[i].value;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function initPrefControls(u) {
+    var langSel = $('#acctLang');
+    var tzSel = $('#acctTz');
+    var errBox = $('#acctPrefErr');
+
+    // 语言：第一项是「跟随浏览器」
+    langSel.appendChild(new Option(T("跟随浏览器"), ""));
+    (window.I18N_LANGS || []).forEach(function (x) {
+      langSel.appendChild(new Option(x[1], x[0]));
+    });
+    langSel.value = u.lang || '';
+
+    // 时区：第一项是「跟随浏览器」
+    tzSel.appendChild(new Option(T("跟随浏览器") + (window.APP_TZ ? '（' + window.APP_TZ + '）' : ''), ""));
+    tzList().forEach(function (name) {
+      var off = tzOffset(name);
+      tzSel.appendChild(new Option(off ? name + '  ' + off : name, name));
+    });
+    if (u.tz) tzSel.appendChild(new Option(u.tz, u.tz));
+    tzSel.value = u.tz || '';
+
+    $('#btnPrefSave').addEventListener('click', function () {
+      errBox.textContent = '';
+      post('/me/prefs', { lang: langSel.value, tz: tzSel.value }).then(function () {
+        // 语言是服务端渲染的，改完要重载才生效
+        location.reload();
+      }).catch(function (e) {
+        errBox.textContent = e.message || T("保存失败");
+      });
+    });
+  }
 
   // 账号设置已经搬到 /me/account 页面（renderMeAccount 用上面的 ACCT_PW_HTML）。
   // 这里不再有抽屉 —— 抽屉的问题是要点开才知道里面有什么，
@@ -2923,7 +2688,7 @@
       state.topicId = '';
       topicMonth = '';
       history.replaceState(null, '', PREFIX + '/');
-      document.title = '全文档 · 课件与文档库';
+      document.title = T("全文档 · 课件与文档库");
       showTopics();
     });
     var btnTEdit = $('#btnTopicEdit');
@@ -2960,7 +2725,7 @@
       var d = e.target.closest('[data-coll-del]');
       if (d) {
         e.stopPropagation();
-        if (!confirm('删除该合集？（不会删除文档）')) return;
+        if (!confirm(T("删除该合集？（不会删除文档）"))) return;
         del('/collections/' + d.getAttribute('data-coll-del')).then(function () { loadCollections(); });
         return;
       }
@@ -2972,12 +2737,12 @@
       }
     });
     $('#btnNewColl').addEventListener('click', function () {
-      askText({ title: '新建合集', label: '合集名称', ok: '创建',
-        placeholder: '如：2026 年课件', required: '请输入合集名称' })
+      askText({ title: T("新建合集"), label: T("合集名称"), ok: T("创建"),
+        placeholder: T("如：2026 年课件"), required: T("请输入合集名称") })
         .then(function (name) {
           if (!name) return;
           post('/collections', { name: name }).then(function () {
-            loadCollections(); toast('合集已创建');
+            loadCollections(); toast(T("合集已创建"));
           });
         });
     });
@@ -3028,7 +2793,7 @@
       var btn = $('#fpApply');
       if (!btn) return;
       var m = /^(\d+)/.exec(($('#listMeta') || {}).textContent || '');
-      btn.textContent = m ? ('查看 ' + m[1] + ' 份') : '查看结果';
+      btn.textContent = m ? (TF("查看 {0} 份", m[1])) : T("查看结果");
     }
     var btnFilter = $('#btnFilter');
     if (btnFilter) btnFilter.addEventListener('click', function (e) {
@@ -3101,7 +2866,7 @@
       var on = !document.body.classList.contains('pick-mode');
       document.body.classList.toggle('pick-mode', on);
       this.classList.toggle('primary', on);
-      this.title = on ? '完成 / Done' : '批量选择 / Select';
+      this.title = on ? T("完成 / Done") : T("批量选择 / Select");
       if (!on) { state.selected = {}; syncSelection(); }
     });
     $('#filters').addEventListener('click', function (e) {

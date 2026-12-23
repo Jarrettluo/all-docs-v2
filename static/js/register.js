@@ -12,8 +12,8 @@
   var sub = document.getElementById('regSub');
 
   function fail(msg) {
-    err.textContent = msg || '注册失败';
-    btn.disabled = false; btn.textContent = '注册并登录';
+    err.textContent = msg || T("注册失败");
+    btn.disabled = false; btn.textContent = T("注册并登录");
   }
 
   // 先问服务端开没开注册；首装（无任何用户）时也放行，用来创建管理员
@@ -28,8 +28,8 @@
       if (d.needs_bootstrap) {
         // 首次部署：账户性质提示保留在标题里就够了，
         // 页面上不再堆说明文字（佳瑞要求去掉这类引导语）
-        sub.textContent = '创建第一个账号';
-        document.title = '注册 · 全文档';
+        sub.textContent = T("创建第一个账号");
+        document.title = T("注册 · 全文档");
       }
       form.hidden = false;
     })
@@ -39,14 +39,14 @@
     e.preventDefault();
     var u = (username.value || '').trim();
     if (!u || !pw.value) return;
-    if (pw.value !== pw2.value) { fail('两次输入的密码不一致'); return; }
-    if (pw.value.length < 6) { fail('密码至少 6 位'); return; }
+    if (pw.value !== pw2.value) { fail(T("两次输入的密码不一致")); return; }
+    if (pw.value.length < 6) { fail(T("密码至少 6 位")); return; }
     // 账号只接受手机号或邮箱，前端先挡一道，省一次往返
     var isPhone = /^1[3-9]\d{9}$/.test(u);
     var isEmail = /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(u);
-    if (!isPhone && !isEmail) { fail('账号请填手机号或邮箱'); return; }
+    if (!isPhone && !isEmail) { fail(T("账号请填手机号或邮箱")); return; }
 
-    btn.disabled = true; btn.textContent = '注册中…';
+    btn.disabled = true; btn.textContent = T("注册中…");
     err.textContent = '';
 
     fetch(PREFIX + '/api/register', {
@@ -64,8 +64,8 @@
           location.replace(PREFIX + '/');
           return;
         }
-        fail(x.j.msg || '注册失败');
+        fail(x.j.msg || T("注册失败"));
       })
-      .catch(function () { fail('网络异常，请重试'); });
+      .catch(function () { fail(T("网络异常，请重试")); });
   });
 })();

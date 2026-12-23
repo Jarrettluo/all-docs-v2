@@ -37,7 +37,7 @@ import os
 import re
 from typing import Any
 
-from . import auth, db
+from . import auth, db, i18n
 
 # 权限项：顺序即前端展示顺序
 ALL_PERMS: tuple[str, ...] = ("view", "download", "upload", "share", "delete", "manage")
@@ -141,13 +141,16 @@ def public_view(row: dict) -> dict:
         "nickname": nick,
         "display": nick or row.get("username"),
         "role": row.get("role") or DEFAULT_ROLE,
-        "role_label": ROLE_LABEL.get(row.get("role") or DEFAULT_ROLE, "普通用户"),
+        "role_label": i18n.tr(ROLE_LABEL.get(row.get("role") or DEFAULT_ROLE, "普通用户")),
         "perms": perms,
         "own_perms": _norm_perms(row.get("perms")),
         "enabled": bool(row.get("enabled", 1)),
         "note": row.get("note") or "",
         "created_at": row.get("created_at") or "",
         "last_login": row.get("last_login") or "",
+        # 界面偏好：空 = 跟随浏览器
+        "lang": row.get("lang") or "",
+        "tz": row.get("tz") or "",
     }
 
 
@@ -260,6 +263,28 @@ def update(user_id: str, payload: dict) -> dict:
     if "note" in payload:
         sets.append("note=?")
         args.append(str(payload.get("note") or "")[:200])
+
+    # 界面偏好：语言与时区。空串 = 跟随请求（浏览器 Accept-Language / 时区）
+    if "lang" in payload:
+        from . import i18n as _i18n
+        raw = str(payload.get("lang") or "").strip()
+        if raw:
+            code = _i18n.normalize_lang(raw)
+            if not code:
+                raise UserError("不支持的语言")
+            sets.append("lang=?")
+            args.append(code)
+        else:
+            sets.append("lang=?")
+            args.append("")
+
+    if "tz" in payload:
+        from . import timeutil as _tu
+        raw = str(payload.get("tz") or "").strip()
+        if raw and not _tu.valid_tz(raw):
+            raise UserError("不支持的时区")
+        sets.append("tz=?")
+        args.append(raw)
 
     if payload.get("password"):
         pw = str(payload["password"])

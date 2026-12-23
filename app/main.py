@@ -18,8 +18,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (agent, audit, auth, db, families, parse as parser, ratelimit,
+from . import (agent, audit, auth, db, families, i18n, parse as parser, ratelimit,
                search as searcher, service, share, store, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -122,7 +123,7 @@ def _require(request: Request, perm: str) -> dict:
     if not row:
         raise HTTPException(401, "未登录")
     if not users.has_perm(row, perm):
-        raise HTTPException(403, f"需要「{users.PERM_LABEL.get(perm, perm)}」权限")
+        raise HTTPException(403, i18n.tr("需要「{perm}」权限").replace("{perm}", i18n.tr(users.PERM_LABEL.get(perm, perm))))
     return row
 
 
@@ -196,18 +197,33 @@ def _required_perm(method: str, path: str) -> str | None:
 async def auth_and_headers(request: Request, call_next):
     path = request.url.path
 
+    # ---- 界面语言与时区 ----
+    # 优先级：登录用户自己的设置 → 请求头 → 默认。
+    # 必须在任何会产出文案的代码之前定下来（包括下面的 401/429/403）。
+    try:
+        _row = _current_user(request)
+        _lang = i18n.resolve_lang(request.headers.get("accept-language", ""),
+                                  (_row or {}).get("lang", ""),
+                                  request.cookies.get(i18n.COOKIE_NAME, ""))
+        i18n.set_lang(_lang)
+        _tz = (_row or {}).get("tz", "") or (request.headers.get("x-timezone", "") or "")
+        timeutil.set_request_tz(_tz)
+    except Exception:
+        i18n.set_lang(i18n.DEFAULT_LANG)
+        timeutil.set_request_tz(None)
+
     # ---- 限流 ----
     # 放在认证之前：未登录的洪水同样要挡，否则打满进程就没法登录了。
     allowed, _left, wait = ratelimit.check(request)
     if not allowed:
         return JSONResponse(
-            {"code": 429, "msg": f"请求太频繁，请 {wait} 秒后再试", "data": None},
+            {"code": 429, "msg": i18n.tr("请求太频繁，请 {wait} 秒后再试").replace("{wait}", str(wait)), "data": None},
             status_code=429, headers={"Retry-After": str(wait)})
 
     if not _is_public(path) and not _is_html_raw(path) and not _authed(request):
         # API 返回 401，页面跳登录
         if path.startswith("/api/"):
-            return JSONResponse({"code": 401, "msg": "未登录", "data": None}, status_code=401)
+            return JSONResponse({"code": 401, "msg": i18n.tr("未登录"), "data": None}, status_code=401)
         target = req_prefix(request) + "/login"
         if request.url.query:
             target += "?next=" + urllib.parse.quote(
@@ -225,7 +241,7 @@ async def auth_and_headers(request: Request, call_next):
             if not users.has_perm(row, need):
                 return JSONResponse(
                     {"code": 403,
-                     "msg": f"需要「{users.PERM_LABEL.get(need, need)}」权限，请联系管理员",
+                     "msg": i18n.tr("需要「{perm}」权限，请联系管理员").replace("{perm}", i18n.tr(users.PERM_LABEL.get(need, need))),
                      "data": None},
                     status_code=403)
 
@@ -308,8 +324,21 @@ def req_prefix(request) -> str:
     return PREFIX
 
 
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception(request: Request, exc: StarletteHTTPException):
+    """把 HTTPException 的 detail 统一翻成当前请求的语言。
+
+    之前每处 raise 都自己写中文，这里在出口处统一翻，新增的报错不用再记。
+    """
+    detail = exc.detail
+    if isinstance(detail, str):
+        detail = i18n.tr(detail)
+    return JSONResponse({"detail": detail}, status_code=exc.status_code,
+                        headers=getattr(exc, "headers", None))
+
+
 def out(data, code: int = 0, msg: str = ""):
-    return JSONResponse({"code": code, "msg": msg, "data": data})
+    return JSONResponse({"code": code, "msg": i18n.tr(msg) if msg else "", "data": data})
 
 
 # ---------------- 原件直出用的短期凭证 ----------------
@@ -365,17 +394,38 @@ _PWA_HEAD = (
 )
 
 
+def _i18n_head(lang: str) -> str:
+    """当前语言的词表 + 运行时（必须在页面脚本之前加载，T()/TF() 才可用）。"""
+    out_html = ""
+    if lang and lang != i18n.DEFAULT_LANG:
+        out_html += '<script src="__PREFIX__/static/js/i18n.%s.js"></script>\n' % lang
+    out_html += '<script src="__PREFIX__/static/js/i18n.js"></script>\n'
+    return out_html
+
+
+def _localize(html: str, request: Request) -> str:
+    """静态页统一处理：<html lang>、服务端翻译、i18n 脚本注入。"""
+    lang = i18n.current_lang()
+    html = html.replace('<html lang="zh-CN"', '<html lang="%s"' % lang)
+    if lang != i18n.DEFAULT_LANG:
+        html = i18n.translate_html(html)
+    if "</head>" in html:
+        inject = (_i18n_head(lang) + _PWA_HEAD).replace("__PREFIX__", req_prefix(request))
+        html = html.replace("</head>", inject + "</head>", 1)
+    return html
+
+
 def _page(filename: str, request: Request) -> HTMLResponse:
     html = open(os.path.join(STATIC_DIR, filename), encoding="utf-8").read()
+    html = _localize(html, request)
     html = html.replace("__PREFIX__", req_prefix(request))
-    if "</head>" in html:
-        html = html.replace("</head>", _PWA_HEAD.replace("__PREFIX__", req_prefix(request))
-                            + "</head>", 1)
     # 给 css/js 加版本号，改版后浏览器一定拿新文件
     for asset in ("static/app.css", "static/reader.css", "static/admin.css",
                   "static/js/boot.js", "static/js/app.js", "static/js/reader.js",
                   "static/js/login.js", "static/js/register.js",
-                  "static/js/admin.js", "static/js/pwa.js"):
+                  "static/js/admin.js", "static/js/pwa.js",
+                  "static/js/i18n.js",
+                  "static/js/i18n.%s.js" % i18n.current_lang()):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     # HTML 不缓存：避免旧页面配合新脚本导致空白
@@ -406,7 +456,7 @@ async def do_login(request: Request):
     if remain > 0:
         return JSONResponse(
             {"code": 429,
-             "msg": f"输错次数过多，请{auth.human_wait(remain)}后再试", "data": None},
+             "msg": i18n.tr("输错次数过多，请{wait}后再试").replace("{wait}", auth.human_wait(remain)), "data": None},
             status_code=429)
 
     try:
@@ -421,7 +471,7 @@ async def do_login(request: Request):
     ok = bool(row) and auth.verify_password(pw, row.get("password_hash") or "")
     if ok and not row.get("enabled", 1):
         return JSONResponse(
-            {"code": 403, "msg": "账号已被停用，请联系管理员", "data": None},
+            {"code": 403, "msg": i18n.tr("账号已被停用，请联系管理员"), "data": None},
             status_code=403)
 
     if not ok:
@@ -481,7 +531,7 @@ def me(request: Request):
     # 权限名（view/download/upload…）要给人看的中文标签。
     # 只返回 key 的话，账号页会显示「view、download、upload」——
     # 中英混排还看不懂。标签表本来就有一份，直接带上不用前端再抄一遍。
-    d["perm_labels"] = users.PERM_LABEL
+    d["perm_labels"] = i18n.tr_all(users.PERM_LABEL)
     return out(d)
 
 
@@ -608,6 +658,28 @@ def me_claim_orphans(request: Request):
     return out({"claimed": count})
 
 
+@app.post("/api/me/prefs")
+async def save_my_prefs(request: Request):
+    """保存界面语言与时区（空串 = 跟随浏览器）。
+
+    登录用户的设置存 users 表，下一次请求起所有接口和页面都按它来。
+    """
+    row = _current_user(request)
+    if not row:
+        raise HTTPException(401, "未登录")
+    body = await request.json()
+    payload: dict = {}
+    if "lang" in body:
+        payload["lang"] = body.get("lang") or ""
+    if "tz" in body:
+        payload["tz"] = body.get("tz") or ""
+    try:
+        updated = users.update(row["id"], payload)
+    except users.UserError as e:
+        raise HTTPException(400, str(e))
+    return out(updated)
+
+
 @app.post("/api/me/password")
 async def change_my_password(request: Request):
     """任何登录用户都能改自己的密码（需验证旧密码）。"""
@@ -661,7 +733,7 @@ async def do_register(request: Request):
     if remain > 0:
         return JSONResponse(
             {"code": 429,
-             "msg": f"注册太频繁，请{auth.human_wait(remain)}后再试", "data": None},
+             "msg": i18n.tr("注册太频繁，请{wait}后再试").replace("{wait}", auth.human_wait(remain)), "data": None},
             status_code=429)
 
     try:
@@ -672,7 +744,7 @@ async def do_register(request: Request):
 
     first_user = users.count() == 0
     if not first_user and not _register_open():
-        return JSONResponse({"code": 403, "msg": "本站未开放注册", "data": None},
+        return JSONResponse({"code": 403, "msg": i18n.tr("本站未开放注册"), "data": None},
                             status_code=403)
 
     try:
@@ -1363,7 +1435,7 @@ def offline_page(request: Request):
     这时还去引用外部样式表只会让页面变成裸 HTML。
     """
     raw = open(os.path.join(STATIC_DIR, "offline.html"), encoding="utf-8").read()
-    body = raw.replace("__PREFIX__", req_prefix(request))
+    body = _localize(raw, request).replace("__PREFIX__", req_prefix(request))
     resp = HTMLResponse(body)
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
@@ -3149,7 +3221,11 @@ def _share_deny_if_locked(row: dict, request: Request, password: str = "") -> No
 def share_page(token: str, request: Request):
     """分享落地页：单份文档 → 下载/在线看；专题 → 像压缩包一样列出全部内容。"""
     html = open(os.path.join(STATIC_DIR, "share.html"), encoding="utf-8").read()
+    html = _localize(html, request)
     html = html.replace("__PREFIX__", req_prefix(request)).replace("__TOKEN__", token)
+    for asset in ("static/app.css", "static/js/share.js", "static/js/i18n.js",
+                  "static/js/i18n.%s.js" % i18n.current_lang()):
+        html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -3188,12 +3264,14 @@ def share_view(token: str, request: Request, doc: str = ""):
                        ua=(request.headers.get("user-agent") or "")[:200], action="view")
 
     html = open(os.path.join(STATIC_DIR, "reader.html"), encoding="utf-8").read()
+    html = _localize(html, request)
     html = html.replace("__PREFIX__", req_prefix(request))
     html = html.replace('data-prefix="' + req_prefix(request) + '"',
                         'data-prefix="' + req_prefix(request) + '"'
                         ' data-share="' + token + '"'
                         ' data-doc="' + did + '"', 1)
-    for asset in ("static/reader.css", "static/js/reader.js"):
+    for asset in ("static/reader.css", "static/js/reader.js", "static/js/i18n.js",
+                  "static/js/i18n.%s.js" % i18n.current_lang()):
         html = html.replace(asset + '"', asset + "?v=" + _asset_ver(asset) + '"')
     resp = HTMLResponse(html)
     resp.headers["Cache-Control"] = "no-store"

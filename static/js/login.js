@@ -9,8 +9,8 @@
   var regLink = document.getElementById('regLink');
 
   function fail(msg) {
-    err.textContent = msg || '登录失败';
-    btn.disabled = false; btn.textContent = '登录';
+    err.textContent = msg || T("登录失败");
+    btn.disabled = false; btn.textContent = T("登录");
   }
 
   // 注册开关由服务端决定，前端不要写死
@@ -20,7 +20,7 @@
       var open = j && j.data && j.data.open;
       var bootstrap = j && j.data && j.data.needs_bootstrap;
       if (open || bootstrap) regSwitch.hidden = false;
-      if (bootstrap && regLink) regLink.textContent = '创建第一个账号';
+      if (bootstrap && regLink) regLink.textContent = T("创建第一个账号");
     })
     .catch(function () {});
 
@@ -29,7 +29,7 @@
     var u = (username.value || '').trim();
     if (!u || !pw.value) return;
     btn.disabled = true;
-    btn.textContent = '登录中…';
+    btn.textContent = T("登录中…");
     err.textContent = '';
 
     fetch(PREFIX + '/api/login', {
@@ -44,9 +44,9 @@
           location.replace(next || (PREFIX + '/'));
           return;
         }
-        fail(x.j.msg || '用户名或密码不正确');
+        fail(x.j.msg || T("用户名或密码不正确"));
         pw.select();
       })
-      .catch(function () { fail('网络异常，请重试'); });
+      .catch(function () { fail(T("网络异常，请重试")); });
   });
 })();

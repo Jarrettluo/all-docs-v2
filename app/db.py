@@ -14,6 +14,8 @@ import time
 import uuid
 from typing import Any, Iterable
 
+from . import timeutil
+
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql://alldocs:alldocs@127.0.0.1:5433/alldocs")
 
@@ -138,6 +140,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname TEXT DEFAULT '';
 -- 吊销时把版本号 +1，旧令牌就再也派生不出来了。
 -- 这样令牌明文不必存库（只存哈希），但随时能重新算出来塞进提示词。
 ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_key_ver INT DEFAULT 0;
+-- 界面语言与时区：空 = 跟随请求（Accept-Language / 浏览器时区）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tz TEXT DEFAULT '';
 
 -- 迁移：给已有表补上归属者（NULL/空 = 公共，所有能查看的人可见）
 ALTER TABLE docs ADD COLUMN IF NOT EXISTS owner_id TEXT DEFAULT '';
@@ -500,6 +505,11 @@ def new_id() -> str:
 
 def row_to_doc(row: dict, *, with_text: bool = False) -> dict:
     d = dict(row)
+    # docs.created_at / updated_at 是按 APP_TZ 写的裸时间串（TEXT），
+    # 在别的时区看要把钟面值换过去，否则比用户当地时间差一个时区差。
+    for _k in ("created_at", "updated_at"):
+        if isinstance(d.get(_k), str) and d.get(_k):
+            d[_k] = timeutil.naive_from_app_tz(d[_k])
     for k in ("tags", "meta"):
         if isinstance(d.get(k), str):
             try:
