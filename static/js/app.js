@@ -1328,7 +1328,7 @@
       '</button>';
   }
 
-  var topicSort = 'old';
+  var topicSort = 'manual';
   var topicMonth = '';
 
   function showTopic(fid) {
@@ -2706,10 +2706,10 @@
       var row = e.target.closest('[data-topic]');
       if (row) {
         topicMonth = '';
-        // 专题内默认按时间正序（第01讲 → 第02讲），而不是首页那种最新优先。
-        // 首页是「最近发生了什么」，专题是「这门课的内容顺序」，
-        // 两者语义相反，用同一个排序会让讲义倒着排。
-        topicSort = 'old';
+        // 专题内默认用 manual：没有手工排序的专题退化成 created_at 正序
+        // （第01讲 → 第02讲），和旧行为一致；管理员排过序的专题则按 family_seq 走。
+        // 首页是「最近发生了什么」，专题是「这门课的内容顺序」，两者语义相反。
+        topicSort = 'manual';
         var id = row.getAttribute('data-topic');
         history.replaceState(null, '', PREFIX + '/?topic=' + id);
         showTopic(id);
