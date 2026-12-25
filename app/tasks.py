@@ -120,9 +120,10 @@ def _next_at(job: dict):
         nxt = _next.get(job["id"])
     if nxt is None:
         last = _last_epoch(job["id"])
-        if last is None:
-            return None      # 还没跑过：第一次 tick 会排上
-        nxt = last + hours * 3600
+        # 还没跑过：第一次 tick 排的是「启动后 + 一个周期」（不是立刻跑），
+        # 所以这里估 now + hours 就是它的真实下次时间 —— 之前返回 None，
+        # 前端只能显示「已关闭」，和旁边绿色的「已启用」自相矛盾（实测被指出）。
+        nxt = (last + hours * 3600) if last else (time.time() + hours * 3600)
     from datetime import datetime, timezone
     return datetime.fromtimestamp(nxt, timezone.utc)
 

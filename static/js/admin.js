@@ -1273,7 +1273,10 @@
         var stateBadge = off
           ? TH("<span class=\"adm-badge mute\">已关闭</span>")
           : TH("<span class=\"adm-badge ok\">已启用</span>");
-        var nextTxt = j.next_at ? TF("下次 {0}", fmtDate(j.next_at)) : T("已关闭");
+        // 只有周期设成 0 才算「关」。没排期（next_at 空）不能写成已关闭 ——
+        // 旁边徽章还写着已启用，两句话互相打脸。
+        var nextTxt = off ? T("已关闭")
+          : (j.next_at ? TF("下次 {0}", fmtDate(j.next_at)) : '');
         var keep = j.keep ? TH("<label class=\"adm-taskfield\">" +
           "<span>{0}</span>" +
           "<input class=\"adm-input sm\" type=\"number\" min=\"{1}\" max=\"{2}\" " +
