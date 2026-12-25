@@ -126,21 +126,11 @@ body.shelf {
   body.shelf { background: var(--paper); }
 }
 
-/* 顶栏也按同一条线分内外：里面跟版心一样白，外面跟页面两侧一样灰。
-   用渐变而不是给 .topbar-in 套白底 —— 顶栏是全宽的，
-   .topbar-in 只占中间 1500px，套白底会让两侧留出透明区（内容会透上来糊成一片）。 */
-body.shelf .topbar {
-  background: linear-gradient(to right,
-    color-mix(in srgb, var(--outside) 92%, transparent) 0,
-    color-mix(in srgb, var(--outside) 92%, transparent) calc(50% - 750px),
-    color-mix(in srgb, var(--paper) 88%, transparent) calc(50% - 750px),
-    color-mix(in srgb, var(--paper) 88%, transparent) calc(50% + 750px),
-    color-mix(in srgb, var(--outside) 92%, transparent) calc(50% + 750px),
-    color-mix(in srgb, var(--outside) 92%, transparent) 100%);
-}
-@media (max-width: 860px) {
-  body.shelf .topbar { background: color-mix(in srgb, var(--paper) 88%, transparent); }
-}
+/* 顶栏是通栏一整条白（佳瑞 2026-12-25）：
+   原来跟着 1500 分内外灰，超宽屏上顶栏两侧会各有一段灰，像被切掉两块；
+   顶栏是固定悬浮的一条，视觉上应该横向连成一整条，不参与版心。
+   不透明就够，不再叠 backdrop-filter —— 底下没有东西能透出来。 */
+body.shelf .topbar { background: var(--paper); }
 
 /* 纸张颗粒（很轻） */
 .grain {
@@ -1890,10 +1880,35 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
 .hot-n { font-size: 12px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hot-n b { font-weight: 600; color: var(--ink-2); font-family: var(--mono); }
 .hot-v { white-space: nowrap; }
-.hot-foot {
-  font-size: 12px; color: var(--ink-4); line-height: 1.7;
-  padding: 18px 0 0; margin: 8px 0 0; border-top: 1px solid var(--line);
+
+/* 热榜整页统一走系统无衬线（佳瑞：照抄知乎的字体风格）。
+   原来沿用了专题总览那一套：标题衬线、序号与计数用等宽 —— 那是「读文档」的
+   气质（纸·墨·朱砂），榜单是「扫一眼排行」，衬线体在小字号上笔画对比太强、
+   反而拖慢辨认；知乎全站就是系统字体，标题半粗、正文常规、数字灰色。
+   数字仍要对齐，改用 font-variant-numeric: tabular-nums，不靠等宽字体。 */
+#viewHot { font-family: var(--sans); }
+#viewHot .page-head h1 { font-family: var(--sans); letter-spacing: 0; }
+#viewHot .tg-name {
+  font-family: var(--sans); font-size: 13px; font-weight: 600; letter-spacing: 0;
 }
+#viewHot .tg-n { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+#viewHot .hr-rank {
+  font-family: var(--sans); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+#viewHot .hr-rank.top { font-size: 14px; }
+#viewHot .tr-name,
+#viewHot .dr-title {
+  font-family: var(--sans); font-size: 15px; font-weight: 500; line-height: 1.45;
+  letter-spacing: 0;
+}
+#viewHot .tr-desc { font-size: 13px; }
+#viewHot .tr-side,
+#viewHot .hot-n,
+#viewHot .hot-v,
+#viewHot .hot-n b { font-family: var(--sans); }
+#viewHot .tr-side { font-size: 12px; }
+#viewHot .hot-n,
+#viewHot .hot-v { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* ---------- 单个专题 ---------- */
 /* 专题页的头部已改成通用 .page-head（返回按钮是标题行右侧的文字按钮，

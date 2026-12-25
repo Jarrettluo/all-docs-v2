@@ -45,13 +45,16 @@ exports.run = async function (s, R, ctx) {
       hasOutside: /244,\s*246,\s*249/.test(bg),
       white: /255,\s*255,\s*255/.test(bg),
       topbar: getComputedStyle(document.querySelector('.topbar')).backgroundImage,
+      topbarBg: getComputedStyle(document.querySelector('.topbar')).backgroundColor,
     };
   });
   await s.checkWithShot(band.hasGradient && band.hasOutside && band.white,
     '版心外是 #f4f6f9、版心内是白（body 渐变）',
     JSON.stringify(band));
-  await s.checkWithShot(/linear-gradient/.test(band.topbar),
-    '顶栏同样按 1500px 分内外', String(band.topbar).slice(0, 80));
+  // 顶栏反过来：通栏一条白（2026-12-25 佳瑞要求「header 占满整个屏幕且都是白色」）
+  await s.checkWithShot(band.topbar === 'none' && band.topbarBg === 'rgb(255, 255, 255)',
+    '顶栏通栏纯白（不再按 1500 分内外灰）',
+    `bg=${band.topbarBg} img=${String(band.topbar).slice(0, 60)}`);
 
   // ---- 滚动时顶栏不动（sticky 真的生效）----
   // 本用例库里只有 5 份播种文档，1440×900 下一页就占满了，滚不动。
@@ -127,6 +130,15 @@ exports.run = async function (s, R, ctx) {
     ranks: [...document.querySelectorAll('#hotBody .hr-rank')].slice(0, 3)
       .map(x => ({ n: x.textContent.trim(), top: x.classList.contains('top') })),
     readers: [...document.querySelectorAll('#hotBody .hot-n')].length,
+    foot: !!document.querySelector('#hotBody .hot-foot'),
+    // 热榜整页字体：标题 / 段标题 / 计数都得是系统无衬线（知乎风），
+    // 不能漏出 var(--serif) 或等宽体
+    fonts: ['#hotBody .dr-title', '#hotBody .tr-name', '#hotBody .tg-name',
+            '#hotBody .hot-n', '#hotBody .hr-rank', '#viewHot .page-head h1']
+      .map(sel => {
+        const el = document.querySelector(sel);
+        return el ? getComputedStyle(el).fontFamily : '';
+      }),
   }));
   await s.checkWithShot(hotInfo.navOn, '热榜页顶栏高亮「热榜」');
   await s.checkWithShot(hotInfo.segs === 3, '热榜有时间窗切换（3 档）',
@@ -145,6 +157,12 @@ exports.run = async function (s, R, ctx) {
     '第一名用高亮序号', JSON.stringify(hotInfo.ranks));
   await s.checkWithShot(/人/.test(hotInfo.meta) && /浏览/.test(hotInfo.meta),
     '页头给出总览数字（人数 + 浏览）', JSON.stringify(hotInfo.meta));
+  await s.checkWithShot(!hotInfo.foot, '页脚口径说明已去掉（佳瑞要求）');
+  await s.checkWithShot(hotInfo.fonts.every(f => f.includes('PingFang SC') || f.includes('system-ui')),
+    '热榜整页统一系统无衬线字体', JSON.stringify(hotInfo.fonts.map(f => f.slice(0, 42))));
+  await s.checkWithShot(hotInfo.fonts.every(f => !/Songti|serif/i.test(f.replace(/sans-serif/g, '')) &&
+      !/SF Mono|Menlo|Consolas/.test(f)),
+    '热榜没有混进衬线体或等宽体', JSON.stringify(hotInfo.fonts.map(f => f.slice(0, 42))));
 
   // 切换时间窗：24 小时 → 榜单刷新（页头文字跟着变）
   const before24 = await s.text('#hotMeta');
