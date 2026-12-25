@@ -40,6 +40,9 @@
   --r-md: 10px;
   --topbar-h: 60px;
   --side-w: 180px;
+  /* 1500px 版心之外的底色：版心（.shell / .topbar-in）内仍是纸白，
+     两侧留一点灰，页面才不会像一张无边无际的白纸。 */
+  --outside: #f4f6f9;
 }
 
 [data-theme="dark"] {
@@ -59,6 +62,7 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
   --shadow-md: 0 2px 6px rgba(0, 0, 0, .35), 0 12px 32px rgba(0, 0, 0, .4);
   --shadow-lg: 0 8px 24px rgba(0, 0, 0, .4), 0 32px 64px rgba(0, 0, 0, .5);
+  --outside: #0d0c08;
 }
 
 * { box-sizing: border-box; }
@@ -99,7 +103,43 @@ body {
   font-size: 15px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  /* 这里必须是 clip，不能是 hidden：
+     overflow-x:hidden 会让 body 变成滚动容器（overflow-y 计算成 auto），
+     position:sticky 的参照系就变成 body —— 而 body 自己不滚动，
+     于是顶栏跟着页面一起滚走（实测 top: -575px）。
+     clip 只裁剪、不创建滚动容器，sticky 重新挂到视口上。 */
+  overflow-x: clip;
+}
+
+/* 版心内白、版心外灰。
+   宽度与 .shell / .topbar-in 的 max-width 对齐（1500px），
+   两侧各留一段 --outside。用背景渐变而不是伪元素遮罩：
+   不新增层、不影响层叠顺序，滚动时也不会露出接缝。
+   窄屏没有「两侧」可言，直接退回纸白。 */
+body.shelf {
+  background: linear-gradient(to right,
+    var(--outside) 0, var(--outside) calc(50% - 750px),
+    var(--paper) calc(50% - 750px), var(--paper) calc(50% + 750px),
+    var(--outside) calc(50% + 750px), var(--outside) 100%);
+}
+@media (max-width: 860px) {
+  body.shelf { background: var(--paper); }
+}
+
+/* 顶栏也按同一条线分内外：里面跟版心一样白，外面跟页面两侧一样灰。
+   用渐变而不是给 .topbar-in 套白底 —— 顶栏是全宽的，
+   .topbar-in 只占中间 1500px，套白底会让两侧留出透明区（内容会透上来糊成一片）。 */
+body.shelf .topbar {
+  background: linear-gradient(to right,
+    color-mix(in srgb, var(--outside) 92%, transparent) 0,
+    color-mix(in srgb, var(--outside) 92%, transparent) calc(50% - 750px),
+    color-mix(in srgb, var(--paper) 88%, transparent) calc(50% - 750px),
+    color-mix(in srgb, var(--paper) 88%, transparent) calc(50% + 750px),
+    color-mix(in srgb, var(--outside) 92%, transparent) calc(50% + 750px),
+    color-mix(in srgb, var(--outside) 92%, transparent) 100%);
+}
+@media (max-width: 860px) {
+  body.shelf .topbar { background: color-mix(in srgb, var(--paper) 88%, transparent); }
 }
 
 /* 纸张颗粒（很轻） */
@@ -133,6 +173,20 @@ mark { background: var(--cinnabar-wash); color: var(--cinnabar); font-weight: 60
   justify-content: space-between;
 }
 .brand { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--ink); }
+
+/* 顶栏主导航：紧挨品牌右侧。用衬线体跟站名的气质一致，
+   但它不是标题，所以不加粗到 700，选中态才给足重量。 */
+.brand-group { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.topnav { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.tnav {
+  display: inline-flex; align-items: center; height: 34px; padding: 0 11px;
+  border-radius: 8px; font-family: var(--serif); font-size: 15px;
+  color: var(--ink-3); white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.tnav:hover { background: var(--paper-2); color: var(--ink); }
+.tnav.on { color: var(--cinnabar); font-weight: 600; }
+.tnav.on:hover { background: var(--cinnabar-wash); }
 .brand-mark { color: var(--cinnabar); display: flex; }
 .brand-text b { font-family: var(--serif); font-size: 18px; letter-spacing: .08em; }
 
@@ -368,6 +422,24 @@ html.slim-side .side-empty { display: none; }
 .collist li:hover .c-del { opacity: 1; }
 .collist .c-del:hover { color: var(--cinnabar); }
 .side-empty { padding: 4px 10px; font-size: 12px; color: var(--ink-4); }
+
+/* 侧栏「发现」：专题总览 / 热榜。
+   手机端顶栏放不下主导航，抽屉里的这两条就是入口；
+   桌面端顶栏已经有同一组导航，这里整块不显示（免得同一件事两个入口）。 */
+.side-discover { display: none; }
+@media (max-width: 860px) {
+  .side-discover { display: block; }
+}
+.side-links { display: flex; flex-direction: column; gap: 1px; }
+.side-link {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 7px;
+  font-size: 14px; color: var(--ink-2);
+  transition: background .14s, color .14s;
+}
+.side-link:hover { background: var(--paper-2); color: var(--ink); }
+.side-link.on { background: var(--paper-3); color: var(--ink); font-weight: 600; }
+html.slim-side .side-link .sl-text { font-size: 12px; }
 
 /* ---------- 侧栏：全量专题目录（可搜索） ----------
    书架只平铺最近更新的几个专题；完整清单放这里，
@@ -1201,6 +1273,7 @@ body.has-bulk .tabbar { bottom: 74px; }
   body.side-drawer-open { overflow: hidden; }
   .main { padding: 0 0 calc(96px + var(--safe-bottom, 0px)); }
   .topbar-in { padding: 0 14px; gap: 8px; }
+  .topnav { display: none; }
   .brand-text b { font-size: 16px; }
   .searchbox { flex: 1 1 0; min-width: 0; height: 38px; }
   /* iOS Safari：输入框字号 < 16px 时聚焦会自动放大整页，这里统一提到 16px。
@@ -1768,7 +1841,8 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   flex: 0 0 auto; display: flex; align-items: baseline; gap: 10px;
   font-family: var(--mono); font-size: 11px; color: var(--ink-4);
 }
-.tr-count { font-size: 12px; color: var(--ink-3); }
+.tr-count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tr-date { min-width: 68px; text-align: right; font-variant-numeric: tabular-nums; }
 .tr-count b { font-weight: 600; color: var(--ink-2); }
 
 /* 可疑专题（自动归组出来的单篇）：给一条淡淡的提醒，不抢眼但看得见 */
@@ -1777,6 +1851,48 @@ body.pick-mode .icon-btn#btnPick { background: var(--cinnabar); color: #fff; }
   font-size: 11px; font-family: var(--sans); letter-spacing: .02em;
   color: var(--cinnabar); background: var(--cinnabar-wash);
   padding: 1px 6px; border-radius: 999px; flex: 0 0 auto;
+}
+
+/* ---------- 热榜 ----------
+   版式沿用专题总览的目录行（见上）：热榜是看排行，不是看内容。
+   与专题总览的差别只有两点：
+     · 左边多一个序号（前三名朱砂，其余灰 —— 只有一名会跳出来的那种榜单才配用奖牌色）
+     · 右边是「多少人看过」而不是「多少份」 */
+.hot-sec { padding: 20px 0 4px; }
+.hot-sec .tg-head { padding: 0 0 10px; }
+.hot-row { gap: 10px; }
+.hr-rank {
+  flex: 0 0 auto; width: 22px; text-align: right;
+  font-family: var(--mono); font-size: 12px; color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+.hr-rank.top { color: var(--cinnabar); font-weight: 700; font-size: 13px; }
+
+/* 热门文档：一行一份，可点进阅读页。
+   不套 .doc-wrap —— 那一套带勾选框/详情按钮/批量模式，榜单里用不上，
+   混进去还会被键盘导航（j/k）当成普通列表项。 */
+.hot-docs { display: flex; flex-direction: column; }
+.hot-doc {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  padding: 11px 2px; border-bottom: 1px solid var(--line);
+  color: inherit; text-decoration: none; transition: background .15s;
+}
+.hot-doc:last-child { border-bottom: 0; }
+.hot-doc:hover { background: color-mix(in srgb, var(--paper-2) 60%, transparent); }
+.hot-doc:hover .dr-title { color: var(--cinnabar); }
+.hd-main {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+}
+.hd-meta {
+  font-size: 12px; color: var(--ink-4); line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hot-n { font-size: 12px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hot-n b { font-weight: 600; color: var(--ink-2); font-family: var(--mono); }
+.hot-v { white-space: nowrap; }
+.hot-foot {
+  font-size: 12px; color: var(--ink-4); line-height: 1.7;
+  padding: 18px 0 0; margin: 8px 0 0; border-top: 1px solid var(--line);
 }
 
 /* ---------- 单个专题 ---------- */

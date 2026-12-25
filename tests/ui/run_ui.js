@@ -35,6 +35,7 @@ const SUITES = [
   ['书架与上传', 'shelf', []],
   ['搜索与阅读器', 'search_reader', []],
   ['管理与分享', 'admin_share', []],
+  ['桌面端外壳与热榜', 'desktop_chrome', []],
   ['手机端', 'mobile', ['mobile']],
 ];
 

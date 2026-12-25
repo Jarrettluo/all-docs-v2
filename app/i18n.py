@@ -192,20 +192,34 @@ def _attrs(tag: str) -> str:
     return _ATTR.sub(rep, tag)
 
 
+def _translate_segment(seg: str) -> str:
+    """翻一段不含 script/style 的 HTML：文本片段查表，标签只动属性值。"""
+    out: list[str] = []
+    for i, b in enumerate(_TAG_SPLIT.split(seg)):
+        if not b:
+            continue
+        out.append(_text_run(b) if i % 2 == 0 else _attrs(b))
+    return "".join(out)
+
+
 def translate_html(html: str) -> str:
-    """把一段 HTML 模板翻成当前语言（只换文本与属性值）。"""
+    """把一段 HTML 模板翻成当前语言（只换文本与属性值）。
+
+    ⚠️ 不能用 `_RAW_BLOCKS.split()`：那个正则里带着捕获组
+    （`<(script|style)…` 为了反向引用结束标签），split 会把捕获到的
+    标签名也放进结果里 —— 英文界面上 `<script src=…></script>` 后面
+    就凭空多出一个 "script" 字样的文本节点（2026-12-25 实测，
+    出现在每页左上角）。用 finditer 自己切段就不会漏出来。
+    """
     if not html or current_lang() == DEFAULT_LANG:
         return html
     out: list[str] = []
-    for seg in _RAW_BLOCKS.split(html):
-        if seg and _RAW_BLOCKS.fullmatch(seg):
-            out.append(seg)
-            continue
-        if not seg:
-            continue
-        bits = _TAG_SPLIT.split(seg)
-        for i, b in enumerate(bits):
-            if not b:
-                continue
-            out.append(_text_run(b) if i % 2 == 0 else _attrs(b))
+    pos = 0
+    for m in _RAW_BLOCKS.finditer(html):
+        if m.start() > pos:
+            out.append(_translate_segment(html[pos:m.start()]))
+        out.append(m.group(0))   # 脚本/样式/注释原样保留
+        pos = m.end()
+    if pos < len(html):
+        out.append(_translate_segment(html[pos:]))
     return "".join(out)

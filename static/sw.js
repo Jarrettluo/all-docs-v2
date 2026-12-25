@@ -12,7 +12,7 @@
  * 版本号变了会全量清旧缓存 —— 改前端后记得改这里，
  * 否则用户会一直用旧 JS（最难排查的一类「bug」）。
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const PREFIX = '__PREFIX__';
 const SHELL = PREFIX + '/';
 const OFFLINE_URL = PREFIX + '/offline';

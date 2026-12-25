@@ -20,8 +20,9 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (agent, audit, auth, db, families, i18n, parse as parser, ratelimit,
-               search as searcher, service, share, store, timeutil, tokens, users)
+from . import (agent, audit, auth, db, families, hot, i18n, parse as parser,
+               ratelimit, search as searcher, service, share, store, timeutil,
+               tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -1460,6 +1461,23 @@ def me_page(request: Request, sub: str = ""):
     return _page("index.html", request)
 
 
+@app.api_route("/topics", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def topics_page(request: Request):
+    """专题总览页。
+
+    原来专题总览只存在于 SPA 内的一个视图（点侧栏「全部」才到），
+    地址栏还是 `/` —— 刷新掉回书架、也没法把「全部专题」发给别人。
+    现在给它一个真实路径，和 /me 一样由前端按 location.pathname 分发。
+    """
+    return _page("index.html", request)
+
+
+@app.api_route("/hot", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def hot_page(request: Request):
+    """热榜页（热门专题 + 热门文档）。同样是真实路径，可刷新可分享。"""
+    return _page("index.html", request)
+
+
 @app.api_route("/r/{doc_id}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def reader(doc_id: str, request: Request):
     return _page("reader.html", request)
@@ -1567,6 +1585,26 @@ def facets():
 @app.get("/api/stats")
 def stats():
     return out(db.stats())
+
+
+@app.get("/api/hot")
+def hot_board(request: Request, days: str = "7", limit: str = "12"):
+    """热榜：最近 days 天里大家看得最多的文档与专题。
+
+    数据来自 audit_logs（读/下载都会记），所以「热」是真实发生的，
+    不是按上传时间倒序假装出来的。时间窗只接受 1/7/30，
+    别的值回落到 7 天 —— 防止有人传个超大值让整张审计表参与聚合。
+
+    参数按字符串收、再在 hot 里自己解析：写成 int 的话 `?days=abc`
+    会被 FastAPI 直接打回 422，用户只是改错地址栏就白屏一次；
+    回落到默认值更友好，也照旧挡住了超大值。
+
+    admin_only 专题里的文档对普通用户既不出现在文档榜、也不把热度
+    算进专题榜：只藏标题不藏计数，等于用榜单泄露「有个你无权看的专题很热」。
+    """
+    me_row = _current_user(request) or {}
+    return out(hot.payload(days=days, limit=limit,
+                           admin=users.has_perm(me_row, "manage")))
 
 
 @app.get("/api/doc/{doc_id}")

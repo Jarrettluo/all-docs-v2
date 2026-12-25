@@ -12,7 +12,7 @@
 <script src="__PREFIX__/static/js/boot.js"></script>
 <link rel="stylesheet" href="__PREFIX__/static/app.css">
 </head>
-<body>
+<body class="shelf">
 <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
 <symbol id="i-read" viewBox="0 0 24 24"><path d="M12 6.6C10.4 5 8.5 4.3 5.9 4.3c-1 0-1.7.1-2.2.3v14.7c.5-.2 1.2-.3 2.2-.3 2.6 0 4.5.7 6.1 2.2 1.6-1.5 3.5-2.2 6.1-2.2 1 0 1.7.1 2.2.3V4.6c-.5-.2-1.2-.3-2.2-.3-2.6 0-4.5.7-6.1 2.3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 6.6v14.6" stroke="currentColor" stroke-width="1.5"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 11.2v5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.9" r="1.05" fill="currentColor"/></symbol>
@@ -65,12 +65,23 @@
 
 <header class="topbar" id="topbar">
   <div class="topbar-in">
-    <a class="brand" href="__PREFIX__/" aria-label="全文档首页">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="24" height="24"><path d="M6 5.5h13.2c2 0 3.3.5 4.3 1.5 1 1 1.5 2.3 1.5 4.3v15.2H10.8c-2 0-3.3-.5-4.3-1.5-1-1-1.5-2.3-1.5-4.3V5.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 5.5v20M11 15h14" stroke="currentColor" stroke-width="1.2" opacity=".45"/></svg>
-      </span>
-      <span class="brand-text"><b>全文档</b></span>
-    </a>
+    <!-- 品牌与主导航包在一组：.topbar-in 是 space-between，四个直接子项会把
+         中间的空隙均分成三份 —— 导航就被推离 logo 七十多像素，看着像漂着。
+         包成一组后仍是「品牌贴左 / 搜索框搜中间 / 按钮贴右」三段式。 -->
+    <div class="brand-group">
+      <a class="brand" href="__PREFIX__/" aria-label="全文档首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24"><path d="M6 5.5h13.2c2 0 3.3.5 4.3 1.5 1 1 1.5 2.3 1.5 4.3v15.2H10.8c-2 0-3.3-.5-4.3-1.5-1-1-1.5-2.3-1.5-4.3V5.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11 5.5v20M11 15h14" stroke="currentColor" stroke-width="1.2" opacity=".45"/></svg>
+        </span>
+        <span class="brand-text"><b>全文档</b></span>
+      </a>
+
+      <!-- 主导航：电脑端在 logo 右侧。手机端收在侧栏「发现」里，这里整段隐藏 -->
+      <nav class="topnav" id="topnav" aria-label="主导航">
+        <a class="tnav" id="navTopics" href="__PREFIX__/topics">专题</a>
+        <a class="tnav" id="navHot" href="__PREFIX__/hot">热榜</a>
+      </nav>
+    </div>
 
     <div class="searchbox" id="searchbox">
       <svg class="s-ico" width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg>
@@ -132,6 +143,13 @@
       </p>
       <ul class="collist" id="collist"></ul>
     </div>
+    <div class="side-block side-discover">
+      <p class="side-label">发现</p>
+      <nav class="side-links">
+        <a class="side-link" id="sideTopics" href="__PREFIX__/topics"><span class="sl-text">专题总览</span></a>
+        <a class="side-link" id="sideHot" href="__PREFIX__/hot"><span class="sl-text">热榜</span></a>
+      </nav>
+    </div>
   </aside>
 
   <main class="main" id="main">
@@ -191,6 +209,22 @@
         </div>
       </div>
       <div id="topicsBody"></div>
+    </section>
+
+    <!-- 热榜视图 -->
+    <section id="viewHot" class="view" hidden>
+      <div class="page-head">
+        <h1>热榜</h1>
+        <span class="page-meta" id="hotMeta"></span>
+        <div class="head-tools">
+          <div class="segmented hot-seg" id="hotSeg" role="tablist" aria-label="时间范围">
+            <button data-hot-days="1" title="最近 24 小时">24 小时</button>
+            <button data-hot-days="7" class="on" title="最近 7 天">7 天</button>
+            <button data-hot-days="30" title="最近 30 天">30 天</button>
+          </div>
+        </div>
+      </div>
+      <div id="hotBody"></div>
     </section>
 
     <!-- 单个专题视图 -->

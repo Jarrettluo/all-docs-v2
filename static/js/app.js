@@ -37,6 +37,10 @@
     // 侧栏专题高亮用：专题页没有 state.family（它不是筛选条件），
     // 所以单独记一个 id
     activeFamId: '',
+    // 热榜：当前时间窗（1/7/30 天）。默认 7 天 —— 1 天太浮躁（早上一开站
+    // 可能就是空的），30 天又看不出「正在」。
+    hotDays: 7,
+    hotData: null,
     detailDoc: null
   };
 
@@ -1084,6 +1088,16 @@
     var v1 = $('#viewTopic'); if (v1) v1.hidden = v !== 'topic';
     var vm = $('#viewMe'); if (vm) vm.hidden = v !== 'me';
     var vms = $('#viewMeSub'); if (vms) vms.hidden = v !== 'meSub';
+    var vh = $('#viewHot'); if (vh) vh.hidden = v !== 'hot';
+    // 顶栏主导航高亮：专题总览=专题，热榜=热榜，其余不高亮
+    var navTopics = $('#navTopics');
+    if (navTopics) navTopics.classList.toggle('on', v === 'topics');
+    var navHot = $('#navHot');
+    if (navHot) navHot.classList.toggle('on', v === 'hot');
+    var sideTopics = $('#sideTopics');
+    if (sideTopics) sideTopics.classList.toggle('on', v === 'topics');
+    var sideHot = $('#sideHot');
+    if (sideHot) sideHot.classList.toggle('on', v === 'hot');
     // 底栏高亮：书架 / 检索 / 入库（入库是个抽屉，不是页面）/ 我的
     // 专题页与专题总览属于浏览路径的延伸，高亮「书架」；
     // 我的页现在有独立的第四项，不再冒充书架。
@@ -1100,6 +1114,7 @@
     // 切密度会整套重渲染；展开量记在 state.homeShown 里，不会缩回 4 份
     if (state.view === 'home') return loadHome();
     if (state.view === 'topics') return showTopics();
+    if (state.view === 'hot') return showHot();
     if (state.view === 'topic') return showTopic(state.topicId);
     if (state.view === 'me') return showMeHub();
     if (state.view === 'meSub') return showMeSub(meRoute() !== null ? meRoute() : 'docs');
@@ -1265,6 +1280,7 @@
     state.coll = '';
     state.topicId = '';
     state.activeFamId = '';
+    document.title = T("专题 · 全文档");
     // 必须走 renderSidebar 而不是只重绘专题列表：
     // 「全部」的高亮与否取决于当前视图（专题页不该高亮任何类型项），
     // 只调 renderFamNav 的话类型区还是上一次的样式，两处高亮同时亮着。
@@ -1316,7 +1332,9 @@
   function topicRow(f) {
     var meta = [];
     meta.push(TH("<span class=\"tr-count\"><b>{0}</b> 份</span>", f.count));
-    if (f.latest) meta.push('<span>' + esc(fmtDate(f.latest)) + '</span>');
+    // 没有日期也补一个占位：否则「N 份」会被 flex 推到最右，
+    // 和上面有日期的行不在一条竖线上（看着像列错位）。
+    meta.push('<span class="tr-date">' + (f.latest ? esc(fmtDate(f.latest)) : '') + '</span>');
     var suspect = f.auto && f.count <= 1;
     return '<button class="topic-row' + (suspect ? ' is-suspect' : '') + '" data-topic="' + esc(f.id) + '">' +
       '<span class="tr-main">' +
@@ -1326,6 +1344,104 @@
       '</span>' +
       '<span class="tr-side">' + meta.join('') + '</span>' +
       '</button>';
+  }
+
+  // ---------- 热榜 ----------
+  //
+  // 数据来自 /api/hot（后端聚合 audit_logs 的真实阅读/下载记录）。
+  // 版式沿用「专题总览」的目录行：热榜是**看排行**，不是看内容，
+  // 再用卡片网格会和书架长得一样，扫起来还慢。
+  //
+  // 两段：热门专题（点进去是该专题）→ 热门文档（点进去直接读）。
+  // 每行左边给序号（前三名用朱砂，其余灰），右边给「多少人看过」。
+
+  function hotSegSync() {
+    $$('#hotSeg button').forEach(function (b) {
+      b.classList.toggle('on', Number(b.getAttribute('data-hot-days')) === state.hotDays);
+    });
+  }
+
+  function showHot() {
+    showView('hot');
+    state.coll = '';
+    state.topicId = '';
+    state.activeFamId = '';
+    renderSidebar();
+    hotSegSync();
+    document.title = T("热榜 · 全文档");
+    var box = $('#hotBody');
+    if (box) box.innerHTML = skeletonHtml(1).replace('sk-wrap', 'sk-wrap sk-list');
+    return api('/hot?days=' + state.hotDays + '&limit=12').then(function (r) {
+      state.hotData = r;
+      renderHot(r);
+    }).catch(function (e) {
+      if (box) box.innerHTML = emptyHtml(T("热榜加载失败"), e.message);
+    });
+  }
+
+  function hotRank(i) {
+    return '<span class="hr-rank' + (i < 3 ? ' top' : '') + '">' + (i + 1) + '</span>';
+  }
+
+  function renderHot(r) {
+    var docs = r.docs || [];
+    var fams = r.families || [];
+    var sum = r.summary || {};
+    var days = r.days || 7;
+    $('#hotMeta').textContent = TF("最近 {0} 天 · {1} 人 · {2} 次浏览 · {3} 次下载",
+      days, sum.readers || 0, sum.views || 0, sum.downloads || 0);
+
+    var html = '';
+    if (!docs.length && !fams.length) {
+      html = emptyHtml(T("这段时间还没有人看文档"),
+        T("打开一份文档读几页，这里就会记下来。"));
+      $('#hotBody').innerHTML = html;
+      return;
+    }
+
+    if (fams.length) {
+      html += '<div class="hot-sec"><div class="tg-head">' +
+        '<span class="tg-name">' + T("热门专题") + '</span>' +
+        '<span class="tg-n">' + fams.length + '</span></div>' +
+        fams.map(function (f, i) {
+          return '<button class="topic-row hot-row" data-topic="' + esc(f.id) + '">' +
+            hotRank(i) +
+            '<span class="tr-main">' +
+            '<span class="tr-name">' + esc(f.name) + '</span>' +
+            (f.description ? '<span class="tr-desc">' + esc(f.description) + '</span>' : '') +
+            '</span>' +
+            '<span class="tr-side">' +
+            '<span class="hot-n">' + esc(TF("{0} 人看过", f.readers || 0)) + '</span>' +
+            TH("<span class=\"tr-count\"><b>{0}</b> 份</span>", f.total || 0) +
+            '</span></button>';
+        }).join('') + '</div>';
+    }
+
+    if (docs.length) {
+      html += '<div class="hot-sec"><div class="tg-head">' +
+        '<span class="tg-name">' + T("热门文档") + '</span>' +
+        '<span class="tg-n">' + docs.length + '</span></div>' +
+        '<div class="hot-docs">' + docs.map(function (d, i) {
+          var meta = [];
+          if (d.page_count) meta.push(TF("{0} 页", d.page_count));
+          if (d.family) meta.push(d.family);
+          return '<a class="hot-doc" href="' + PREFIX + '/r/' + esc(d.id) + '" data-read="' + esc(d.id) + '">' +
+            hotRank(i) +
+            '<span class="dr-icon k-' + esc(fmtIcon(d.kind)) + '"><svg width="20" height="20" aria-hidden="true">' +
+            '<use href="#i-fmt-' + esc(fmtIcon(d.kind)) + '"/></svg></span>' +
+            '<span class="hd-main">' +
+            '<span class="dr-title">' + esc(dt(d)) + '</span>' +
+            '<span class="hd-meta">' + meta.map(esc).join(' · ') + '</span>' +
+            '</span>' +
+            '<span class="tr-side">' +
+            '<span class="hot-n">' + esc(TF("{0} 人看过", d.readers || 0)) + '</span>' +
+            '<span class="hot-v">' + esc(TF("浏览 {0} 次", d.views || 0)) + '</span>' +
+            '</span></a>';
+        }).join('') + '</div></div>';
+    }
+
+    html += TH("<p class=\"hot-foot\">按「看过的人数」排：一个人反复刷不会把一份文档顶上去。数据来自真实的打开与下载，最近 {0} 天。</p>", days);
+    $('#hotBody').innerHTML = html;
   }
 
   var topicSort = 'manual';
@@ -1600,6 +1716,15 @@
   //
   // 子页是 <a href> 直接跳的（本项目是 MPA，全站都这么走），
   // 由 boot() 读 location.pathname 决定渲染哪个子页。
+
+  // 真实路径路由：/topics（专题总览）、/hot（热榜）。
+  // 返回 ''/null 的区别不重要 —— 这里只判断「是不是这两个页面」。
+  function simpleRoute() {
+    var rel = location.pathname;
+    if (PREFIX && rel.indexOf(PREFIX) === 0) rel = rel.slice(PREFIX.length);
+    var m = rel.match(/^\/(topics|hot)\/?$/);
+    return m ? m[1] : '';
+  }
 
   function meRoute() {
     var rel = location.pathname;
@@ -2680,8 +2805,19 @@
     var btnTopics = $('#btnTopics');
     if (btnTopics) btnTopics.addEventListener('click', function () {
       closeSidebar();
-      history.replaceState(null, '', PREFIX + '/');
+      history.replaceState(null, '', PREFIX + '/topics');
       showTopics();
+    });
+    // 热榜时间窗：24 小时 / 7 天 / 30 天
+    var hotSeg = $('#hotSeg');
+    if (hotSeg) hotSeg.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-hot-days]');
+      if (!b) return;
+      var d = Number(b.getAttribute('data-hot-days')) || 7;
+      if (d === state.hotDays) return;
+      state.hotDays = d;
+      hotSegSync();
+      showHot();
     });
     var btnNewFam = $('#btnNewFam');
     if (btnNewFam) btnNewFam.addEventListener('click', function () { openFamEditor(null); });
@@ -2689,8 +2825,7 @@
     if (btnTBack) btnTBack.addEventListener('click', function () {
       state.topicId = '';
       topicMonth = '';
-      history.replaceState(null, '', PREFIX + '/');
-      document.title = T("全文档 · 课件与文档库");
+      history.replaceState(null, '', PREFIX + '/topics');
       showTopics();
     });
     var btnTEdit = $('#btnTopicEdit');
@@ -2942,7 +3077,7 @@
       // 「其他专题 · 点开看」→ 专题总览
       var allTopics = e.target.closest('[data-topics-all]');
       if (allTopics) {
-        history.replaceState(null, '', PREFIX + '/');
+        history.replaceState(null, '', PREFIX + '/topics');
         showTopics();
       }
     });
@@ -3126,6 +3261,7 @@
       //   4) 返回时的合集上下文
       //   5) 默认书架
       var mr = meRoute();
+      var sr = simpleRoute();
       var deepTopic = new URLSearchParams(location.search).get('topic') || '';
       // 从 /me/collections 点进来：「我的」里没有合集视图，得跳回主页再看，
       // 用一次性 sessionStorage 把目标合集带过去（用完即删）。
@@ -3136,6 +3272,10 @@
       } catch (e) {}
       if (mr !== null) {
         p = mr === '' ? showMeHub() : showMeSub(mr);
+      } else if (sr === 'topics') {
+        p = showTopics();
+      } else if (sr === 'hot') {
+        p = showHot();
       } else if (openColl) {
         p = Promise.resolve(showCollection(openColl));
       } else if (deepTopic) {
