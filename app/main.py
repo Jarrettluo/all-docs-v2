@@ -21,8 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (agent, audit, auth, db, families, hot, i18n, parse as parser,
-               ratelimit, search as searcher, service, share, store, timeutil,
-               tokens, users)
+               ratelimit, search as searcher, service, settings, share, store,
+               tasks, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -311,6 +311,13 @@ def _startup() -> None:
             print(f"[startup] 重新排队 {len(stuck)} 个遗留解析任务", flush=True)
     except Exception as e:
         print(f"[startup] 遗留任务重排失败: {e}", flush=True)
+
+    # 进程内定时任务（回收站/审计过期清理）。启动后先等 90 秒再开始扫，
+    # 别和上面这些启动动作抢连接。参数在系统管理页能改（存 app_settings）。
+    try:
+        tasks.start()
+    except Exception as e:
+        print(f"[startup] 定时任务启动失败: {e}", flush=True)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1107,6 +1114,62 @@ async def admin_audit_purge(request: Request):
 
 # ---------------- 系统管理：统计 ----------------
 
+# ---------------- 系统管理：定时任务 ----------------
+#
+# 两件事（回收站过期清理 / 审计过期清理）原本靠 cron + .env 里的保留天数，
+# 管理员想调天数得出机器改文件重启。改成：
+#   · 进程内调度（app/tasks.py），参数存 app_settings
+#   · 这个分页把所有任务、上次执行结果、可调参数摆出来
+#   · 能改周期（小时，0=关）与保留天数，还能「立即执行」一次
+#
+# 权限一律 manage（和其余管理接口一致）。
+
+@app.get("/api/admin/tasks")
+def admin_tasks(request: Request):
+    _require(request, "manage")
+    return out(tasks.state())
+
+
+@app.post("/api/admin/tasks/{job_id}")
+async def admin_task_update(job_id: str, request: Request):
+    """改周期 / 保留天数。body: {hours?, keep_days?}"""
+    me_row = _require(request, "manage")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    try:
+        st = tasks.update(job_id,
+                          hours=body.get("hours") if "hours" in body else None,
+                          keep_days=body.get("keep_days") if "keep_days" in body else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    audit.log(audit.UPDATE, user_row=me_row, target_type="task", target_id=job_id,
+              target_name="定时任务", ip=_client_ip(request),
+              detail="改设置 " + json.dumps({k: body[k] for k in body if k in
+                                             ("hours", "keep_days")}, ensure_ascii=False))
+    return out(st)
+
+
+@app.post("/api/admin/tasks/{job_id}/run")
+async def admin_task_run(job_id: str, request: Request):
+    """立即跑一次（不等到期）。清理不可逆，前端应二次确认。"""
+    me_row = _require(request, "manage")
+    try:
+        res = tasks.run_now(job_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if res.get("skipped"):
+        return out({"ok": False, "skipped": True, "n": 0,
+                    "detail": res.get("detail") or ""})
+    audit.log(audit.UPDATE, user_row=me_row, target_type="task", target_id=job_id,
+              target_name="定时任务", ip=_client_ip(request),
+              detail=f"手动执行，处理 {res.get('n')} 项"
+                     + (f"（{res['detail'][:120]}）" if res.get("detail") else ""))
+    return out(res)
+
+
 @app.get("/api/admin/tags")
 def admin_tags(request: Request):
     """标签清单（带份数）。
@@ -1670,10 +1733,10 @@ def doc_delete(doc_id: str, request: Request):
     if ok and row:
         audit.log(audit.DELETE, user_row=me_row, target_type="doc", target_id=doc_id,
                   target_name=row.get("title") or "", ip=_client_ip(request),
-                  detail=f"移入回收站（{service.TRASH_KEEP_DAYS} 天内可恢复）"
+                  detail=f"移入回收站（{service.trash_keep_days()} 天内可恢复）"
                          f" 大小 {row.get('size') or 0} 字节")
     return out({"deleted": ok, "trash": True,
-                "keep_days": service.TRASH_KEEP_DAYS})
+                "keep_days": service.trash_keep_days()})
 
 
 # ---------------- 回收站 ----------------
@@ -2640,7 +2703,7 @@ def bulk(request: Request, payload: dict = Body(...)):
                       target_name=row.get("title") or "",
                       ip=_client_ip(request),
                       detail=f"批量删除（移入回收站，"
-                             f"{service.TRASH_KEEP_DAYS} 天内可恢复）"
+                             f"{service.trash_keep_days()} 天内可恢复）"
                              f" 大小 {row.get('size') or 0} 字节")
 
         if denied:

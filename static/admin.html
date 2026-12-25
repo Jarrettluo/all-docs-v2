@@ -42,6 +42,7 @@
   <button class="adm-tab" data-tab="tokens" role="tab">令牌</button>
   <button class="adm-tab" data-tab="tags" role="tab">标签</button>
   <button class="adm-tab" data-tab="trash" role="tab">回收站</button>
+  <button class="adm-tab" data-tab="tasks" role="tab">定时</button>
 </nav>
 
 <main class="adm-main">
@@ -304,6 +305,19 @@
       <span id="trashPageInfo"></span>
       <button class="adm-btn" id="trashNext">下一页</button>
     </div>
+  </section>
+
+  <!-- ============ 定时 ============ -->
+  <section class="adm-panel" id="panel-tasks" hidden>
+    <div class="adm-toolbar">
+      <span class="adm-count" id="taskCount"></span>
+      <div class="adm-spacer"></div>
+    </div>
+    <div class="adm-note-line">
+      这些任务在服务进程里定时跑（每 60 秒看一次谁到点了）。周期填 0 就关掉；
+      改完下一个周期生效，不用重启。清理不可恢复，先确认保留天数再手动执行。
+    </div>
+    <div class="adm-tasklist" id="taskList"></div>
   </section>
 
   <!-- ============ 手机端整页详情（桌面端不用，走抽屉） ============ -->

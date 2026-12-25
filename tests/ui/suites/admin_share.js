@@ -16,10 +16,10 @@ exports.run = async function (s, R, ctx) {
   const tabs = await s.page.evaluate(() =>
     Array.from(document.querySelectorAll('.adm-tab')).map(b => ({
       key: b.getAttribute('data-tab'), text: b.textContent.trim() })));
-  const wantTabs = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash'];
+  const wantTabs = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks'];
   const gotKeys = tabs.map(t => t.key);
   await s.checkWithShot(wantTabs.every(k => gotKeys.includes(k)),
-    '管理页八个分页标签齐全', `实际 ${gotKeys.join(',')}`);
+    '管理页九个分页标签齐全（含「定时」）', `实际 ${gotKeys.join(',')}`);
 
   // 统计页有卡片
   await s.wait(1200);
@@ -27,7 +27,7 @@ exports.run = async function (s, R, ctx) {
   await s.checkWithShot(cards >= 4, '统计页渲染出概览卡片', `实际 ${cards}`);
 
   // 逐页切换，每页都要有内容而非白屏
-  for (const t of ['docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash']) {
+  for (const t of ['docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks']) {
     await s.page.evaluate((k) => {
       const b = document.querySelector(`.adm-tab[data-tab="${k}"]`);
       if (b) b.click();
@@ -38,13 +38,14 @@ exports.run = async function (s, R, ctx) {
       return p && !p.hidden;
     }, t);
     // 各分页的容器不统一：文档/审计/分享/令牌/回收站是表格行，
-    // 用户是 .adm-usercard 卡片，统计是 .adm-card，标签是表格行。
+    // 用户是 .adm-usercard 卡片，统计是 .adm-card，标签是表格行，
+    // 定时是 .adm-task 卡片。
     // 只数 tbody tr 会把「用户」误判成空（实际有 2 张卡片）。
     const rows = await s.page.evaluate((k) => {
       const p = document.getElementById('panel-' + k);
       if (!p) return -1;
       return p.querySelectorAll(
-        'tbody tr, .adm-card, .adm-usercard, .adm-bar-row'
+        'tbody tr, .adm-card, .adm-usercard, .adm-bar-row, .adm-task'
       ).length;
     }, t);
     await s.checkWithShot(panelShown, `切到「${t}」分页`);

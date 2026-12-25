@@ -35,6 +35,7 @@ SUITES = [
     ("回收站与版本", "test_lifecycle"),
     ("管理与智能体", "test_admin_agent"),
     ("热榜与导航", "test_hot"),
+    ("定时任务", "test_sched"),
 ]
 
 

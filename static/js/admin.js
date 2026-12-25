@@ -431,7 +431,8 @@
       loaded[name] = true;
       ({ stats: loadStats, docs: loadDocs, audit: loadAudit,
          shares: loadShares, users: loadUsers, tokens: loadTokens,
-         trash: loadTrash, tags: loadTags, families: loadFamilies })[name]();
+         trash: loadTrash, tags: loadTags, families: loadFamilies,
+         tasks: loadTasks })[name]();
     }
     if (history.replaceState) {
       history.replaceState(null, '', '#' + name);
@@ -1250,6 +1251,84 @@
     trashState.offset += trashState.limit;
     loadTrash(true);
   });
+
+  // ================= 定时 =================
+  //
+  // 回收站过期清理 / 审计过期清理。周期与保留天数都在这儿改，
+  // 改完存 app_settings，服务进程下一个 tick 就按新值跑（不用重启）。
+  // 「立即执行」是不可逆的清理，所以必须二次确认，且确认框里写明保留天数。
+  function loadTasks() {
+    api('/admin/tasks').then(function (d) {
+      $('#taskCount').textContent = TF("共 {0} 个任务", d.jobs.length);
+      $('#taskList').innerHTML = d.jobs.map(function (j) {
+        var last = j.last;
+        var lastTxt = last
+          ? TH("{0} · 处理 {1} {2} · 耗时 {3}ms", esc(last.at), last.n, esc(j.unit),
+               last.ms)
+          : T("还没跑过");
+        var lastCls = last ? (last.ok ? 'ok' : 'bad') : 'mute';
+        var off = Number(j.hours) === 0;
+        // 状态徽标：关掉的任务要一眼看出来。不能只靠输入框里的 0 ——
+        // 那看起来像「周期很短」而不是「停用」。
+        var stateBadge = off
+          ? TH("<span class=\"adm-badge mute\">已关闭</span>")
+          : TH("<span class=\"adm-badge ok\">已启用</span>");
+        var nextTxt = j.next_at ? TF("下次 {0}", fmtDate(j.next_at)) : T("已关闭");
+        var keep = j.keep ? TH("<label class=\"adm-taskfield\">" +
+          "<span>{0}</span>" +
+          "<input class=\"adm-input sm\" type=\"number\" min=\"{1}\" max=\"{2}\" " +
+          "value=\"{3}\" data-tkeep=\"{4}\"><em>天</em></label>",
+          esc(j.keep.label), j.keep.min, j.keep.max, j.keep.value, esc(j.id)) : '';
+        return TH("<div class=\"adm-task\" data-task=\"{0}\">" +
+          "<div class=\"adm-taskhead\"><span class=\"adm-taskname\">{1}</span>{2}</div>" +
+          "<div class=\"adm-taskdesc\">{3}</div>" +
+          "<div class=\"adm-taskgrid\">" +
+          "<label class=\"adm-taskfield\"><span>周期</span>" +
+          "<input class=\"adm-input sm\" type=\"number\" min=\"0\" max=\"720\" " +
+          "value=\"{4}\" data-thours=\"{5}\"><em>小时（0 = 关）</em></label>{6}" +
+          "</div>" +
+          "<div class=\"adm-taskmeta\">" +
+          "<span class=\"adm-badge {7}\">{8}</span>" +
+          "<span class=\"adm-taskwhen\">{9}</span></div>" +
+          "<div class=\"adm-taskacts\">" +
+          "<button class=\"adm-btn sm\" data-tsave=\"{10}\">保存</button>" +
+          "<button class=\"adm-btn sm danger\" data-trun=\"{11}\">立即执行</button>" +
+          "</div></div>",
+          esc(j.id), esc(j.label), stateBadge,
+          esc(j.desc), j.hours, esc(j.id), keep,
+          lastCls, esc(lastTxt), esc(nextTxt), esc(j.id), esc(j.id));
+      }).join('') || TH("<p class=\"adm-empty\">没有定时任务</p>");
+
+      $$('#taskList [data-tsave]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-tsave');
+          var box = b.closest('.adm-task');
+          var hours = box.querySelector('[data-thours]').value;
+          var keepEl = box.querySelector('[data-tkeep]');
+          var body = { hours: Number(hours) };
+          if (keepEl) body.keep_days = Number(keepEl.value);
+          post('/admin/tasks/' + id, body).then(function () {
+            toast(T("已保存")); loadTasks();
+          }).catch(function (e) { toast(e.message); });
+        });
+      });
+      $$('#taskList [data-trun]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-trun');
+          var job = d.jobs.filter(function (x) { return x.id === id; })[0] || {};
+          var keep = job.keep ? TF("（保留 {0} 天）", job.keep.value) : '';
+          if (!confirm(TF("立即执行「{0}」{1}？\n清理不可恢复。", job.label || id, keep))) return;
+          post('/admin/tasks/' + id + '/run', {}).then(function (r) {
+            toast(r.skipped ? T("另一个进程正在跑，稍后再试")
+              : TF("已执行，处理 {0} 项", r.n));
+            loadTasks();
+          }).catch(function (e) { toast(e.message); });
+        });
+      });
+    }).catch(function (e) {
+      $('#taskList').innerHTML = '<p class="adm-empty">' + esc(e.message) + '</p>';
+    });
+  }
 
   // ================= 专题 =================
   //

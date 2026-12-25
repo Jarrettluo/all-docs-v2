@@ -28,6 +28,10 @@
 """
 from __future__ import annotations
 
+import os
+import threading
+import time
+
 from . import db, timeutil
 
 # 允许的时间窗。接口只认这三个值 —— 别的值一律回落到 7 天，
@@ -183,14 +187,68 @@ def summary(days: int = DEFAULT_DAYS, *, admin: bool = False) -> dict:
     }
 
 
+# ---------------- 结果缓存 ----------------
+#
+# 为什么用进程内字典而不是 Redis
+# ------------------------------
+# · 这套服务是 uvicorn workers=1 的单进程，进程内缓存和 Redis 拿到的收益完全一样，
+#   却不用多一个依赖和一个要运维的进程（项目里连 redis-py 都没装）。
+# · 热榜是「看排行」：60 秒前的数据没人能察觉，但足以把连续刷新/并发点击
+#   从 N 次聚合压成 1 分钟 1 次。
+# · 多进程那天再说 —— 到那时把这张表换成 Redis 就行，接口形状不用变。
+#
+# 缓存键必须带 admin：管理员能看到 admin_only 专题下的内容，普通用户看不到，
+# 两者结果不同。键里漏了它就会把管理员的榜单喂给普通用户（泄露）。
+# 缓存时长（秒）。设成 0 就关掉 —— 测试实例用 0，免得「刚读了一份文档
+# 立刻查热榜」读到的是上一秒的旧结果，让用例时好时坏。
+_CACHE_TTL = float(os.environ.get("HOT_CACHE_TTL", "60") or 0)
+_cache: dict[tuple, tuple[float, dict]] = {}
+_cache_lock = threading.Lock()
+
+
+def _cache_get(key: tuple):
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < _CACHE_TTL:
+            return hit[1]
+        if hit:
+            _cache.pop(key, None)
+    return None
+
+
+def _cache_put(key: tuple, val: dict) -> None:
+    # 键空间很小（最多 3 个窗口 × 50 个 limit × 2 种身份），
+    # 不会无限增长，就不做 LRU 了；顺手清一下过期的，避免长跑进程里留旧对象。
+    now = time.time()
+    with _cache_lock:
+        for k in [k for k, v in _cache.items() if now - v[0] >= _CACHE_TTL]:
+            _cache.pop(k, None)
+        _cache[key] = (now, val)
+
+
+def clear_cache() -> None:
+    """清空热榜缓存（测试/管理用）。"""
+    with _cache_lock:
+        _cache.clear()
+
+
 def payload(days=7, limit=12, *, admin: bool = False) -> dict:
-    """热榜接口的整体返回。"""
+    """热榜接口的整体返回。带 60 秒进程内缓存。"""
     d = _days(days)
     n = _limit(limit)
-    return {
+    key = (d, n, bool(admin))
+    if _CACHE_TTL > 0:
+        hit = _cache_get(key)
+        if hit is not None:
+            return hit
+    val = {
         "days": d,
         "windows": list(WINDOWS),
         "docs": top_docs(d, n, admin=admin),
         "families": top_families(d, min(n, 10), admin=admin),
         "summary": summary(d, admin=admin),
     }
+    if _CACHE_TTL > 0:
+        _cache_put(key, val)
+    return val

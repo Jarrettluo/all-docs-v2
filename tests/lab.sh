@@ -108,6 +108,9 @@ export AGENT_KEY_PATH=$WORK/data/agent_key.txt
 export ADMIN_PASSWORD_HASH=''
 export ALLOW_REGISTER=1
 export APP_TZ=Asia/Shanghai
+# 热榜的 60 秒结果缓存关掉：用例里「刚读一份文档，立刻查 24 小时榜」
+# 必须立刻看到自己那条，缓存开着会时好时坏（生产不受影响）。
+export HOT_CACHE_TTL=0
 export PYTHONPATH=$SRC
 exec python3 -m uvicorn app.main:app --host 127.0.0.1 --port $PORT --workers 1
 EOF
@@ -198,6 +201,7 @@ export AGENT_KEY_PATH=$UI_WORK/data/agent_key.txt
 export ADMIN_PASSWORD_HASH=''
 export ALLOW_REGISTER=1
 export APP_TZ=Asia/Shanghai
+export HOT_CACHE_TTL=0
 export PYTHONPATH=$SRC
 exec python3 -m uvicorn app.main:app --host 127.0.0.1 --port $UI_PORT --workers 1
 EOF2

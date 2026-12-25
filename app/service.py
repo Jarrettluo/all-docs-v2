@@ -608,7 +608,20 @@ def save_local_path(path: str, extra: dict | None = None) -> dict:
         return save_upload(os.path.basename(path), f, extra)
 
 
+# 回收站保留天数的默认值（环境变量可覆盖）。
+# 运行时真正生效的是 trash_keep_days()：管理员在系统管理页能改，
+# 改完存在 app_settings 里，下一个清理周期就生效，不用改 .env 重启。
 TRASH_KEEP_DAYS = int(os.environ.get("TRASH_KEEP_DAYS", "30"))
+
+
+def trash_keep_days() -> int:
+    """当前生效的回收站保留天数：设置页 > 环境变量 > 默认 30 天。"""
+    try:
+        from . import settings
+        n = settings.get_int("trash_keep_days", TRASH_KEEP_DAYS)
+    except Exception:
+        n = TRASH_KEEP_DAYS
+    return max(1, min(int(n or TRASH_KEEP_DAYS), 365))
 
 
 def delete_doc(doc_id: str) -> bool:
@@ -703,24 +716,25 @@ def trash_list(limit: int = 100, offset: int = 0, owner_id: str = "") -> dict:
         "ORDER BY t.deleted_at DESC LIMIT ? OFFSET ?", args + [limit, offset])
 
     now = time.time()
+    keep = trash_keep_days()
     items = []
     for r in rows:
         d = db.row_to_doc(dict(r))
         d["owner_name"] = r.get("owner_nick") or r.get("owner_name") or ""
         # 还剩几天自动清理：让人知道「不恢复就没了」
-        left = TRASH_KEEP_DAYS
+        left = keep
         ts = (r.get("deleted_at") or "").strip()
         if ts:
             try:
                 from datetime import datetime
                 t0 = datetime.fromisoformat(ts.replace("Z", "")).timestamp()
-                left = max(0, TRASH_KEEP_DAYS - int((now - t0) / 86400))
+                left = max(0, keep - int((now - t0) / 86400))
             except Exception:
-                left = TRASH_KEEP_DAYS
+                left = keep
         d["days_left"] = left
         items.append(d)
 
-    return {"items": items, "total": int(total["c"]), "keep_days": TRASH_KEEP_DAYS}
+    return {"items": items, "total": int(total["c"]), "keep_days": keep}
 
 
 def purge_expired() -> int:
@@ -731,7 +745,7 @@ def purge_expired() -> int:
     """
     try:
         from datetime import datetime, timedelta
-        cutoff = (datetime.now() - timedelta(days=TRASH_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+        cutoff = (datetime.now() - timedelta(days=trash_keep_days())).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         return 0
     rows = db.q("SELECT id FROM docs WHERE COALESCE(deleted_at,'')<>'' AND deleted_at<?",
