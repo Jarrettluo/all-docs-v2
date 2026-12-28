@@ -59,18 +59,33 @@
   //
   // 用 scrollTop + clientHeight >= scrollHeight - 240 提前触发，
   // 不等真正触底 —— 触底才请求会让用户看到空白等待。
+  //
+  // 桌面：表格自己滚（.adm-grow 限高），监听容器 scroll。
+  // 手机：改成整页滚了（.adm-grow 不限高），容器不再产生 scroll 事件 ——
+  //       必须监听 window，并且要判「这张表已经滚进视野底部」，
+  //       否则隐藏分页或还没滚到的表也会被别的页面滚动带着触发。
   function onNearBottom(wrap, fn) {
     if (!wrap) return;
     var timer = null;
-    wrap.addEventListener('scroll', function () {
-      if (!isMobile()) return;
+    function check() {
       if (timer) return;                     // 节流：一次滚动只触发一次
       timer = setTimeout(function () {
         timer = null;
-        var left = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
+        var left;
+        if (isMobile()) {
+          var box = wrap.getBoundingClientRect();
+          if (!box.height && !box.width) return;        // 隐藏的分页
+          var vh = window.innerHeight || document.documentElement.clientHeight;
+          if (box.bottom - vh > 400) return;            // 表还没滚到屏幕底部附近
+          left = document.documentElement.scrollHeight - (window.scrollY || 0) - vh;
+        } else {
+          left = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
+        }
         if (left < 240) fn();
       }, 120);
-    }, { passive: true });
+    }
+    wrap.addEventListener('scroll', function () { if (!isMobile()) check(); }, { passive: true });
+    window.addEventListener('scroll', function () { if (isMobile()) check(); }, { passive: true });
   }
 
   function fmtSize(n) {
@@ -164,6 +179,20 @@
     return audState;
   }
 
+  // 手机端是整页滚动（表格容器不再滚），所以「滚动位置」要读 window。
+  // 桌面仍读表格容器自己的 scrollTop。
+  function panelScroll(name) {
+    if (isMobile()) return window.scrollY || 0;
+    var wrap = $('#panel-' + name + ' .adm-table-wrap');
+    return wrap ? wrap.scrollTop : 0;
+  }
+  function setPanelScroll(name, y) {
+    if (!y) return;
+    if (isMobile()) { window.scrollTo(0, y); return; }
+    var wrap = $('#panel-' + name + ' .adm-table-wrap');
+    if (wrap) wrap.scrollTop = y;
+  }
+
   function stateObj() {
     // 把各分页的筛选与页码、以及表格滚动位置一起存
     var o = { tab: current, filters: {}, scroll: {} };
@@ -174,13 +203,19 @@
       f.offset = st.offset;
       if (name === 'tokens') { f.sort = tokState.sort; f.dir = tokState.dir; }
       o.filters[name] = f;
-      var wrap = $('#panel-' + name + ' .adm-table-wrap');
-      o.scroll[name] = wrap ? wrap.scrollTop : 0;
+      // 手机上 window.scrollY 是所有分页共用的一个值，
+      // 只有当前正在看的那一页有意义，其余记 0（免得恢复时乱跳）
+      o.scroll[name] = (isMobile() && name !== current) ? 0 : panelScroll(name);
     });
-    var sw = $('#panel-shares .adm-table-wrap');
-    var tw = $('#panel-tokens .adm-table-wrap');
-    o.scroll.shares = sw ? sw.scrollTop : 0;
-    o.scroll.tokens = tw ? tw.scrollTop : 0;
+    if (isMobile()) {
+      if (current !== 'shares') o.scroll.shares = 0;
+      if (current !== 'tokens') o.scroll.tokens = 0;
+    } else {
+      var sw = $('#panel-shares .adm-table-wrap');
+      var tw = $('#panel-tokens .adm-table-wrap');
+      o.scroll.shares = sw ? sw.scrollTop : 0;
+      o.scroll.tokens = tw ? tw.scrollTop : 0;
+    }
     return o;
   }
 
@@ -527,10 +562,7 @@
     $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-' + back; });
     // 恢复滚动位置（详情页前存过）
     var st = readState();
-    if (st && st.scroll && st.scroll[back] != null) {
-      var wrap = $('#panel-' + back + ' .adm-table-wrap');
-      if (wrap) wrap.scrollTop = st.scroll[back];
-    }
+    if (st && st.scroll && st.scroll[back] != null) setPanelScroll(back, st.scroll[back]);
     // calls 不是真 tab：回到它时页签高亮仍留在「令牌」上
     current = back === 'calls' ? 'tokens' : back;
     detailFrom = '';
@@ -710,6 +742,9 @@
     }
     if (name === 'menu') {
       renderMenu();
+      window.scrollTo(0, 0);
+    } else if (mob) {
+      // 手机整页滚动：换分区要回到顶部（上一个分区的滚动位置不该带过来）
       window.scrollTo(0, 0);
     }
     try { sessionStorage.setItem('adm:tab', name); } catch (e) {}
@@ -1930,10 +1965,7 @@
   function enterCalls(tokenRow, legacy) {
     // 记下从哪来，返回时回到令牌页（而不是 stats）
     detailFrom = 'tokens';
-    try {
-      var tw = $('#panel-tokens .adm-table-wrap');
-      tokScroll = tw ? tw.scrollTop : 0;
-    } catch (e) { tokScroll = 0; }
+    tokScroll = panelScroll('tokens');
     callsState = { token: tokenRow, legacy: !!legacy, kind: '', days: '',
                    offset: 0, limit: 50, total: 0, items: [], loading: false };
     $('#callKind').value = '';
@@ -1951,6 +1983,8 @@
     $('#callsSub').textContent = sub;
     $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-calls'; });
     try { document.body.classList.add('adm-hide-mobbar'); } catch (e) {}
+    // 手机是整页滚动：换到调用记录这一页要从头看（不然会停在令牌列表滚到的位置）
+    if (isMobile()) window.scrollTo(0, 0);
     loadCalls(false);
   }
 
@@ -2019,8 +2053,7 @@
     $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-tokens'; });
     current = 'tokens';
     renderTokens();
-    var tw = $('#panel-tokens .adm-table-wrap');
-    if (tw) tw.scrollTop = tokScroll || 0;
+    setPanelScroll('tokens', tokScroll || 0);
   });
   $('#callKind').addEventListener('change', function () {
     callsState.kind = this.value; callsState.offset = 0; callsState.items = [];
@@ -2457,8 +2490,7 @@
       // 表格滚动位置：要等数据渲染完再恢复
       if (st && st.scroll) {
         setTimeout(function () {
-          var wrap = $('#panel-' + target + ' .adm-table-wrap');
-          if (wrap && st.scroll[target]) wrap.scrollTop = st.scroll[target];
+          setPanelScroll(target, st.scroll[target]);
         }, 900);
       }
     }).catch(function () {
@@ -2469,14 +2501,23 @@
   // 表格滚动位置：滚动停止后再存，避免每帧都写 sessionStorage
   var scrollTimer = null;
   function bindScrollSave() {
+    function onScroll() {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(saveState, 300);
+    }
     ['docs', 'audit', 'searches', 'shares', 'tokens'].forEach(function (name) {
       var wrap = $('#panel-' + name + ' .adm-table-wrap');
       if (!wrap) return;
-      wrap.addEventListener('scroll', function () {
-        clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(saveState, 300);
-      });
+      wrap.addEventListener('scroll', onScroll, { passive: true });
     });
+    // 手机整页滚动：window 也要存（表格容器已不滚）。
+    // 详情页打开时不要存 —— openDetail 会 scrollTo(0,0)，这一下会触发
+    // scroll 事件、300ms 后把「列表的滚动位置」覆写成 0，返回就回不到原处。
+    window.addEventListener('scroll', function () {
+      if (!isMobile()) return;
+      if (!$('#panel-detail').hidden) return;
+      onScroll();
+    }, { passive: true });
   }
   // 筛选变动立刻存（用户可能直接关页面）
   ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',

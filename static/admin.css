@@ -467,10 +467,14 @@ body.adm {
      真实路由 /admin/<key>」。页签条整条藏掉，分区页顶部换成
      「‹ 返回 + 分区名」，返回回目录；目录页保留页头那个「返回 /me」。 */
   body.adm-mobile .adm-tabs { display: none; }
+  /* 手机端整页滚动（见下面 .adm-grow / .adm-table-wrap）：
+     页头和「‹ 返回 + 分区名」都跟着滑走，把屏幕让给内容。
+     以前 `position: sticky` 会常驻 52 + 60px，等于永远少 112px。 */
+  .adm-top { position: static; }
   body.adm-sub .adm-mobbar {
     display: flex; align-items: center; gap: 10px;
-    padding: 11px 0 9px; background: var(--paper);
-    position: sticky; top: 52px; z-index: 30;
+    padding: 10px 0 12px; margin-bottom: 16px; background: var(--paper);
+    position: static;
     border-bottom: 1px solid var(--line);
   }
   body.adm-sub .adm-back { display: none; }
@@ -512,7 +516,11 @@ body.adm {
   /* 表格在手机上改成「卡片式行」，规则统一放在文件末尾的
      「手机端整页详情」那一段里，这里只留高度与字号 */
   .adm-table { font-size: 12px; }
-  .adm-grow { max-height: calc(100dvh - 210px); }
+  /* 手机上不再「列表内部滚动」：屏幕本来就小，列表滚的时候上面的
+     标题 + 搜索框一动不动占掉一大块，内容区只剩一半。改成让整页滚，
+     一条长列表就到底了，页头跟着滑走。 */
+  .adm-grow { max-height: none; }
+  .adm-table-wrap { overflow: visible; }
 
   .adm-drawer { width: 100%; }
   .adm-drawer-body { padding: 15px 15px 90px; }
@@ -705,6 +713,11 @@ body.adm {
   background: var(--paper);
 }
 #callsSub { margin: -8px 0 0; }
+/* 手机端整页滚动 → 返回条不 sticky，和下面的筛选拉开一点距离 */
+@media (max-width: 820px) {
+  .adm-callsbar { position: static; padding: 2px 0 12px; }
+  #callsSub { margin: 12px 0 0; }
+}
 .col-ms { width: 68px; }
 .col-agent { width: 160px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #panel-calls .adm-table td.col-title { max-width: none; }

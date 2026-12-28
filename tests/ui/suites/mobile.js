@@ -284,11 +284,14 @@ exports.run = async function (s, R, ctx) {
   await adm.checkWithShot(pagerHidden, '手机端文档列表隐藏翻页按钮');
 
   // 滚动到底应自动加载更多
+  // 手机端是整页滚动（列表容器不再内部滚，见 admin.css 的 .adm-grow），
+  // 所以要滚 window，而不是滚 .adm-table-wrap。
   const before = await adm.count('#docRows tr');
-  await adm.page.evaluate(() => {
-    const w = document.querySelector('#panel-docs .adm-table-wrap');
-    if (w) w.scrollTop = w.scrollHeight;
-  });
+  await adm.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await adm.wait(300);
+  await adm.page.evaluate(() => window.scrollBy(0, -200));
+  await adm.wait(300);
+  await adm.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await adm.wait(2600);
   const after = await adm.count('#docRows tr');
   if (before >= 50) {
