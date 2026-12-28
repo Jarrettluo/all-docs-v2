@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.parse
 
 PW = "Test1234!"
 
@@ -252,6 +253,68 @@ def run(c: "Client", R: "Report", ctx: dict):
     r = u.get("/api/agent/key")
     R.eq(r.status, 200, "agent/key 返回迁移提示")
     R.check(bool((r.data or {}).get("msg")), "提示内容非空")
+
+    # ══════════════════════════════════════════════════════
+    R.section("N2. 用户检索记录（系统管理 → 检索）")
+
+    R.eq(c.anon().get("/api/admin/searches").status, 401, "未登录取不到检索记录")
+    R.eq(u.get("/api/admin/searches").status, 403, "普通用户看不了检索记录")
+
+    r = adm.get("/api/admin/searches")
+    R.eq(r.status, 200, "检索记录接口可读")
+    d = r.data or {}
+    for k in ("items", "total", "summary", "users"):
+        R.check(k in d, f"检索记录返回 {k}")
+
+    # 一个独特的词，避免和前面用例的检索混淆
+    kw = "星舰回收自测词"
+    r = u.get("/api/search?q=" + urllib.parse.quote(kw) + "&limit=5")
+    R.eq(r.status, 200, "普通用户可检索")
+    r = adm.get("/api/admin/searches?q=" + urllib.parse.quote(kw) + "&days=1")
+    items = (r.data or {}).get("items") or []
+    R.check(len(items) >= 1, "检索被记入检索记录", f"实际 {len(items)} 条")
+    row = items[0] if items else {}
+    R.eq(row.get("q"), kw, "记录里的检索词正确")
+    R.check(row.get("who") or row.get("username"), "记录带用户",
+            f"实际 {row.get('who')!r}/{row.get('username')!r}")
+    R.check("total" in row and "hits" in row, "记录带结果数与命中数")
+    R.check(isinstance(row.get("filters"), dict), "记录带筛选项")
+    R.check("top" in row, "记录带命中前列")
+    R.eq((r.data or {}).get("summary", {}).get("n", 0) >= 1, True, "概览有次数")
+    R.check(any(x.get("id") for x in ((r.data or {}).get("users") or [])),
+            "返回用户下拉候选项")
+
+    # 打字延续合并：4 秒内把词越打越长 → 只留最后一条
+    base = "合并测试"
+    u.get("/api/search?q=" + urllib.parse.quote(base))
+    u.get("/api/search?q=" + urllib.parse.quote(base + "前缀"))
+    r = adm.get("/api/admin/searches?q=" + urllib.parse.quote(base) + "&days=1")
+    got = [x.get("q") for x in ((r.data or {}).get("items") or [])]
+    R.check(got.count(base) == 0 and (base + "前缀") in got,
+            "连续打字合并成一条（只留最后那串）", f"实际 {got[:6]}")
+
+    # 翻页（offset>0）不算新的检索
+    before = (adm.get("/api/admin/searches?days=1&limit=1").data or {}).get("total")
+    u.get("/api/search?q=" + urllib.parse.quote(kw) + "&limit=5&offset=5")
+    after = (adm.get("/api/admin/searches?days=1&limit=1").data or {}).get("total")
+    R.eq(after, before, "翻页不新增检索记录")
+
+    # 搜不到东西的词 → 无结果筛选能挑出来
+    # 用纯乱码：中文词会被拆成二元组，"没有" 这类词根很容易在其他文档里命中
+    zkw = "zzqqxxjjkkww9977"
+    u.get("/api/search?q=" + urllib.parse.quote(zkw))
+    r = adm.get("/api/admin/searches?result=zero&days=1&limit=50")
+    zq = [x.get("q") for x in ((r.data or {}).get("items") or [])]
+    R.check(zkw in zq, "无结果筛选能挑出搜不到的词", f"实际 {zq[:5]}")
+    r = adm.get("/api/admin/searches?result=hit&days=1&limit=50")
+    hitq = [x.get("q") for x in ((r.data or {}).get("items") or [])]
+    R.check(zkw not in hitq, "有结果筛选不含有无结果的词")
+
+    # 按用户筛
+    me = u.get("/api/me").data or {}
+    r = adm.get("/api/admin/searches?user_id=" + me.get("id", "") + "&days=1&limit=50")
+    R.check(all(x.get("user_id") == me.get("id") for x in ((r.data or {}).get("items") or [])),
+            "按用户筛选生效")
 
     # ══════════════════════════════════════════════════════
     R.section("O. 页面与静态资源")

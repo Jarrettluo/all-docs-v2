@@ -146,12 +146,14 @@
   var FILTER_MAP = {
     docs: { q: 'docQ', kind: 'docKind', status: 'docStatus', ocr: 'docOcr', sort: 'docSort' },
     audit: { q: 'audQ', action: 'audAction', days: 'audDays' },
+    searches: { q: 'srchQ', user: 'srchUser', result: 'srchResult', days: 'srchDays' },
     tokens: { q: 'tokQ', user: 'tokUser', status: 'tokStatus' }
   };
   // 每个分页的筛选状态存在哪个对象里（上面 FILTER_MAP 的字段名 → 状态对象）
   function filterStateOf(name) {
     if (name === 'docs') return docState;
     if (name === 'tokens') return tokState;
+    if (name === 'searches') return srchState;
     return audState;
   }
 
@@ -469,7 +471,7 @@
     // 懒加载：第一次进这个分页才请求
     if (!loaded[name]) {
       loaded[name] = true;
-      ({ stats: loadStats, docs: loadDocs, audit: loadAudit,
+      ({ stats: loadStats, docs: loadDocs, audit: loadAudit, searches: loadSearches,
          shares: loadShares, users: loadUsers, tokens: loadTokens,
          trash: loadTrash, tags: loadTags, families: loadFamilies,
          tasks: loadTasks })[name]();
@@ -918,6 +920,142 @@
   $('#audToTokens').addEventListener('click', function (e) {
     e.preventDefault();
     switchTab('tokens');
+  });
+
+  // ================= 检索（用户检索记录） =================
+  //
+  // 记的是「人在检索框里搜了什么」（智能体的调用记录在令牌页）。
+  // 服务端会把连续打字合并成一条（见 app/searchlog.py），所以这里
+  // 看到的就是「一次想找什么」，不会是一屏 量子 / 量子通 / 量子通信。
+  var srchState = { q: '', user: '', result: '', days: '7', offset: 0, limit: 50,
+                    total: 0, items: [], loading: false };
+
+  var SRCH_FILTER_LABEL = {
+    kind: T("类型"), family: T("专题"), batch: T("批次"), tag: T("标签"),
+    year: T("年份"), month: T("月份"), unfiled: T("未归类"), mode: T("检索方式")
+  };
+
+  function srchFiltersText(f) {
+    var bits = [];
+    Object.keys(f || {}).forEach(function (k) {
+      if (f[k] === '' || f[k] === null || f[k] === undefined) return;
+      var v = String(f[k]);
+      if (k === 'mode') v = v === 'fuzzy' ? T("模糊") : T("精确");
+      if (k === 'unfiled') v = T("是");
+      bits.push((SRCH_FILTER_LABEL[k] || k) + ': ' + v);
+    });
+    return bits;
+  }
+
+  function loadSearches(append) {
+    if (srchState.loading) return;
+    if (append && srchState.items.length >= srchState.total) return;
+    srchState.loading = true;
+    var qs = ['limit=' + srchState.limit, 'offset=' + srchState.offset];
+    if (srchState.q) qs.push('q=' + encodeURIComponent(srchState.q));
+    if (srchState.user) qs.push('user_id=' + encodeURIComponent(srchState.user));
+    if (srchState.result) qs.push('result=' + srchState.result);
+    if (srchState.days) qs.push('days=' + srchState.days);
+
+    api('/admin/searches?' + qs.join('&')).then(function (d) {
+      srchState.loading = false;
+      srchState.total = d.total;
+      srchState.items = append ? srchState.items.concat(d.items) : (d.items || []).slice();
+
+      // 用户下拉：只列真搜过的人（没搜过的人放进来全是噪音）
+      var sel = $('#srchUser');
+      var want = srchState.user;
+      sel.innerHTML = TH("<option value=\"\">全部用户</option>") +
+        (d.users || []).map(function (u) {
+          return '<option value="' + esc(u.id) + '">' + esc(u.name || u.id) +
+            ' (' + u.count + ')</option>';
+        }).join('');
+      sel.value = (d.users || []).some(function (u) { return u.id === want; }) ? want : '';
+
+      var sum = d.summary || {};
+      $('#srchCount').textContent = TF("共 {0} 条", srchState.total);
+      $('#srchSummary').textContent = TF(
+        "共 {0} 次检索 · {1} 人 · {2} 次无结果", sum.n || 0, sum.users || 0, sum.zero || 0) +
+        ((sum.top || []).length
+          ? ' · ' + T("高频词") + ': ' + sum.top.map(function (t) {
+              return t.q + '×' + t.count;
+            }).join('、')
+          : '');
+
+      var html = (d.items || []).length ? (d.items || []).map(function (x) {
+        var fl = srchFiltersText(x.filters);
+        var flHtml = fl.length
+          ? '<span class="adm-srch-filters">' + fl.map(function (t) {
+              return '<span class="adm-badge mute">' + esc(t) + '</span>';
+            }).join(' ') + '</span>'
+          : '<span style="color:var(--ink-4)">—</span>';
+        var total = Number(x.total || 0);
+        var resHtml = total > 0
+          ? TH("<span class=\"adm-badge ok\">{0}</span> <span class=\"adm-srch-hits\">{1}</span>",
+               TF("{0} 份", total), TF("{0} 处命中", x.hits || 0))
+          : TH("<span class=\"adm-badge bad\">{0}</span>", T("无结果"));
+        var repeat = Number(x.repeats || 1) > 1
+          ? TH("<span class=\"adm-badge warn\">×{0}</span>", x.repeats)
+          : '';
+        return TH("<tr><td class=\"col-time\">{0}</td><td class=\"col-user\">{1}</td><td class=\"col-title\"><b>{2}</b>{3}</td><td>{4}</td><td>{5}</td><td class=\"col-ip\">{6}</td></tr>",
+          esc(fmtDate(x.created_at)), esc(x.who || x.username || '—'),
+          esc(x.q || ''), repeat, flHtml, resHtml, esc(x.ip || '—'));
+      }).join('') : TH("<tr><td colspan=\"6\" class=\"adm-empty\">{0}</td></tr>",
+        T("这段时间还没有人检索"));
+
+      if (append) $('#srchRows').insertAdjacentHTML('beforeend', html);
+      else $('#srchRows').innerHTML = html;
+
+      var page = Math.floor(srchState.offset / srchState.limit) + 1;
+      var pages = Math.max(1, Math.ceil(srchState.total / srchState.limit));
+      $('#srchPageInfo').textContent = TF("{0} / {1}（{2} 条）", page, pages, srchState.total);
+      $('#srchPrev').disabled = srchState.offset <= 0;
+      $('#srchNext').disabled = srchState.offset + srchState.limit >= srchState.total;
+    }).catch(function (e) {
+      srchState.loading = false;
+      if (!append) {
+        $('#srchRows').innerHTML = '<tr><td colspan="6" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      }
+    });
+  }
+
+  var srchTimer = null;
+  $('#srchQ').addEventListener('input', function () {
+    clearTimeout(srchTimer);
+    srchTimer = setTimeout(function () {
+      srchState.q = $('#srchQ').value.trim();
+      srchState.offset = 0; srchState.items = [];
+      loadSearches();
+    }, 280);
+  });
+  $('#srchUser').addEventListener('change', function () {
+    srchState.user = this.value; srchState.offset = 0; srchState.items = [];
+    loadSearches();
+  });
+  $('#srchResult').addEventListener('change', function () {
+    srchState.result = this.value; srchState.offset = 0; srchState.items = [];
+    loadSearches();
+  });
+  $('#srchDays').addEventListener('change', function () {
+    srchState.days = this.value; srchState.offset = 0; srchState.items = [];
+    loadSearches();
+  });
+  $('#srchPrev').addEventListener('click', function () {
+    srchState.offset = Math.max(0, srchState.offset - srchState.limit);
+    srchState.items = [];
+    loadSearches();
+  });
+  $('#srchNext').addEventListener('click', function () {
+    if (srchState.offset + srchState.limit < srchState.total) {
+      srchState.offset += srchState.limit;
+      srchState.items = [];
+      loadSearches();
+    }
+  });
+  onNearBottom($('#panel-searches .adm-table-wrap'), function () {
+    if (srchState.items.length >= srchState.total) return;
+    srchState.offset += srchState.limit;
+    loadSearches(true);
   });
 
   // ================= 分享 =================
@@ -1871,8 +2009,8 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var valid = ['stats', 'docs', 'families', 'audit', 'shares', 'users',
-                   'tokens', 'tags', 'trash'];
+      var valid = ['stats', 'docs', 'families', 'audit', 'searches', 'shares', 'users',
+                   'tokens', 'tags', 'trash', 'tasks'];
 
       // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
       var hash = (location.hash || '').replace('#', '');
@@ -1903,7 +2041,7 @@
   // 表格滚动位置：滚动停止后再存，避免每帧都写 sessionStorage
   var scrollTimer = null;
   function bindScrollSave() {
-    ['docs', 'audit', 'shares', 'tokens'].forEach(function (name) {
+    ['docs', 'audit', 'searches', 'shares', 'tokens'].forEach(function (name) {
       var wrap = $('#panel-' + name + ' .adm-table-wrap');
       if (!wrap) return;
       wrap.addEventListener('scroll', function () {
@@ -1914,7 +2052,8 @@
   }
   // 筛选变动立刻存（用户可能直接关页面）
   ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',
-   'audQ', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus'].forEach(function (id) {
+   'audQ', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus',
+   'srchQ', 'srchUser', 'srchResult', 'srchDays'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('change', saveState);
   });

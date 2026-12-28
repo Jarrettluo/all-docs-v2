@@ -25,8 +25,10 @@ def run(c: "Client", R: "Report", ctx: dict):
     R.eq(r.status, 200, "定时任务接口可读")
     d = r.data or {}
     jobs = {j["id"]: j for j in (d.get("jobs") or [])}
-    R.check(set(jobs) == {"trash_purge", "audit_purge", "token_purge", "calls_purge"},
-            "四个任务都在（回收站 / 审计 / 令牌 / 调用记录）", f"实际 {sorted(jobs)}")
+    R.check(set(jobs) == {"trash_purge", "audit_purge", "token_purge", "calls_purge",
+                          "search_purge"},
+            "五个任务都在（回收站 / 审计 / 令牌 / 调用记录 / 检索记录）",
+            f"实际 {sorted(jobs)}")
     tp = jobs.get("trash_purge") or {}
     R.eq(tp.get("hours"), 24, "回收站清理默认每 24 小时")
     R.check((tp.get("keep") or {}).get("value", 0) > 0, "回收站任务带保留天数")
@@ -145,6 +147,18 @@ def run(c: "Client", R: "Report", ctx: dict):
     R.eq(r.status, 200, "可以手动执行清理调用记录")
     R.check((r.data or {}).get("ok") is True, "调用记录清理返回 ok", str(r.data))
     R.check((r.data or {}).get("n", -1) >= 0, "调用记录清理返回条数")
+
+    # 检索记录清理
+    st = {j["id"]: j for j in ((adm.get("/api/admin/tasks").data or {}).get("jobs") or [])}
+    sj = st.get("search_purge") or {}
+    R.eq(sj.get("hours"), 24, "清理检索记录默认每 24 小时")
+    R.check((sj.get("keep") or {}).get("value") == 180, "检索记录默认保留 180 天")
+    r = adm.post("/api/admin/tasks/search_purge", {"keep_days": 6})
+    R.eq(r.status, 400, "检索记录保留 6 天被拒（下限 7）")
+    r = adm.post("/api/admin/tasks/search_purge/run", {})
+    R.eq(r.status, 200, "可以手动执行清理检索记录")
+    R.check((r.data or {}).get("ok") is True, "检索记录清理返回 ok", str(r.data))
+    R.check((r.data or {}).get("n", -1) >= 0, "检索记录清理返回条数")
 
     # 恢复默认，别把调小的保留期留给后续用例
     adm.post("/api/admin/tasks/token_purge", {"keep_days": 30})

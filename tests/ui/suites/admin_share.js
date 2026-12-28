@@ -16,7 +16,7 @@ exports.run = async function (s, R, ctx) {
   const tabs = await s.page.evaluate(() =>
     Array.from(document.querySelectorAll('.adm-tab')).map(b => ({
       key: b.getAttribute('data-tab'), text: b.textContent.trim() })));
-  const wantTabs = ['stats', 'docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks'];
+  const wantTabs = ['stats', 'docs', 'audit', 'searches', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks'];
   const gotKeys = tabs.map(t => t.key);
   await s.checkWithShot(wantTabs.every(k => gotKeys.includes(k)),
     '管理页九个分页标签齐全（含「定时」）', `实际 ${gotKeys.join(',')}`);
@@ -27,7 +27,7 @@ exports.run = async function (s, R, ctx) {
   await s.checkWithShot(cards >= 4, '统计页渲染出概览卡片', `实际 ${cards}`);
 
   // 逐页切换，每页都要有内容而非白屏
-  for (const t of ['docs', 'audit', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks']) {
+  for (const t of ['docs', 'audit', 'searches', 'shares', 'users', 'tokens', 'tags', 'trash', 'tasks']) {
     await s.page.evaluate((k) => {
       const b = document.querySelector(`.adm-tab[data-tab="${k}"]`);
       if (b) b.click();
@@ -260,6 +260,58 @@ exports.run = async function (s, R, ctx) {
   } else {
     await s.R.ok('令牌分页为空，跳过筛选与调用页（干净库里可能还没有令牌）');
   }
+
+  // 检索分页：用户检索记录（时间 / 谁 / 搜了什么 / 搜出多少）
+  // 先造两条检索（一条有结果、一条肯定无结果），再切到「检索」分页看。
+  await s.page.evaluate(async () => {
+    await fetch('/api/search?q=' + encodeURIComponent('UI检索自测词'), { credentials: 'same-origin' });
+    await fetch('/api/search?q=' + encodeURIComponent('zzz-ui无结果词'), { credentials: 'same-origin' });
+  });
+  await s.page.evaluate(() => {
+    const b = document.querySelector('.adm-tab[data-tab="searches"]');
+    if (b) b.click();
+  });
+  await s.wait(1800);
+  const searchView = await s.page.evaluate(() => ({
+    shown: !document.getElementById('panel-searches').hidden,
+    head: Array.from(document.querySelectorAll('#panel-searches thead th')).map(th => th.textContent.trim()),
+    rows: document.querySelectorAll('#srchRows tr').length,
+    count: (document.getElementById('srchCount') || {}).textContent || '',
+    summary: (document.getElementById('srchSummary') || {}).textContent || '',
+    hasToolbar: !!document.querySelector('#srchQ') && !!document.querySelector('#srchUser') &&
+      !!document.querySelector('#srchResult') && !!document.querySelector('#srchDays'),
+  }));
+  await s.checkWithShot(searchView.shown, '可切到「检索」分页');
+  await s.checkWithShot(searchView.hasToolbar, '检索分页有筛选控件（词/用户/结果/时间）');
+  await s.checkWithShot(searchView.head.join(',') === '时间,用户,检索词,筛选,结果,IP',
+    '检索表头是 时间/用户/检索词/筛选/结果/IP', searchView.head.join(','));
+
+  // 筛「无结果」，应只剩那条搜不到的词，且带「无结果」徽标
+  await s.page.evaluate(() => {
+    const sel = document.querySelector('#srchResult');
+    sel.value = 'zero';
+    sel.dispatchEvent(new Event('change'));
+  });
+  await s.wait(1200);
+  const zeroView = await s.page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('#srchRows tr'));
+    return {
+      n: rows.length,
+      texts: rows.map(tr => tr.textContent.replace(/\s+/g, ' ').trim().slice(0, 80)),
+      hasBadge: rows.some(tr => /无结果/.test(tr.textContent)),
+      hasQuery: rows.some(tr => tr.textContent.indexOf('zzz-ui无结果词') >= 0),
+    };
+  });
+  await s.checkWithShot(zeroView.hasQuery && zeroView.hasBadge,
+    '检索记录能筛「无结果」并标出无结果', JSON.stringify(zeroView.texts.slice(0, 3)));
+
+  // 回到有结果筛选
+  await s.page.evaluate(() => {
+    const sel = document.querySelector('#srchResult');
+    sel.value = '';
+    sel.dispatchEvent(new Event('change'));
+  });
+  await s.wait(1000);
 
   // 回收站空态高度（之前塌成 0）
   await s.page.evaluate(() => {

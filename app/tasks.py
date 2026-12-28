@@ -28,7 +28,7 @@ import time
 import traceback
 from contextlib import contextmanager
 
-from . import agent, audit, db, i18n, service, settings, timeutil, tokens
+from . import agent, audit, db, i18n, searchlog, service, settings, timeutil, tokens
 
 TICK = 60            # 每 60 秒扫一次
 START_DELAY = 90     # 启动后先等 90 秒（避开 db.init / 回填 / 遗留任务重排）
@@ -39,6 +39,7 @@ AUDIT_KEEP_DEFAULT = 180      # 审计保留天数（和 /api/admin/audit/purge 
 TRASH_KEEP_DEFAULT = 30       # 回收站保留天数（和 service.TRASH_KEEP_DAYS 的默认一致）
 TOKEN_KEEP_DEFAULT = 30       # 令牌过期后再留几天才删
 CALLS_KEEP_DEFAULT = 180      # 调用记录保留天数（和审计对齐：都是半年）
+SEARCH_KEEP_DEFAULT = 180     # 检索记录保留天数（同上）
 
 # 任务表。
 #   hours_key   周期（小时，0 = 关闭）存在 app_settings 的哪个键
@@ -87,6 +88,17 @@ JOBS: list[dict] = [
         "unit": "条记录",
         "run": lambda: agent.purge(settings.get_int("calls_keep_days",
                                                     CALLS_KEEP_DEFAULT)),
+    },
+    {
+        "id": "search_purge",
+        "label": "清理过期检索记录",
+        "desc": "删除超过保留期的用户检索记录（系统管理 → 检索）",
+        "default_hours": 24,
+        "keep": {"key": "search_keep_days", "label": "检索记录保留",
+                 "default": SEARCH_KEEP_DEFAULT, "min": 7, "max": 3650},
+        "unit": "条记录",
+        "run": lambda: searchlog.purge(settings.get_int("search_keep_days",
+                                                        SEARCH_KEEP_DEFAULT)),
     },
 ]
 

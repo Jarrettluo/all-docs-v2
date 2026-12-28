@@ -686,6 +686,13 @@ body.adm {
 .adm-link { color: var(--cinnabar); text-decoration: none; }
 .adm-link:hover { text-decoration: underline; }
 
+/* ---- 检索记录（用户检索记录） ---- */
+.adm-srch-filters { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.adm-srch-hits { font-size: 12px; color: var(--ink-4); }
+#panel-searches .adm-table td.col-title { max-width: 320px; }
+#panel-searches .adm-table td.col-title b { font-weight: 600; }
+#panel-searches .adm-table tbody td.col-user { color: var(--ink-2); }
+
 /* ---- 调用记录（令牌的下级页面） ---- */
 .adm-callsbar {
   display: flex; align-items: center; gap: 10px;

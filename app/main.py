@@ -21,8 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (agent, audit, auth, db, families, hot, i18n, parse as parser,
-               ratelimit, search as searcher, service, settings, share, store,
-               tasks, timeutil, tokens, users)
+               ratelimit, search as searcher, searchlog, service, settings, share,
+               store, tasks, timeutil, tokens, users)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -1091,6 +1091,15 @@ def admin_audit(request: Request, action: str = "", user_id: str = "",
     return out(r)
 
 
+@app.get("/api/admin/searches")
+def admin_searches(request: Request, q: str = "", user_id: str = "", days: int = 0,
+                   result: str = "", limit: int = 50, offset: int = 0):
+    """用户检索记录：谁、什么时候、搜了什么、搜出多少。"""
+    _require(request, "manage")
+    return out(searchlog.query(q=q, user_id=user_id, days=days, result=result,
+                               limit=min(limit, 200), offset=offset))
+
+
 @app.get("/api/admin/audit/stats")
 def admin_audit_stats(request: Request, days: int = 7):
     _require(request, "manage")
@@ -1911,10 +1920,29 @@ def search(request: Request, q: str = "", kind: str = "", family: str = "",
     # admin 开关只用于「看见 admin_only 专题里的文档」。
     # 普通用户看不到这些文档 —— 只藏专题名不藏文档等于开关没作用。
     me_row = _current_user(request) or {}
-    return out(searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
-                               year=year, month=month, unfiled=unfiled, group=group,
-                               sort=sort, mode=mode, limit=limit, offset=offset,
-                               admin=users.has_perm(me_row, "manage")))
+    t0 = time.time()
+    r = searcher.search(q=q, kind=kind, family=family, batch=batch, tag=tag,
+                        year=year, month=month, unfiled=unfiled, group=group,
+                        sort=sort, mode=mode, limit=limit, offset=offset,
+                        admin=users.has_perm(me_row, "manage"))
+    # 记一条「人搜了什么」（系统管理 → 检索）。只记有 q 的；
+    # 打字延续 / 连续点筛选由 searchlog 自己合并，不在这里判。
+    # 只记第一页：翻页 / 滚动加载不是新的检索，否则一条搜索会变成十几条。
+    if q and offset == 0 and me_row:
+        top = [{"id": d.get("id", ""), "title": d.get("title", "")}
+               for d in (r.get("docs") or [])[:5]]
+        searchlog.log(user_row=me_row, q=q,
+                      filters={"kind": kind, "family": family, "batch": batch,
+                               "tag": tag, "year": year, "month": month,
+                               "unfiled": unfiled,
+                               # 默认的 exact 不用记 —— 每行都写「检索方式: 精确」
+                               # 是噪音，筛选列只在真有筛选时才有内容
+                               "mode": "" if mode == "exact" else mode},
+                      total=int(r.get("total") or 0),
+                      hits=int(r.get("total_hits") or 0),
+                      top=top, ms=int((time.time() - t0) * 1000),
+                      ip=_client_ip(request))
+    return out(r)
 
 
 # ---------------- 阅读 ----------------

@@ -383,6 +383,25 @@ ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS token_name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_agent_calls_time ON agent_calls(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_calls_user ON agent_calls(user_id);
 CREATE INDEX IF NOT EXISTS idx_agent_calls_token ON agent_calls(token_id);
+
+-- 用户检索记录：人在检索框里输入了什么、搜出多少（管理页「检索」分页用）
+-- 只在 q 非空时写；打字延续 / 连续点筛选会被合并成一条，见 searchlog.py 的说明。
+CREATE TABLE IF NOT EXISTS search_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT DEFAULT '',
+  username TEXT DEFAULT '',
+  q TEXT DEFAULT '',
+  filters TEXT DEFAULT '{}',
+  total INT DEFAULT 0,
+  hits INT DEFAULT 0,
+  top TEXT DEFAULT '[]',
+  ms INT DEFAULT 0,
+  ip TEXT DEFAULT '',
+  repeats INT DEFAULT 1,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_search_logs_time ON search_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_search_logs_user ON search_logs(user_id);
 """
 
 
