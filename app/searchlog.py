@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import time
 
-from . import db, timeutil
+from . import db, geoip, timeutil
 
 
 def _filters_json(filters: dict | None) -> str:
@@ -77,9 +77,9 @@ def log(*, user_row: dict | None = None, user_id: str = "", username: str = "",
 
         db.ex(
             "INSERT INTO search_logs(id,user_id,username,q,filters,total,hits,top,ms,ip,"
-            "repeats,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,now())",
+            "ip_region,repeats,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,now())",
             (db.new_id(), uid, uname, q[:300], fj, int(total or 0), int(hits or 0),
-             tp, int(ms or 0), (ip or "")[:64]))
+             tp, int(ms or 0), (ip or "")[:64], geoip.label(ip)[:64]))
     except Exception:
         pass
 

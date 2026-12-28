@@ -14,7 +14,7 @@ import time
 import uuid
 from typing import Any, Iterable
 
-from . import timeutil
+from . import geoip, timeutil
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql://alldocs:alldocs@127.0.0.1:5433/alldocs")
@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   target_id TEXT DEFAULT '',
   target_name TEXT DEFAULT '',
   ip TEXT DEFAULT '',
+  ip_region TEXT DEFAULT '',
   ua TEXT DEFAULT '',
   detail TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now()
@@ -285,6 +286,7 @@ CREATE TABLE IF NOT EXISTS share_visits (
   share_id TEXT NOT NULL,
   token TEXT DEFAULT '',
   ip TEXT DEFAULT '',
+  ip_region TEXT DEFAULT '',
   ua TEXT DEFAULT '',
   action TEXT DEFAULT 'view',
   created_at TIMESTAMPTZ DEFAULT now()
@@ -370,6 +372,7 @@ CREATE TABLE IF NOT EXISTS agent_calls (
   ms INT DEFAULT 0,
   agent TEXT DEFAULT '',
   ip TEXT DEFAULT '',
+  ip_region TEXT DEFAULT '',
   status TEXT DEFAULT 'ok',
   detail TEXT DEFAULT '',
   user_id TEXT DEFAULT '',
@@ -380,6 +383,7 @@ ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
 -- token_name 是快照（令牌删掉后旧记录仍能看出当时叫什么），所以不是外键。
 ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS token_id TEXT DEFAULT '';
 ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS token_name TEXT DEFAULT '';
+ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS ip_region TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_agent_calls_time ON agent_calls(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_calls_user ON agent_calls(user_id);
 CREATE INDEX IF NOT EXISTS idx_agent_calls_token ON agent_calls(token_id);
@@ -397,11 +401,18 @@ CREATE TABLE IF NOT EXISTS search_logs (
   top TEXT DEFAULT '[]',
   ms INT DEFAULT 0,
   ip TEXT DEFAULT '',
+  ip_region TEXT DEFAULT '',
   repeats INT DEFAULT 1,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_search_logs_time ON search_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_search_logs_user ON search_logs(user_id);
+
+-- IP 归属地（离线 ip2region，写记录时一并落库）：
+-- 老库补列；存量数据的回填见 _backfill_ip_regions()
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS ip_region TEXT DEFAULT '';
+ALTER TABLE share_visits ADD COLUMN IF NOT EXISTS ip_region TEXT DEFAULT '';
+ALTER TABLE search_logs ADD COLUMN IF NOT EXISTS ip_region TEXT DEFAULT '';
 """
 
 
@@ -430,6 +441,37 @@ def init() -> None:
             c.execute(SCHEMA)
         _backfill_families()
         _backfill_excerpt()
+        _backfill_ip_regions()
+
+
+_IP_TABLES = ("audit_logs", "search_logs", "agent_calls", "share_visits")
+
+
+def _backfill_ip_regions() -> None:
+    """给存量记录补 IP 归属地（写入时已经开始记，这里补历史上的）。
+
+    为什么按「不同的 IP」批量 UPDATE，而不是逐行：
+    700 条审计里只有 27 个不同 IP，逐行就是 700 次查库 + 700 次解析；
+    按 IP 分组一次 UPDATE 就搞定。幂等：只挑 ip_region='' 的行，
+    所以重启多少次都只处理还没算过的；算不出来的写 '-'（见 geoip.label），
+    不会再被挑中 —— 不然后面每次启动都要把解析不了的重算一遍。
+    """
+    for table in _IP_TABLES:
+        try:
+            rows = q(
+                f"SELECT ip, COUNT(*) c FROM {table} "
+                "WHERE COALESCE(ip,'')<>'' AND COALESCE(ip_region,'')='' "
+                "GROUP BY ip ORDER BY c DESC LIMIT 5000")
+        except Exception:
+            continue
+        for r in rows:
+            ip = r.get("ip") or ""
+            try:
+                ex(f"UPDATE {table} SET ip_region=? "
+                   "WHERE ip=? AND COALESCE(ip_region,'')=''",
+                   (geoip.label(ip)[:64], ip))
+            except Exception:
+                pass
 
 
 def _backfill_families() -> None:

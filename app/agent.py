@@ -28,7 +28,7 @@ import os
 import secrets
 import time
 
-from . import db, timeutil, tokens
+from . import db, geoip, timeutil, tokens
 
 KEY_PATH = os.environ.get("AGENT_KEY_PATH", "")
 
@@ -139,11 +139,12 @@ def log(kind: str, *, query: str = "", doc_id: str = "", results: int = 0,
     """
     try:
         db.ex(
-            "INSERT INTO agent_calls(id,kind,query,doc_id,results,ms,agent,ip,status,"
-            "detail,user_id,token_id,token_name,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO agent_calls(id,kind,query,doc_id,results,ms,agent,ip,"
+            "ip_region,status,detail,user_id,token_id,token_name,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (db.new_id(), kind, (query or "")[:300], doc_id, results, ms,
-             (agent or "")[:80], (ip or "")[:64], status, (detail or "")[:300],
+             (agent or "")[:80], (ip or "")[:64], geoip.label(ip)[:64],
+             status, (detail or "")[:300],
              (user_id or "")[:64], (token_id or "")[:64],
              (token_name or "")[:64], db.now()))
     except Exception:

@@ -13,7 +13,7 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import db, service, store, timeutil
+from . import db, geoip, service, store, timeutil
 
 TOKEN_LEN = 10
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -170,10 +170,11 @@ def members_of(row: dict) -> list[dict]:
 def record_visit(row: dict, *, ip: str = "", ua: str = "", action: str = "view") -> None:
     """记一次访问：谁（ip/ua/时间）在什么时候打开了这个分享。"""
     try:
-        db.ex("INSERT INTO share_visits(id,share_id,token,ip,ua,action,created_at)"
-              " VALUES(?,?,?,?,?,?,now())",
+        db.ex("INSERT INTO share_visits(id,share_id,token,ip,ip_region,ua,action,created_at)"
+              " VALUES(?,?,?,?,?,?,?,now())",
               (db.new_id(), row["id"], row.get("token") or "",
-               (ip or "")[:64], (ua or "")[:200], action[:24]))
+               (ip or "")[:64], geoip.label(ip)[:64],
+               (ua or "")[:200], action[:24]))
         if action == "view":
             db.ex("UPDATE shares SET views=COALESCE(views,0)+1, last_access=now() WHERE id=?",
                   (row["id"],))

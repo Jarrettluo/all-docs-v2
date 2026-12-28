@@ -237,7 +237,17 @@ body.adm {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.col-ip { width: 110px; }
+.col-ip { width: 124px; }
+/* IP 列：地址一行、归属地一行（窄一点的小字），见 admin.js ipCell() */
+.col-ip .ip-addr { display: block; font-family: var(--mono); font-size: 12px;
+  white-space: nowrap; }
+.col-ip .ip-reg { display: block; margin-top: 2px; color: var(--ink-4);
+  font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 访问记录里的 ip 列也是两行 */
+.adm-hist-who .ip-addr { display: block; font-family: var(--mono); font-size: 11px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-hist-who .ip-reg { display: block; margin-top: 1px; color: var(--ink-4);
+  font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .col-user { width: 110px; }
 .col-act { width: 1%; white-space: nowrap; }
 .col-left { width: 74px; }
@@ -437,7 +447,7 @@ body.adm {
 .adm-hist-item:last-child { border-bottom: 0; }
 .adm-hist-time { color: var(--ink-4); font-family: var(--mono); font-size: 12px;
   width: 132px; flex: 0 0 auto; }
-.adm-hist-who { color: var(--ink-2); width: 92px; flex: 0 0 auto;
+.adm-hist-who { color: var(--ink-2); width: 116px; flex: 0 0 auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-hist-act { color: var(--cinnabar); width: 74px; flex: 0 0 auto; }
 .adm-hist-detail { color: var(--ink-3); flex: 1; min-width: 0; word-break: break-all; }
@@ -526,7 +536,7 @@ body.adm {
   .adm-drawer-body { padding: 15px 15px 90px; }
   .adm-form-row { flex-direction: column; gap: 0; }
   .adm-hist-time { width: 96px; font-size: 11px; }
-  .adm-hist-who { width: 68px; }
+  .adm-hist-who { width: 100px; }
 }
 
 @media (max-width: 420px) {
@@ -607,7 +617,7 @@ body.adm {
   border-radius: var(--r-md); padding: 12px 14px;
 }
 .adm-detail-hist .adm-hist-time { width: 100px; font-size: 11px; }
-.adm-detail-hist .adm-hist-who { width: 60px; }
+.adm-detail-hist .adm-hist-who { width: 106px; }
 
 /* ---- 手机端：每行只看「主信息 + 元信息」两行，点整行进详情页 ----
    手机上列数一多就没法看了。统一一条规则，11 个分页共用：

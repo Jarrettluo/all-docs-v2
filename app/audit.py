@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import db, i18n, timeutil
+from . import db, geoip, i18n, timeutil
 
 # 动作常量：集中定义，避免各处写字符串拼错
 LOGIN = "login"
@@ -80,10 +80,12 @@ def log(action: str, *, user_row: dict | None = None, user_id: str = "",
             detail = json.dumps(detail, ensure_ascii=False)
         db.ex(
             "INSERT INTO audit_logs(id,user_id,username,action,target_type,target_id,"
-            "target_name,ip,ua,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,now())",
+            "target_name,ip,ip_region,ua,detail,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,now())",
             (db.new_id(), uid[:64], uname[:64], action[:32], target_type[:24],
              str(target_id or "")[:64], (target_name or "")[:200],
-             (ip or "")[:64], (ua or "")[:200], str(detail or "")[:500]),
+             (ip or "")[:64], geoip.label(ip)[:64],
+             (ua or "")[:200], str(detail or "")[:500]),
         )
     except Exception:
         pass

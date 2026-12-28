@@ -292,6 +292,22 @@
       esc(value) + '</dd>';
   }
 
+  // IP 旁边跟一个归属地（离线 ip2region 算好存在 ip_region 里）。
+  // 表格里分两行：地址在上，地点在下（列宽有限，横着排会挤掉后面的列）。
+  function ipCell(ip, region) {
+    if (!ip) return '—';
+    var r = (region && region !== '-') ? region : '';
+    return '<span class="ip-addr">' + esc(ip) + '</span>' +
+      (r ? '<span class="ip-reg">' + esc(r) + '</span>' : '');
+  }
+
+  // 详情页是 KV 表，一行写完：1.2.3.4 · 北京
+  function ipText(ip, region) {
+    if (!ip) return '—';
+    var r = (region && region !== '-') ? region : '';
+    return r ? ip + ' · ' + r : ip;
+  }
+
   function openDetail(kind, row, extraActions) {
     detailFrom = current;
     // 调用记录是「令牌的下级页面」：panel-calls 显示时 current 还是 tokens，
@@ -326,7 +342,7 @@
         detailRow(T("动作"), row.action_label) +
         detailRow(T("对象类型"), row.target_type) +
         detailRow(T("对象"), row.target_name) +
-        detailRow('IP', row.ip) +
+        detailRow('IP', ipText(row.ip, row.ip_region)) +
         detailRow(T("浏览器"), row.ua) +
         detailRow(T("详情"), row.detail);
       if (row.target_type === 'doc' && row.target_id) {
@@ -359,7 +375,7 @@
         detailRow(T("命中"), TF("{0} 份 · {1} 处", row.total || 0, row.hits || 0)) +
         detailRow(T("重复次数"), row.repeats > 1 ? '×' + row.repeats : 1) +
         detailRow(T("耗时"), (row.ms || 0) + ' ms') +
-        detailRow('IP', row.ip) +
+        detailRow('IP', ipText(row.ip, row.ip_region)) +
         detailRow(T("命中前列"), top.join(' / '));
       acts = TH("<button class=\"adm-btn\" data-d=\"rerun\">用这个词再搜一次</button>");
     } else if (kind === 'call') {
@@ -371,7 +387,7 @@
         detailRow(T("结果"), row.results) +
         detailRow(T("耗时"), (row.ms || 0) + ' ms') +
         detailRow(T("状态"), row.status) +
-        detailRow('IP', row.ip) +
+        detailRow('IP', ipText(row.ip, row.ip_region)) +
         detailRow(T("智能体"), row.agent) +
         detailRow(T("令牌"), row.token_name);
       if (row.doc_id) {
@@ -629,7 +645,7 @@
       var list = d.items.length ? d.items.map(function (v) {
         return '<div class="adm-hist-item">' +
           '<span class="adm-hist-time">' + esc(v.created_at) + '</span>' +
-          '<span class="adm-hist-who">' + esc(v.ip || '—') + '</span>' +
+          '<span class="adm-hist-who">' + ipCell(v.ip, v.ip_region) + '</span>' +
           '<span class="adm-hist-act">' + (v.action === 'download' ? T("下载") : T("浏览")) + '</span>' +
           '<span class="adm-hist-detail">' + esc(String(v.ua || '').slice(0, 80)) + '</span>' +
           '</div>';
@@ -1199,7 +1215,7 @@
           : '—';
         // 手机上表格窄，时间用「月-日 时:分」紧凑格式，完整时间放 title
         var shortTime = x.created_at ? x.created_at.slice(5, 16) : '—';
-        return TH("<tr data-mrow=\"audit\" data-id=\"{7}\"><td class=\"col-time\" title=\"{0}\">{1}</td><td class=\"col-user\">{2}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{3}</span></td><td class=\"col-title\">{4}</td><td class=\"col-ip\">{5}</td><td class=\"col-detail\" style=\"color:var(--ink-4);font-size:12px\">{6}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-adetail=\"{7}\">详情</button></td><td class=\"m-only\"><div class=\"m-1\">{8}</div><div class=\"m-2\">{9}{2} · {1}</div></td></tr>", esc(x.created_at), esc(shortTime), esc(x.username || '—'), esc(x.action_label), target, esc(x.ip || '—'), esc(x.detail || ''), esc(x.created_at), esc(x.target_name || x.detail || x.action_label || '—'), (x.target_name || x.detail) ? esc(x.action_label) + ' · ' : '');
+        return TH("<tr data-mrow=\"audit\" data-id=\"{7}\"><td class=\"col-time\" title=\"{0}\">{1}</td><td class=\"col-user\">{2}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{3}</span></td><td class=\"col-title\">{4}</td><td class=\"col-ip\">{5}</td><td class=\"col-detail\" style=\"color:var(--ink-4);font-size:12px\">{6}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-adetail=\"{7}\">详情</button></td><td class=\"m-only\"><div class=\"m-1\">{8}</div><div class=\"m-2\">{9}{2} · {1}</div></td></tr>", esc(x.created_at), esc(shortTime), esc(x.username || '—'), esc(x.action_label), target, ipCell(x.ip, x.ip_region), esc(x.detail || ''), esc(x.created_at), esc(x.target_name || x.detail || x.action_label || '—'), (x.target_name || x.detail) ? esc(x.action_label) + ' · ' : '');
       }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">这段时间没有记录</td></tr>");
 
       if (append) {
@@ -1364,7 +1380,7 @@
           : '';
         return TH("<tr data-mrow=\"search\" data-id=\"{8}\"><td class=\"col-time\">{0}</td><td class=\"col-user\">{1}</td><td class=\"col-title\"><b>{2}</b>{3}</td><td>{4}</td><td>{5}</td><td class=\"col-ip\">{6}</td><td class=\"m-only\"><div class=\"m-1\"><b>{2}</b>{3}</div><div class=\"m-2\">{1} · {0}</div></td></tr>",
           esc(fmtDate(x.created_at)), esc(x.who || x.username || '—'),
-          esc(x.q || ''), repeat, flHtml, resHtml, esc(x.ip || '—'), esc(x.created_at), esc(x.id || ''));
+          esc(x.q || ''), repeat, flHtml, resHtml, ipCell(x.ip, x.ip_region), esc(x.created_at), esc(x.id || ''));
       }).join('') : TH("<tr><td colspan=\"6\" class=\"adm-empty\">{0}</td></tr>",
         T("这段时间还没有人检索"));
 
@@ -1461,7 +1477,7 @@
             var list = d.items.length ? d.items.map(function (v) {
               return '<div class="adm-hist-item">' +
                 '<span class="adm-hist-time">' + esc(v.created_at) + '</span>' +
-                '<span class="adm-hist-who">' + esc(v.ip || '—') + '</span>' +
+                '<span class="adm-hist-who">' + ipCell(v.ip, v.ip_region) + '</span>' +
                 '<span class="adm-hist-act">' + (v.action === 'download' ? T("下载") : T("浏览")) + '</span>' +
                 '<span class="adm-hist-detail">' + esc(String(v.ua || '').slice(0, 80)) + '</span>' +
                 '</div>';
@@ -2067,7 +2083,7 @@
         return TH("<tr data-mrow=\"call\" data-id=\"{9}\"><td class=\"col-time\">{0}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{1}</span></td><td class=\"col-title\">{2}</td><td class=\"num\">{3}</td><td class=\"col-ms num\">{4}</td><td class=\"col-status\"><span class=\"adm-badge {5}\">{6}</span></td><td class=\"col-ip\">{7}</td><td class=\"col-agent\">{8}</td><td class=\"m-only\"><div class=\"m-1\">{2}</div><div class=\"m-2\">{1} · {6} · {0}</div></td></tr>",
           esc(fmtDate(c.created_at)), esc(CALL_KIND[kind] || kind || '—'),
           esc(String(text).slice(0, 200)), esc(n), Number(c.ms || 0),
-          stCls, esc(c.status || 'ok'), esc(c.ip || '—'), esc(c.agent || '—'), esc(c.id || ''));
+          stCls, esc(c.status || 'ok'), ipCell(c.ip, c.ip_region), esc(c.agent || '—'), esc(c.id || ''));
       }).join('') : TH("<tr><td colspan=\"8\" class=\"adm-empty\">{0}</td></tr>",
         T("这个令牌还没有调用记录"));
       if (append) $('#callRows').insertAdjacentHTML('beforeend', html);
