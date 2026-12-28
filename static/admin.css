@@ -582,10 +582,22 @@ body.adm {
   #panel-shares .adm-table tbody td.num,
   #panel-shares .adm-table tbody td.col-time { display: none !important; }
 
-  /* 令牌：所属用户 / 次数 / 时间都收进详情 */
+  /* 令牌：用户 / 次数 / 时间都收进详情；列表只留名称 + 状态 + 调用记录 */
   #panel-tokens .adm-table tbody td.col-user,
   #panel-tokens .adm-table tbody td.col-time,
   #panel-tokens .adm-table tbody td.num { display: none !important; }
+  #panel-tokens .adm-table tbody td.col-act .adm-btn { padding: 0 8px; }
+  #panel-tokens .adm-table tbody td.col-act .only-desktop-btn { display: none !important; }
+  #panel-tokens .adm-table tbody td.col-act .only-mobile-btn { display: inline-block !important; }
+
+  /* 调用记录：IP / 智能体 / 耗时收进详情（手机只看时间、类型、内容、状态） */
+  #panel-calls .adm-table tbody td.col-ip,
+  #panel-calls .adm-table tbody td.col-agent,
+  #panel-calls .adm-table tbody td.col-ms,
+  #panel-calls .adm-table tbody td.num { display: none !important; }
+  #panel-calls .adm-table tbody td.col-kind { flex: 0 0 auto; width: auto !important; }
+  #panel-calls .adm-table tbody td.col-status { flex: 0 0 auto; }
+  .adm-callsbar { top: 96px; position: static; }
 
   /* 回收站：手机只留「标题 + 剩余天数 + 操作」。
      剩余天数必须留 —— 它决定了用户要不要现在处理，
@@ -647,6 +659,45 @@ body.adm {
 @media (min-width: 821px) {
   #panel-detail { display: none !important; }
 }
+
+/* ---- 令牌排序表头 ---- */
+.adm-sort {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; padding: 0; margin: 0;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.adm-sort:hover { color: var(--cinnabar); }
+.adm-sort i {
+  font-style: normal; opacity: .35; width: 9px;
+  font-family: var(--mono);
+}
+.adm-sort i::after { content: "\2195"; }
+.adm-sort[data-dir="asc"] i::after { content: "\2191"; }
+.adm-sort[data-dir="desc"] i::after { content: "\2193"; }
+.adm-sort[data-dir] i { opacity: 1; color: var(--cinnabar); }
+/* 名称做成按钮（点它进详情）：外观要像标题，不能像链接 */
+.adm-namebtn {
+  border: 0; background: transparent; padding: 0; margin: 0;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.adm-namebtn:hover { color: var(--cinnabar); }
+
+.adm-link { color: var(--cinnabar); text-decoration: none; }
+.adm-link:hover { text-decoration: underline; }
+
+/* ---- 调用记录（令牌的下级页面） ---- */
+.adm-callsbar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 104px; z-index: 18;
+  background: var(--paper);
+}
+#callsSub { margin: -8px 0 0; }
+.col-ms { width: 68px; }
+.col-agent { width: 160px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#panel-calls .adm-table td.col-title { max-width: none; }
 
 /* ---- 手机/桌面按钮显隐 ----
    同一行里放两个按钮，由 CSS 按断点控制，JS 不用判断屏幕宽度。 */

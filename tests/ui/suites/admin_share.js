@@ -114,6 +114,109 @@ exports.run = async function (s, R, ctx) {
     await s.R.ok('令牌分页暂无默认令牌（跳过）');
   }
 
+  // 令牌页：第一列是用户；表头可点排序；每行有「调用记录」
+  const tokenHead = await s.page.evaluate(() =>
+    Array.from(document.querySelectorAll('#panel-tokens thead th')).map(th => th.textContent.trim()));
+  await s.checkWithShot(tokenHead[0] === '用户', '令牌列表第一列是用户',
+    `实际 ${JSON.stringify(tokenHead)}`);
+  await s.checkWithShot(tokenHead.some(x => /最近使用/.test(x)) && tokenHead.some(x => /调用次数/.test(x)),
+    '令牌表头含调用次数与最近使用');
+
+  const tokSortable = await s.page.evaluate(() => document.querySelectorAll('#panel-tokens .adm-sort').length);
+  await s.checkWithShot(tokSortable >= 5, '令牌表头可排序（≥5 列）', `实际 ${tokSortable}`);
+
+  // 默认排序是最近使用：表头应带 data-dir
+  const defSort = await s.page.evaluate(() => {
+    const b = document.querySelector('#panel-tokens .adm-sort[data-dir]');
+    return b ? { key: b.getAttribute('data-tsort'), dir: b.getAttribute('data-dir') } : null;
+  });
+  await s.checkWithShot(defSort && defSort.key === 'used' && defSort.dir === 'desc',
+    '令牌默认按最近使用倒序', `实际 ${JSON.stringify(defSort)}`);
+
+  // 令牌页可能一个令牌都没有（默认令牌要等用户打开「接入 AI」才派生）。
+  // 空表时先用接口签一个，否则筛选/调用页都没东西可点。
+  const realTokRows = await s.page.evaluate(() =>
+    Array.from(document.querySelectorAll('#tokenRows tr'))
+      .filter(tr => !tr.querySelector('td.adm-empty')).length);
+  if (realTokRows === 0) {
+    await s.page.evaluate(async () => {
+      await fetch('/api/agent/tokens', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'UI自测令牌', days: 30 })
+      });
+    });
+    await s.page.evaluate(() => {
+      const b = document.querySelector('.adm-tab[data-tab="tokens"]');
+      if (b) b.click();
+    });
+    await s.wait(1500);
+  }
+  // 筛选：状态选「全部状态」之外应减少行数 —— 只在有行时验证，避免空库假失败
+  const tokRowCount = await s.page.evaluate(() =>
+    Array.from(document.querySelectorAll('#tokenRows tr'))
+      .filter(tr => !tr.querySelector('td.adm-empty')).length);
+  if (tokRowCount >= 1) {
+    await s.page.evaluate(() => {
+      const sel = document.querySelector('#tokStatus');
+      sel.value = 'disabled';
+      sel.dispatchEvent(new Event('change'));
+    });
+    await s.wait(400);
+    const dis = await s.page.evaluate(() => ({
+      n: document.querySelectorAll('#tokenRows tr').length,
+      empty: !!document.querySelector('#tokenRows td.adm-empty'),
+    }));
+    await s.checkWithShot(dis.n <= tokRowCount, '令牌状态筛选生效（不增加行数）',
+      `筛选前 ${tokRowCount}，筛选后 ${dis.n} 空态=${dis.empty}`);
+    await s.page.evaluate(() => {
+      const sel = document.querySelector('#tokStatus');
+      sel.value = '';
+      sel.dispatchEvent(new Event('change'));
+      const q = document.querySelector('#tokQ');
+      q.value = 'zzz-not-exist';
+      q.dispatchEvent(new Event('input'));
+    });
+    await s.wait(500);
+    const none = await s.page.evaluate(() => ({
+      empty: !!document.querySelector('#tokenRows td.adm-empty'),
+      text: (document.querySelector('#tokenRows td.adm-empty') || {}).textContent || '',
+    }));
+    await s.checkWithShot(none.empty && /没有符合条件/.test(none.text),
+      '令牌关键词搜索无结果给空态', JSON.stringify(none));
+    await s.page.evaluate(() => {
+      const q = document.querySelector('#tokQ');
+      q.value = '';
+      q.dispatchEvent(new Event('input'));
+    });
+    await s.wait(600);
+
+    // 进入「调用记录」（令牌的下级页面）
+    await s.page.evaluate(() => {
+      const b = document.querySelector('#tokenRows [data-tcalls]');
+      if (b) b.click();
+    });
+    await s.wait(1200);
+    const callsView = await s.page.evaluate(() => ({
+      shown: !document.querySelector('#panel-calls').hidden,
+      title: (document.querySelector('#callsTitle') || {}).textContent || '',
+      tokensHidden: document.querySelector('#panel-tokens').hidden,
+      noTab: !document.querySelector('.adm-tab[data-tab="calls"]'),
+    }));
+    await s.checkWithShot(callsView.shown && callsView.tokensHidden, '点「调用记录」进入调用页');
+    await s.checkWithShot(/^调用记录 · /.test(callsView.title), '调用页标题带令牌名',
+      callsView.title);
+    await s.checkWithShot(callsView.noTab, '「调用记录」不做成顶部分页');
+
+    // 返回令牌列表
+    await s.page.evaluate(() => { document.querySelector('#callsBack').click(); });
+    await s.wait(700);
+    const backOk = await s.page.evaluate(() => !document.querySelector('#panel-tokens').hidden &&
+      document.querySelector('#panel-calls').hidden);
+    await s.checkWithShot(backOk, '调用页可返回令牌列表');
+  } else {
+    await s.R.ok('令牌分页为空，跳过筛选与调用页（干净库里可能还没有令牌）');
+  }
+
   // 回收站空态高度（之前塌成 0）
   await s.page.evaluate(() => {
     const b = document.querySelector('.adm-tab[data-tab="trash"]');

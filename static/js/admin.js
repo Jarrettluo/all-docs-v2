@@ -138,17 +138,25 @@
   // 每个分页要保存的筛选状态（字段名 → DOM id）
   var FILTER_MAP = {
     docs: { q: 'docQ', kind: 'docKind', status: 'docStatus', ocr: 'docOcr', sort: 'docSort' },
-    audit: { q: 'audQ', action: 'audAction', days: 'audDays' }
+    audit: { q: 'audQ', action: 'audAction', days: 'audDays' },
+    tokens: { q: 'tokQ', user: 'tokUser', status: 'tokStatus' }
   };
+  // 每个分页的筛选状态存在哪个对象里（上面 FILTER_MAP 的字段名 → 状态对象）
+  function filterStateOf(name) {
+    if (name === 'docs') return docState;
+    if (name === 'tokens') return tokState;
+    return audState;
+  }
 
   function stateObj() {
     // 把各分页的筛选与页码、以及表格滚动位置一起存
     var o = { tab: current, filters: {}, scroll: {} };
     Object.keys(FILTER_MAP).forEach(function (name) {
-      var st = (name === 'docs') ? docState : audState;
+      var st = filterStateOf(name);
       var f = {};
       Object.keys(FILTER_MAP[name]).forEach(function (k) { f[k] = st[k]; });
       f.offset = st.offset;
+      if (name === 'tokens') { f.sort = tokState.sort; f.dir = tokState.dir; }
       o.filters[name] = f;
       var wrap = $('#panel-' + name + ' .adm-table-wrap');
       o.scroll[name] = wrap ? wrap.scrollTop : 0;
@@ -181,11 +189,15 @@
     Object.keys(FILTER_MAP).forEach(function (name) {
       var saved = (st.filters || {})[name];
       if (!saved) return;
-      var target = (name === 'docs') ? docState : audState;
+      var target = filterStateOf(name);
       Object.keys(FILTER_MAP[name]).forEach(function (k) {
         if (saved[k] !== undefined) target[k] = saved[k];
       });
       if (saved.offset !== undefined) target.offset = saved.offset;
+      if (name === 'tokens') {
+        if (saved.sort) tokState.sort = saved.sort;
+        if (saved.dir) tokState.dir = saved.dir;
+      }
       // 控件值要在 DOM ready 后写。
       // 文本输入框只在「它还是空的」时才写 —— 否则会把用户已经敲进去的
       // 内容覆盖掉（applySavedState 在 boot 时也会跑一遍）。
@@ -299,22 +311,32 @@
       // 把 enabled 拉回 1，吊销后也用同一个派生值重建。给它换成「重置」
       // （rotate_default：版本号 +1，旧值再也派生不出来）。
       // 手机上列表只露「详情」，所以这里必须给对，否则手机端无有效操作。
-      acts = row.is_default
+      acts = TH("<button class=\"adm-btn\" data-d=\"calls\">调用记录</button>") + (row.is_default
         ? TH("<button class=\"adm-btn primary\" data-d=\"rotate\">重置令牌</button>")
-        : TH("<button class=\"adm-btn\" data-d=\"toggle\">{0}</button><button class=\"adm-btn danger\" data-d=\"revoke\">吊销令牌</button>", row.enabled ? T("停用") : T("启用"));
+        : TH("<button class=\"adm-btn\" data-d=\"toggle\">{0}</button><button class=\"adm-btn danger\" data-d=\"revoke\">吊销令牌</button>", row.enabled ? T("停用") : T("启用")));
     }
 
-    $('#detailTitle').textContent = title;
-    $('#detailBody').innerHTML =
-      '<dl class="adm-kv">' + kv + '</dl>' +
+    var body = '<dl class="adm-kv">' + kv + '</dl>' +
       '<div class="adm-detail-acts">' + acts + '</div>';
 
-    $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-detail'; });
-    $('#panel-detail').hidden = false;
-    window.scrollTo(0, 0);
+    // 桌面走抽屉、手机走整页。之前这里只写了整页分支：
+    // 而 #panel-detail 在桌面是 display:none，于是桌面点「名称」会得到
+    // 一片空白（所有 panel 都被隐藏了）。两处都要能落地。
+    var box;
+    if (isMobile()) {
+      $('#detailTitle').textContent = title;
+      $('#detailBody').innerHTML = body;
+      $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-detail'; });
+      $('#panel-detail').hidden = false;
+      window.scrollTo(0, 0);
+      box = $('#detailBody');
+    } else {
+      drawer.open(title, body);
+      box = $('#drawerBody');
+    }
 
     // 按钮各自绑定（用闭包拿到当前行）
-    $$('#detailBody [data-d]').forEach(function (b) {
+    $$('[data-d]', box).forEach(function (b) {
       b.addEventListener('click', function () {
         var act = b.getAttribute('data-d');
         if (act === 'edit') { openDocEditor(row); }
@@ -324,6 +346,11 @@
           else if (kind === 'audit') window.open(PREFIX + '/r/' + row.target_id, '_blank');
         } else if (act === 'history') { openDocHistory(row); }
         else if (act === 'visits') { openShareVisits(row); }
+        else if (act === 'calls') {
+          if (!$('#drawerWrap').hidden) drawer.close();
+          if (!$('#panel-detail').hidden) closeDetail();
+          enterCalls(row, false);
+        }
         else if (act === 'revoke') {
           if (kind === 'share') {
             if (!confirm(T("撤销这个分享链接？撤销后旧链接立即失效。"))) return;
@@ -352,6 +379,9 @@
 
   function closeDetail() {
     $('#panel-detail').hidden = true;
+    // 桌面端用的是抽屉：详情操作（停用/吊销/重置）做完也要把它关掉，
+    // 否则抽屉里留着一份过期数据，用户看着像没生效。
+    if (!$('#drawerWrap').hidden) drawer.close();
     var back = detailFrom || 'stats';
     $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-' + back; });
     // 恢复滚动位置（详情页前存过）
@@ -875,6 +905,11 @@
     loadAudit(true);
   });
 
+  $('#audToTokens').addEventListener('click', function (e) {
+    e.preventDefault();
+    switchTab('tokens');
+  });
+
   // ================= 分享 =================
   function loadShares() {
     api('/shares?all=1').then(function (d) {
@@ -1076,68 +1111,368 @@
   });
 
   // ================= 令牌 =================
+  //
+  // 当前就几到几十个令牌，接口一次全给，筛选/排序全在前端做 ——
+  // 再给它加一套服务端查询接口是本末倒置（真涨到几百个再挪）。
+  // 默认按「最近使用」倒序；从来没使用过的统一沉底（没有时间可比，
+  // 放哪儿都是干扰，沉底最不影响读）。
+  var tokState = { q: '', user: '', status: '', sort: 'used', dir: 'desc',
+                   items: [], legacy: 0 };
+
+  var TOK_SORT_KEY = {
+    user: function (t) { return (t.nickname || t.username || '').toLowerCase(); },
+    name: function (t) { return (t.name || '').toLowerCase(); },
+    calls: function (t) { return Number(t.use_count || 0); },
+    expires: function (t) { return t.permanent ? '9999-12-31' : (t.expires_at_text || ''); }
+  };
+  // 字符串列用中文排序（按拼音），不然「临时」会排在「公司」前面 ——
+  // 默认的码点比较对中文完全是乱序，用户没法用。
+  function tokCmpStr(a, b) {
+    try { return String(a).localeCompare(String(b), 'zh-Hans-CN'); }
+    catch (e) { return String(a) < String(b) ? -1 : (String(a) > String(b) ? 1 : 0); }
+  }
+
+  function tokCompare(a, b) {
+    var k = tokState.sort || 'used';
+    var dir = tokState.dir === 'asc' ? 1 : -1;
+    // 兜底：同值时按最近使用倒序，顺序稳定，不会每次刷新乱跳
+    function byUsed(x, y) {
+      var xu = x.last_used || '', yu = y.last_used || '';
+      if (!xu && !yu) return 0;
+      if (!xu) return 1;
+      if (!yu) return -1;
+      return xu < yu ? 1 : -1;
+    }
+    if (k === 'used') {
+      var au = a.last_used || '', bu = b.last_used || '';
+      if (!au && !bu) return 0;
+      if (!au) return 1;              // 从未使用永远沉底，正序倒序都一样
+      if (!bu) return -1;
+      return au < bu ? -dir : (au > bu ? dir : 0);
+    }
+    var f = TOK_SORT_KEY[k] || TOK_SORT_KEY.name;
+    var av = f(a), bv = f(b);
+    if (k === 'user' || k === 'name' || k === 'expires') {
+      var c = tokCmpStr(av, bv);
+      if (c === 0) return byUsed(a, b);
+      return c * dir;
+    }
+    if (av === bv) return byUsed(a, b);
+    return av < bv ? -dir : dir;
+  }
+
+  // 一个令牌的「剩余天数」。permanent / 已过期返回 null，调用方自己判断。
+  function tokDaysLeft(t) {
+    if (t.permanent || !t.expires_at) return null;
+    return Math.ceil((new Date(t.expires_at) - Date.now()) / 86400000);
+  }
+
+  function tokStatusMeta(t) {
+    if (!t.enabled) return { st: T("已停用"), cls: 'mute' };
+    if (t.expired) return { st: T("已过期"), cls: 'bad' };
+    var days = tokDaysLeft(t);
+    if (days === null) return { st: T("有效 · 永久"), cls: 'ok' };
+    if (days <= 7) return { st: TF("剩余 {0} 天", days), cls: 'warn' };
+    return { st: T("有效"), cls: 'ok' };
+  }
+
+  function tokVisible() {
+    var q = (tokState.q || '').toLowerCase();
+    var uid = tokState.user || '';
+    var st = tokState.status || '';
+    return tokState.items.filter(function (t) {
+      if (q) {
+        var hay = ((t.name || '') + ' ' + (t.nickname || '') + ' ' +
+          (t.username || '')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      if (uid && (t.user_id || '') !== uid) return false;
+      if (st === 'permanent') return !!t.permanent;
+      if (st === 'disabled') return !t.enabled;
+      if (st === 'expired') return !!t.expired;
+      if (st === 'expiring') {
+        var d = tokDaysLeft(t);
+        return !!(t.enabled && !t.expired && d !== null && d <= 7);
+      }
+      if (st === 'active') return !!(t.enabled && !t.expired);
+      return true;
+    }).sort(tokCompare);
+  }
+
+  function tokTableHead() {
+    $$('#panel-tokens .adm-sort').forEach(function (b) {
+      var k = b.getAttribute('data-tsort');
+      if (k === tokState.sort) b.setAttribute('data-dir', tokState.dir);
+      else b.removeAttribute('data-dir');
+    });
+  }
+
+  function renderTokens() {
+    var rows = tokVisible();
+    tokTableHead();
+    $('#tokenCount').textContent = rows.length === tokState.items.length
+      ? TF("共 {0} 个令牌", tokState.items.length)
+      : TF("共 {0} 个令牌 · 当前 {1}", tokState.items.length, rows.length);
+
+    $('#tokenRows').innerHTML = rows.length ? rows.map(function (t) {
+      var meta = tokStatusMeta(t);
+      var cls = meta.cls, st = meta.st;
+      // 默认令牌不能「停用/吊销」—— default_token() 每次取提示词都会
+      // 把 enabled 拉回 1，吊销后也用同一个派生值重建，按钮是假的。
+      // 给它换成「重置」（rotate_default：版本号 +1，旧值再也派生不出来）。
+      var acts = t.is_default
+        ? TH("<button class=\"adm-btn sm\" data-trotate=\"1\">重置</button>")
+        : TH("<button class=\"adm-btn sm\" data-ttoggle=\"{0}\" data-on=\"{1}\">{2}</button> <button class=\"adm-btn sm danger\" data-trevoke=\"{3}\">吊销</button>", esc(t.id), t.enabled ? '1' : '0', t.enabled ? T("停用") : T("启用"), esc(t.id));
+      // 名称本身可点：手机上行的按钮只留「调用记录」（要求如此），
+      // 详情页（停用/吊销/重置）就从名称进；桌面端点名称也一样会开抽屉。
+      return TH("<tr><td class=\"col-user\">{0}</td><td class=\"col-title\"><button class=\"adm-namebtn\" data-tdetail=\"{8}\">{1}{2}</button></td><td class=\"col-status\"><span class=\"adm-badge {3}\">{4}</span></td><td class=\"num\">{5}</td><td class=\"col-time\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-tcalls=\"{8}\">调用记录</button><span class=\"only-desktop-btn\">{9}</span></td></tr>",
+        esc(t.nickname || t.username || '—'),
+        esc(t.name || T("未命名")),
+        t.is_default ? TH("<span class=\"adm-tag-auto\">自动</span>") : '',
+        cls, esc(st), t.use_count || 0,
+        esc(t.last_used || T("从未")),
+        t.permanent ? T("永久") : esc(fmtDate(t.expires_at)),
+        esc(t.id), acts);
+    }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">{0}</td></tr>",
+      tokState.items.length ? T("没有符合条件的令牌") : T("还没有令牌"));
+
+    // 底部：没归属令牌的历史调用入口。只有真有这类记录时才显示。
+    var leg = $('#tokLegacyWrap');
+    if (tokState.legacy > 0) {
+      leg.hidden = false;
+      $('#tokLegacyLink').textContent = TF("未归属令牌的历史调用（{0} 条）", tokState.legacy);
+      $('#tokLegacyLink').onclick = function (e) {
+        e.preventDefault();
+        enterCalls(null, true);
+      };
+    } else {
+      leg.hidden = true;
+    }
+
+    $$('#tokenRows [data-tdetail]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var tid = b.getAttribute('data-tdetail');
+        var row = tokState.items.filter(function (x) { return x.id === tid; })[0];
+        if (row) openDetail('token', row);
+      });
+    });
+    $$('#tokenRows [data-tcalls]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var tid = b.getAttribute('data-tcalls');
+        var row = tokState.items.filter(function (x) { return x.id === tid; })[0];
+        if (row) enterCalls(row, false);
+      });
+    });
+    $$('#tokenRows [data-ttoggle]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var on = b.getAttribute('data-on') === '1';
+        post('/agent/tokens/' + b.getAttribute('data-ttoggle') + '/toggle',
+          { enabled: !on }).then(function () {
+          toast(on ? T("已停用") : T("已启用"));
+          loadTokens();
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
+    $$('#tokenRows [data-trotate]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!confirm(T("重置默认令牌？\n旧令牌立即失效，下次复制提示词会得到新的。"))) return;
+        post('/agent/tokens/rotate', {}).then(function () {
+          toast(T("已重置"));
+          loadTokens();
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
+    $$('#tokenRows [data-trevoke]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!confirm(T("吊销这个令牌？吊销后使用它的智能体会立即失去访问权限。"))) return;
+        del('/agent/tokens/' + b.getAttribute('data-trevoke')).then(function () {
+          toast(T("已吊销"));
+          loadTokens();
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
+  }
+
   function loadTokens() {
     api('/agent/tokens?all=1').then(function (d) {
-      $('#tokenCount').textContent = TF("共 {0} 个令牌", d.items.length);
-      $('#tokenRows').innerHTML = d.items.length ? d.items.map(function (t) {
-        var st, cls;
-        if (!t.enabled) { st = T("已停用"); cls = 'mute'; }
-        else if (t.expired) { st = T("已过期"); cls = 'bad'; }
-        else {
-          var days = t.permanent ? null
-            : Math.ceil((new Date(t.expires_at) - Date.now()) / 86400000);
-          st = days === null ? T("有效 · 永久") : (days <= 7 ? TF("剩余 {0} 天", days) : T("有效"));
-          cls = days !== null && days <= 7 ? 'warn' : 'ok';
-        }
-        // 默认令牌不能「停用/吊销」—— default_token() 每次取提示词都会
-        // 把 enabled 拉回 1，吊销后也用同一个派生值重建，按钮是假的。
-        // 给它换成「重置」（rotate_default：版本号 +1，旧值再也派生不出来）。
-        var acts = t.is_default
-          ? TH("<button class=\"adm-btn sm\" data-trotate=\"1\">重置</button>")
-          : TH("<button class=\"adm-btn sm\" data-ttoggle=\"{0}\" data-on=\"{1}\">{2}</button> <button class=\"adm-btn sm danger\" data-trevoke=\"{3}\">吊销</button>", esc(t.id), t.enabled ? '1' : '0', t.enabled ? T("停用") : T("启用"), esc(t.id));
-        return TH("<tr><td>{0}{1}</td><td class=\"col-user\">{2}</td><td class=\"col-status\"><span class=\"adm-badge {3}\">{4}</span></td><td class=\"num\">{5}</td><td class=\"col-time\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-tdetail=\"{8}\">详情</button><span class=\"only-desktop-btn\">{9}</span></td></tr>", esc(t.name || T("未命名")), t.is_default ? TH("<span class=\"adm-tag-auto\">自动</span>") : '', esc(t.nickname || t.username || '—'), cls, esc(st), t.use_count || 0, esc(t.last_used || T("从未")), t.permanent ? T("永久") : esc(fmtDate(t.expires_at)), esc(t.id), acts);
-      }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">还没有令牌</td></tr>");
-
-      $$('#tokenRows [data-tdetail]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var tid = b.getAttribute('data-tdetail');
-          var row = d.items.filter(function (x) { return x.id === tid; })[0];
-          if (row) openDetail('token', row);
-        });
+      tokState.items = d.items || [];
+      tokState.legacy = d.legacy_calls || 0;
+      // 用户下拉：从令牌里现算（有令牌的用户才值得筛）
+      var sel = $('#tokUser');
+      var seen = {}, opts = [];
+      tokState.items.forEach(function (t) {
+        if (!t.user_id || seen[t.user_id]) return;
+        seen[t.user_id] = 1;
+        opts.push({ id: t.user_id, label: t.nickname || t.username || t.user_id });
       });
-
-      $$('#tokenRows [data-ttoggle]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var on = b.getAttribute('data-on') === '1';
-          post('/agent/tokens/' + b.getAttribute('data-ttoggle') + '/toggle',
-            { enabled: !on }).then(function () {
-            toast(on ? T("已停用") : T("已启用"));
-            loadTokens();
-          }).catch(function (e) { toast(e.message); });
-        });
-      });
-      $$('#tokenRows [data-trotate]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          if (!confirm(T("重置默认令牌？\n旧令牌立即失效，下次复制提示词会得到新的。"))) return;
-          post('/agent/tokens/rotate', {}).then(function () {
-            toast(T("已重置"));
-            loadTokens();
-          }).catch(function (e) { toast(e.message); });
-        });
-      });
-      $$('#tokenRows [data-trevoke]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          if (!confirm(T("吊销这个令牌？吊销后使用它的智能体会立即失去访问权限。"))) return;
-          del('/agent/tokens/' + b.getAttribute('data-trevoke')).then(function () {
-            toast(T("已吊销"));
-            loadTokens();
-          }).catch(function (e) { toast(e.message); });
-        });
-      });
+      opts.sort(function (a, b) { return a.label.localeCompare(b.label); });
+      sel.innerHTML = TH("<option value=\"\">全部用户</option>") + opts.map(function (o) {
+        return '<option value="' + esc(o.id) + '">' + esc(o.label) + '</option>';
+      }).join('');
+      reapplySavedSelects('tokens');
+      renderTokens();
     }).catch(function (e) {
       $('#tokenRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
     });
   }
+
+  var tokTimer = null;
+  $('#tokQ').addEventListener('input', function () {
+    clearTimeout(tokTimer);
+    tokTimer = setTimeout(function () {
+      tokState.q = $('#tokQ').value.trim();
+      renderTokens();
+    }, 200);
+  });
+  $('#tokUser').addEventListener('change', function () {
+    tokState.user = this.value; renderTokens();
+  });
+  $('#tokStatus').addEventListener('change', function () {
+    tokState.status = this.value; renderTokens();
+  });
+  $$('#panel-tokens .adm-sort').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var k = b.getAttribute('data-tsort');
+      if (tokState.sort === k) {
+        tokState.dir = tokState.dir === 'desc' ? 'asc' : 'desc';
+      } else {
+        tokState.sort = k;
+        // 文字列（用户/名称）升序更自然，其余默认倒序
+        tokState.dir = (k === 'user' || k === 'name') ? 'asc' : 'desc';
+      }
+      renderTokens();
+    });
+  });
+
+  // ================= 调用记录（令牌的下级页面） =================
+  //
+  // 不进顶部 tab：它是「某个令牌的」调用记录，离开令牌上下文没有意义，
+  // 而顶栏已经 10 个 tab 了。入口只有令牌行的按钮 + 令牌详情里的按钮。
+  var tokScroll = 0;
+  var CALL_KIND = {
+    search: T("检索"), read: T("读全文"), download: T("下载"),
+    upload: T("上传"), denied: T("拒绝")
+  };
+  var callsState = { token: null, legacy: false, kind: '', days: '', offset: 0,
+                     limit: 50, total: 0, items: [], loading: false };
+
+  function enterCalls(tokenRow, legacy) {
+    // 记下从哪来，返回时回到令牌页（而不是 stats）
+    detailFrom = 'tokens';
+    try {
+      var tw = $('#panel-tokens .adm-table-wrap');
+      tokScroll = tw ? tw.scrollTop : 0;
+    } catch (e) { tokScroll = 0; }
+    callsState = { token: tokenRow, legacy: !!legacy, kind: '', days: '',
+                   offset: 0, limit: 50, total: 0, items: [], loading: false };
+    $('#callKind').value = '';
+    $('#callDays').value = '';
+    $('#callsTitle').textContent = legacy
+      ? T("未归属令牌的历史调用")
+      : TF("调用记录 · {0}", (tokenRow && tokenRow.name) || T("未命名"));
+    var sub;
+    if (legacy) {
+      sub = T("这些记录没有令牌归属（旧全局 key 时代，或加令牌字段之前的历史）。");
+    } else {
+      var meta = tokStatusMeta(tokenRow || {});
+      sub = TF("用户：{0} · 状态：{1}", (tokenRow && (tokenRow.nickname || tokenRow.username)) || '—', meta.st);
+    }
+    $('#callsSub').textContent = sub;
+    $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-calls'; });
+    loadCalls(false);
+  }
+
+  function callsUrl() {
+    var base = callsState.legacy
+      ? '/admin/calls/legacy'
+      : '/agent/tokens/' + encodeURIComponent(callsState.token.id) + '/calls';
+    var qs = ['limit=' + callsState.limit, 'offset=' + callsState.offset];
+    if (callsState.kind) qs.push('kind=' + encodeURIComponent(callsState.kind));
+    if (callsState.days) qs.push('days=' + callsState.days);
+    return base + '?' + qs.join('&');
+  }
+
+  function loadCalls(append) {
+    if (callsState.loading) return;
+    if (append && callsState.items.length >= callsState.total) return;
+    callsState.loading = true;
+    api(callsUrl()).then(function (d) {
+      callsState.loading = false;
+      callsState.total = d.total;
+      // 类型下拉：每次按当前令牌重填（换令牌后旧选项不能留着），
+      // 保留用户已选的类型 —— 换令牌时那个类型可能已经不存在，回落到全部。
+      var sel = $('#callKind');
+      var want = callsState.kind;
+      sel.innerHTML = TH("<option value=\"\">全部类型</option>");
+      (d.kinds || []).forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = k.key;
+        o.textContent = (CALL_KIND[k.key] || k.key) + ' (' + k.count + ')';
+        sel.appendChild(o);
+      });
+      sel.value = (d.kinds || []).some(function (x) { return x.key === want; }) ? want : '';
+      callsState.items = append ? callsState.items.concat(d.calls || []) : (d.calls || []);
+      var html = (d.calls || []).length ? (d.calls || []).map(function (c) {
+        var kind = c.kind || '';
+        var text = c.query || c.detail || c.doc_id || '';
+        var n = kind === 'search' ? TF("{0} 命中", c.results)
+          : kind === 'read' ? TF("{0} 页", c.results)
+          : '';
+        var stCls = c.status === 'ok' ? 'ok' : (c.status === 'denied' || c.status === 'error' ? 'bad' : 'mute');
+        return TH("<tr><td class=\"col-time\">{0}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{1}</span></td><td class=\"col-title\">{2}</td><td class=\"num\">{3}</td><td class=\"col-ms num\">{4}</td><td class=\"col-status\"><span class=\"adm-badge {5}\">{6}</span></td><td class=\"col-ip\">{7}</td><td class=\"col-agent\">{8}</td></tr>",
+          esc(fmtDate(c.created_at)), esc(CALL_KIND[kind] || kind || '—'),
+          esc(String(text).slice(0, 200)), esc(n), Number(c.ms || 0),
+          stCls, esc(c.status || 'ok'), esc(c.ip || '—'), esc(c.agent || '—'));
+      }).join('') : TH("<tr><td colspan=\"8\" class=\"adm-empty\">{0}</td></tr>",
+        T("这个令牌还没有调用记录"));
+      if (append) $('#callRows').insertAdjacentHTML('beforeend', html);
+      else $('#callRows').innerHTML = html;
+
+      $('#callCount').textContent = TF("共 {0} 条", callsState.total);
+      var page = Math.floor(callsState.offset / callsState.limit) + 1;
+      var pages = Math.max(1, Math.ceil(callsState.total / callsState.limit));
+      $('#callPageInfo').textContent = TF("{0} / {1}（{2} 条）", page, pages, callsState.total);
+      $('#callPrev').disabled = callsState.offset <= 0;
+      $('#callNext').disabled = callsState.offset + callsState.limit >= callsState.total;
+    }).catch(function (e) {
+      callsState.loading = false;
+      if (!append) {
+        $('#callRows').innerHTML = '<tr><td colspan="8" class="adm-empty">' + esc(e.message) + '</td></tr>';
+      }
+    });
+  }
+
+  $('#callsBack').addEventListener('click', function () {
+    $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-tokens'; });
+    current = 'tokens';
+    renderTokens();
+    var tw = $('#panel-tokens .adm-table-wrap');
+    if (tw) tw.scrollTop = tokScroll || 0;
+  });
+  $('#callKind').addEventListener('change', function () {
+    callsState.kind = this.value; callsState.offset = 0; callsState.items = [];
+    loadCalls(false);
+  });
+  $('#callDays').addEventListener('change', function () {
+    callsState.days = this.value; callsState.offset = 0; callsState.items = [];
+    loadCalls(false);
+  });
+  $('#callPrev').addEventListener('click', function () {
+    callsState.offset = Math.max(0, callsState.offset - callsState.limit);
+    callsState.items = [];
+    loadCalls(false);
+  });
+  $('#callNext').addEventListener('click', function () {
+    if (callsState.offset + callsState.limit < callsState.total) {
+      callsState.offset += callsState.limit;
+      loadCalls(true);
+    }
+  });
+  onNearBottom($('#panel-calls .adm-table-wrap'), function () {
+    if (callsState.items.length >= callsState.total) return;
+    callsState.offset += callsState.limit;
+    loadCalls(true);
+  });
 
   $('#btnNewToken').addEventListener('click', function () {
     drawer.open(T("签发令牌"),
@@ -1569,7 +1904,7 @@
   }
   // 筛选变动立刻存（用户可能直接关页面）
   ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',
-   'audQ', 'audAction', 'audDays'].forEach(function (id) {
+   'audQ', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('change', saveState);
   });

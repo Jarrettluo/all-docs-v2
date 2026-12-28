@@ -129,14 +129,23 @@ def check_key(headers, query_key: str = "") -> bool:
 
 def log(kind: str, *, query: str = "", doc_id: str = "", results: int = 0,
         ms: int = 0, agent: str = "", ip: str = "", status: str = "ok",
-        detail: str = "", user_id: str = "") -> None:
+        detail: str = "", user_id: str = "", token_id: str = "",
+        token_name: str = "") -> None:
+    """写一条调用记录。
+
+    token_id / token_name 是「这次用的是哪个令牌」的快照。
+    为什么存名字而不是外键：令牌吊销/清理后记录还得能看懂是哪个令牌调的，
+    做 join 会因为令牌行被删而变成空白。
+    """
     try:
         db.ex(
             "INSERT INTO agent_calls(id,kind,query,doc_id,results,ms,agent,ip,status,"
-            "detail,user_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "detail,user_id,token_id,token_name,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (db.new_id(), kind, (query or "")[:300], doc_id, results, ms,
              (agent or "")[:80], (ip or "")[:64], status, (detail or "")[:300],
-             (user_id or "")[:64], db.now()))
+             (user_id or "")[:64], (token_id or "")[:64],
+             (token_name or "")[:64], db.now()))
     except Exception:
         pass
 
@@ -174,6 +183,92 @@ def recent(limit: int = 50, *, user_id: str = "") -> dict:
         "today": today["c"],
         "kinds": [{"key": r["kind"], "count": r["c"]} for r in by_kind],
     }
+
+
+def _shape(rows: list[dict]) -> list[dict]:
+    calls = []
+    for r in rows:
+        d = dict(r)
+        d["created_at"] = _fmt(d.get("created_at"))
+        d["who"] = d.get("nickname") or d.get("username") or ""
+        d.pop("token_name_snapshot", None)
+        calls.append(d)
+    return calls
+
+
+def _query_calls(conds: list[tuple[str, tuple]], *, kind: str = "", days: int = 0,
+                 limit: int = 50, offset: int = 0) -> dict:
+    """按条件查调用记录（内部用）。
+
+    conds 是 [(条件, 参数元组)]，条件里的列名要自己带上 `c.` 前缀，
+    因为主查询 LEFT JOIN 了 users（两个表都有 created_at）。
+    kind / days 是额外筛；kinds 统计跟着同一组条件走但不含 kind 自身，
+    否则选了类型后下拉里只剩一项，看着像坏了。
+    """
+    def _where(with_kind: bool) -> tuple[str, list]:
+        parts, args = [], []
+        for sql, a in conds:
+            if not sql:
+                continue
+            parts.append(sql)
+            args.extend(a)
+        if with_kind and kind:
+            parts.append("c.kind=?")
+            args.append(kind)
+        if days and days > 0:
+            parts.append("c.created_at > now() - interval '%d days'" % int(days))
+        return ((" WHERE " + " AND ".join(parts)) if parts else ""), args
+
+    sql_where, a = _where(True)
+    kwhere, ka = _where(False)
+
+    total = db.q1("SELECT COUNT(*) c FROM agent_calls c" + sql_where, a) or {"c": 0}
+    rows = db.q(
+        "SELECT c.*, u.username, u.nickname FROM agent_calls c "
+        "LEFT JOIN users u ON u.id=c.user_id" + sql_where +
+        " ORDER BY c.created_at DESC LIMIT ? OFFSET ?", a + [limit, offset])
+    kinds = db.q("SELECT c.kind, COUNT(*) n FROM agent_calls c" + kwhere +
+                 " GROUP BY c.kind ORDER BY n DESC", ka)
+    return {
+        "calls": _shape(rows),
+        "total": int(total["c"]),
+        "kinds": [{"key": r["kind"], "count": r["n"]} for r in kinds],
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+def calls_by_token(token_id: str, *, kind: str = "", days: int = 0,
+                   limit: int = 50, offset: int = 0) -> dict:
+    """某个令牌的调用记录。
+
+    按 token_id 精确筛（不是 token_name —— 名字可以改、可以重名）。
+    旧记录没有 token_id，查任何令牌都不会命中，这是对的：
+    那时还没记录令牌，硬猜等于造假。
+    """
+    return _query_calls([("c.token_id=?", (token_id or "",))], kind=kind,
+                        days=days, limit=limit, offset=offset)
+
+
+def legacy_calls(*, kind: str = "", days: int = 0, limit: int = 50,
+                 offset: int = 0) -> dict:
+    """没记令牌的旧调用（兼容 key 时代 + 加字段之前的历史）。
+
+    管理员专用入口：这些记录没有令牌归属，混进任何令牌页都会误导人。
+    """
+    return _query_calls([("c.token_id=''", ())], kind=kind, days=days,
+                        limit=limit, offset=offset)
+
+
+def purge(days: int = 180) -> int:
+    """清理超过保留期的调用记录。返回删了多少条。"""
+    n = int(days or 0)
+    if n <= 0:
+        n = 180
+    r = db.q1("SELECT COUNT(*) c FROM agent_calls "
+              "WHERE created_at < now() - interval '%d days'" % n) or {"c": 0}
+    db.ex("DELETE FROM agent_calls WHERE created_at < now() - interval '%d days'" % n)
+    return int(r["c"]) if r else 0
 
 
 def clear(user_id: str = "") -> None:

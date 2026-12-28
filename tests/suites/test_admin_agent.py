@@ -175,6 +175,44 @@ def run(c: "Client", R: "Report", ctx: dict):
         else:
             R.check(r.status == 403, "无权查看他人调用记录")
 
+        # ---- 按令牌查调用记录（系统管理 → 令牌 → 调用记录） ----
+        r = adm.get(f"/api/agent/tokens/{tid}/calls?limit=50")
+        R.eq(r.status, 200, "管理员可查某令牌的调用记录")
+        d = r.data or {}
+        rows = d.get("calls") or []
+        R.check(len(rows) >= 1, "该令牌已经记下调用", f"实际 {len(rows)} 条")
+        R.check(all(x.get("token_id") == tid for x in rows), "只返回该令牌的记录")
+        R.check(all(x.get("token_name") == "自测令牌" for x in rows),
+                "记录带令牌名快照（方便令牌删掉后还能看懂）")
+        R.check(bool(d.get("kinds")), "返回类型分面")
+        R.check(("search" in [k.get("key") for k in (d.get("kinds") or [])]),
+                "分面里含 search")
+
+        # 按类型筛
+        r = adm.get(f"/api/agent/tokens/{tid}/calls?kind=search")
+        rows = (r.data or {}).get("calls") or []
+        R.check(rows and all(x.get("kind") == "search" for x in rows),
+                "按 kind 筛选生效")
+
+        # 普通用户查自己的令牌：可以；查别人的：403
+        r = u.get(f"/api/agent/tokens/{tid}/calls")
+        R.eq(r.status, 200, "普通用户可查自己令牌的调用记录")
+        other = c.as_user("13800000004", PW).get(f"/api/agent/tokens/{tid}/calls")
+        R.eq(other.status, 403, "普通用户查不了别人令牌的调用记录")
+        R.eq(c.anon().get(f"/api/agent/tokens/{tid}/calls").status, 401,
+             "未登录查不了令牌调用记录")
+
+        # 不存在的令牌：管理员拿到空列表（不 404，页面标题用 token_name 兜底）
+        r = adm.get("/api/agent/tokens/nope/token/calls")
+        R.check(r.status in (200, 404), "不存在的令牌有明确响应", f"实际 {r.status}")
+
+        # 历史未归属记录（兼容 key 时代）：只有管理员能看
+        r = adm.get("/api/admin/calls/legacy?limit=5")
+        R.eq(r.status, 200, "管理员可看未归属令牌的历史调用")
+        R.check("calls" in (r.data or {}), "返回 calls 列表")
+        R.eq(u.get("/api/admin/calls/legacy").status, 403,
+             "普通用户看不了未归属的历史调用")
+
     # 停用/启用令牌
     if tid:
         r = u.post(f"/api/agent/tokens/{tid}/toggle", {"enabled": False})

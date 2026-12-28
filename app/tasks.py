@@ -2,7 +2,7 @@
 
 为什么不用 crontab / systemd timer
 ----------------------------------
-* 这里要定时的两件事（回收站过期清理、审计过期清理）几乎只由**保留天数**
+* 这里要定时的事（回收站 / 审计 / 令牌 / 调用记录清理）几乎只由**保留天数**
   决定行为。用 cron 就得把天数写死在命令行里，管理员想从 30 天改成 14 天
   还得出机器改配置 —— 那是运维动作，不是运营动作。
 * 清理要用的函数（service.purge_expired / audit.purge）本来就在应用进程里，
@@ -28,7 +28,7 @@ import time
 import traceback
 from contextlib import contextmanager
 
-from . import audit, db, i18n, service, settings, timeutil
+from . import agent, audit, db, i18n, service, settings, timeutil, tokens
 
 TICK = 60            # 每 60 秒扫一次
 START_DELAY = 90     # 启动后先等 90 秒（避开 db.init / 回填 / 遗留任务重排）
@@ -37,6 +37,8 @@ KEEP_RUNS = 40       # 每个任务保留最近 40 条执行记录
 
 AUDIT_KEEP_DEFAULT = 180      # 审计保留天数（和 /api/admin/audit/purge 的默认一致）
 TRASH_KEEP_DEFAULT = 30       # 回收站保留天数（和 service.TRASH_KEEP_DAYS 的默认一致）
+TOKEN_KEEP_DEFAULT = 30       # 令牌过期后再留几天才删
+CALLS_KEEP_DEFAULT = 180      # 调用记录保留天数（和审计对齐：都是半年）
 
 # 任务表。
 #   hours_key   周期（小时，0 = 关闭）存在 app_settings 的哪个键
@@ -63,6 +65,28 @@ JOBS: list[dict] = [
         "unit": "条记录",
         "run": lambda: audit.purge(settings.get_int("audit_keep_days",
                                                     AUDIT_KEEP_DEFAULT)),
+    },
+    {
+        "id": "token_purge",
+        "label": "清理过期令牌",
+        "desc": "删除过期超过宽限期的智能体令牌：刚过期、还在宽限期内的保留，列表里能看得到「已过期」",
+        "default_hours": 24,
+        "keep": {"key": "token_keep_days", "label": "过期宽限",
+                 "default": TOKEN_KEEP_DEFAULT, "min": 1, "max": 365},
+        "unit": "个令牌",
+        "run": lambda: tokens.purge_expired(settings.get_int("token_keep_days",
+                                                             TOKEN_KEEP_DEFAULT)),
+    },
+    {
+        "id": "calls_purge",
+        "label": "清理过期调用记录",
+        "desc": "删除超过保留期的智能体调用记录，别让 agent_calls 无限涨",
+        "default_hours": 24,
+        "keep": {"key": "calls_keep_days", "label": "调用记录保留",
+                 "default": CALLS_KEEP_DEFAULT, "min": 7, "max": 3650},
+        "unit": "条记录",
+        "run": lambda: agent.purge(settings.get_int("calls_keep_days",
+                                                    CALLS_KEEP_DEFAULT)),
     },
 ]
 

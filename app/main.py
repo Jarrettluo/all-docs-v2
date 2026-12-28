@@ -2811,6 +2811,18 @@ def _agent_uid(ident: dict) -> str:
     return (ident or {}).get("user_id") or ""
 
 
+def _agent_tok(ident: dict) -> dict:
+    """调用记录里要落的两列：令牌 id 与快照名。
+
+    返回 dict 而不是两个函数：调用点写成 **agent._agent_tok(ident) 就行，
+    少写一遍参数名，也不容易漏。
+    兼容 key 没有令牌行 —— token_id 留空，落进 legacy 记录。
+    """
+    ident = ident or {}
+    return {"token_id": ident.get("token_id") or "",
+            "token_name": ident.get("token_name") or ""}
+
+
 def _agent_label(ident: dict) -> str:
     return ((ident or {}).get("nickname") or (ident or {}).get("username") or "")[:80]
 
@@ -2920,7 +2932,8 @@ async def agent_search(request: Request, key: str = ""):
     } for d in (r.get("docs") or [])]
     agent.log("search", query=q, results=len(docs), ms=ms,
               agent=_agent_name(request), ip=_client_ip(request),
-              detail=f"mode={mode} limit={limit}", user_id=_agent_uid(ident))
+              detail=f"mode={mode} limit={limit}", user_id=_agent_uid(ident),
+              **_agent_tok(ident))
     return out({"q": q, "total": r.get("total", 0), "ms": ms,
                 "terms": r.get("terms") or [], "docs": docs})
 
@@ -2932,7 +2945,7 @@ def agent_doc(doc_id: str, request: Request, key: str = ""):
     if not row:
         agent.log("read", doc_id=doc_id, status="404",
                   agent=_agent_name(request), ip=_client_ip(request),
-                  user_id=_agent_uid(ident))
+                  user_id=_agent_uid(ident), **_agent_tok(ident))
         raise HTTPException(404, "文档不存在")
     d = db.row_to_doc(row)
     pages = [{"page": p["page"], "text": p["text"]}
@@ -2944,7 +2957,8 @@ def agent_doc(doc_id: str, request: Request, key: str = ""):
         pass
     agent.log("read", doc_id=doc_id, results=len(pages),
               agent=_agent_name(request), ip=_client_ip(request),
-              detail=d.get("title", "")[:80], user_id=_agent_uid(ident))
+              detail=d.get("title", "")[:80], user_id=_agent_uid(ident),
+              **_agent_tok(ident))
     return out({
         "id": d["id"], "title": d["title"], "kind": d.get("kind"),
         "family": d.get("family"), "batch": d.get("batch"), "tags": d.get("tags"),
@@ -2972,7 +2986,7 @@ def agent_download(doc_id: str, request: Request, key: str = "", redirect: int =
 
     agent.log("download", doc_id=doc_id, agent=_agent_name(request),
               ip=_client_ip(request), detail=row.get("title", "")[:80],
-              user_id=_agent_uid(ident))
+              user_id=_agent_uid(ident), **_agent_tok(ident))
     # 人的审计也要记一笔：agent 下载也算「谁下载过」
     if ident.get("user_id"):
         audit.log(audit.DOWNLOAD, user_id=ident["user_id"],
@@ -3028,7 +3042,7 @@ async def agent_upload(request: Request, files: list[UploadFile] = File(default=
             results.append(res)
             agent.log("upload", doc_id=res.get("id", ""), agent=_agent_name(request),
                       ip=_client_ip(request), status="dup" if res.get("duplicate") else "ok",
-                      detail=name[:80], user_id=uid)
+                      detail=name[:80], user_id=uid, **_agent_tok(ident))
             if uid:
                 audit.log(audit.UPLOAD, user_id=uid, username=ident.get("username", ""),
                           target_type="doc", target_id=res.get("id", ""),
@@ -3037,7 +3051,8 @@ async def agent_upload(request: Request, files: list[UploadFile] = File(default=
         except Exception as e:
             results.append({"error": f"{name}: {e}"})
             agent.log("upload", agent=_agent_name(request), ip=_client_ip(request),
-                      status="error", detail=f"{name[:40]}: {e}"[:200], user_id=uid)
+                      status="error", detail=f"{name[:40]}: {e}"[:200], user_id=uid,
+                      **_agent_tok(ident))
     return out({"files": results})
 
 
@@ -3082,10 +3097,49 @@ def agent_tokens_list(request: Request):
     is_admin = users.has_perm(me_row, "manage")
     want_all = request.query_params.get("all") in ("1", "true", "yes")
     if want_all and is_admin:
+        # legacy_calls：没记令牌的历史调用条数。令牌页底部用它显示
+        # 「未归属令牌的历史调用（N 条）」入口 —— 那些记录不属于任何令牌，
+        # 不进令牌筛选，但也得有个地方能看，否则永远查不到。
+        legacy = db.q1("SELECT COUNT(*) c FROM agent_calls WHERE token_id=''") or {"c": 0}
         return out({"items": tokens.list_for_user(""), "default_days": tokens.DEFAULT_DAYS,
-                    "max_days": tokens.MAX_DAYS})
+                    "max_days": tokens.MAX_DAYS, "legacy_calls": int(legacy["c"])})
     return out({"items": tokens.list_for_user(me_row["id"]),
                 "default_days": tokens.DEFAULT_DAYS, "max_days": tokens.MAX_DAYS})
+
+
+@app.get("/api/agent/tokens/{tid}/calls")
+def agent_token_calls(tid: str, request: Request, kind: str = "", days: int = 0,
+                      limit: int = 50, offset: int = 0):
+    """某个令牌的调用记录。
+
+    manage 可以看任何人的；普通用户只能看自己的令牌 ——
+    调用记录里带检索词和文档标题，不能让人拿别人的令牌 id 当探针。
+    令牌被吊销后（行已删）管理员仍可查：记录里存了 token_id 快照，
+    页面标题用 token_name 兜底。
+    """
+    me_row = _current_user(request)
+    if not me_row:
+        raise HTTPException(401, "未登录")
+    is_admin = users.has_perm(me_row, "manage")
+    if not is_admin:
+        row = db.q1("SELECT user_id FROM agent_tokens WHERE id=?", (tid,))
+        if not row or row.get("user_id") != me_row["id"]:
+            raise HTTPException(403, "只能查看自己令牌的调用记录")
+    r = agent.calls_by_token(tid, kind=kind, days=days,
+                             limit=min(limit, 200), offset=offset)
+    return out(r)
+
+
+@app.get("/api/admin/calls/legacy")
+def admin_calls_legacy(request: Request, kind: str = "", days: int = 0,
+                       limit: int = 50, offset: int = 0):
+    """没记令牌的旧调用（兼容 key 时代 / 加字段之前）。
+
+    只有管理员能看：这些记录不属于任何令牌，混进令牌页会误导人。
+    """
+    _require(request, "manage")
+    return out(agent.legacy_calls(kind=kind, days=days,
+                                  limit=min(limit, 200), offset=offset))
 
 
 @app.post("/api/agent/tokens")

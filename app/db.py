@@ -376,8 +376,13 @@ CREATE TABLE IF NOT EXISTS agent_calls (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS user_id TEXT DEFAULT '';
+-- 令牌归属：记录「这次调用用的是哪个令牌」。
+-- token_name 是快照（令牌删掉后旧记录仍能看出当时叫什么），所以不是外键。
+ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS token_id TEXT DEFAULT '';
+ALTER TABLE agent_calls ADD COLUMN IF NOT EXISTS token_name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_agent_calls_time ON agent_calls(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_calls_user ON agent_calls(user_id);
+CREATE INDEX IF NOT EXISTS idx_agent_calls_token ON agent_calls(token_id);
 """
 
 

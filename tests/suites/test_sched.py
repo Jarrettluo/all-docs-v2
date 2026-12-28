@@ -25,8 +25,8 @@ def run(c: "Client", R: "Report", ctx: dict):
     R.eq(r.status, 200, "定时任务接口可读")
     d = r.data or {}
     jobs = {j["id"]: j for j in (d.get("jobs") or [])}
-    R.check(set(jobs) == {"trash_purge", "audit_purge"},
-            "两个任务都在（回收站 / 审计）", f"实际 {sorted(jobs)}")
+    R.check(set(jobs) == {"trash_purge", "audit_purge", "token_purge", "calls_purge"},
+            "四个任务都在（回收站 / 审计 / 令牌 / 调用记录）", f"实际 {sorted(jobs)}")
     tp = jobs.get("trash_purge") or {}
     R.eq(tp.get("hours"), 24, "回收站清理默认每 24 小时")
     R.check((tp.get("keep") or {}).get("value", 0) > 0, "回收站任务带保留天数")
@@ -115,7 +115,43 @@ def run(c: "Client", R: "Report", ctx: dict):
     R.check(any("手动执行" in x for x in det),
             "手动执行写进了审计", f"实际 {det[:6]}")
 
-    # 定时任务跑起来后不改变 rss（只是登记一条记录）—— 至少不该报错
+    # ---- 清理过期令牌 / 清理调用记录 ----
+    st = {j["id"]: j for j in ((adm.get("/api/admin/tasks").data or {}).get("jobs") or [])}
+    tk = st.get("token_purge") or {}
+    R.eq(tk.get("hours"), 24, "清理过期令牌默认每 24 小时")
+    R.check((tk.get("keep") or {}).get("value") == 30, "令牌过期宽限默认 30 天")
+    R.check((tk.get("keep") or {}).get("unit") == "天", "令牌宽限单位是天")
+    cj = st.get("calls_purge") or {}
+    R.eq(cj.get("hours"), 24, "清理调用记录默认每 24 小时")
+    R.check((cj.get("keep") or {}).get("value") == 180, "调用记录默认保留 180 天")
+
+    r = adm.post("/api/admin/tasks/token_purge", {"keep_days": 0})
+    R.eq(r.status, 400, "令牌宽限 0 天被拒")
+    r = adm.post("/api/admin/tasks/token_purge", {"keep_days": 366})
+    R.eq(r.status, 400, "令牌宽限 366 天被拒")
+    r = adm.post("/api/admin/tasks/token_purge", {"keep_days": 7})
+    R.eq(r.status, 200, "令牌宽限可调成 7 天")
+    r = adm.post("/api/admin/tasks/calls_purge", {"keep_days": 6})
+    R.eq(r.status, 400, "调用记录保留 6 天被拒（下限 7）")
+    r = adm.post("/api/admin/tasks/calls_purge", {"keep_days": 90})
+    R.eq(r.status, 200, "调用记录保留可调成 90 天")
+
+    r = adm.post("/api/admin/tasks/token_purge/run", {})
+    R.eq(r.status, 200, "可以手动执行清理过期令牌")
+    R.check((r.data or {}).get("ok") is True, "令牌清理执行返回 ok", str(r.data))
+    R.check((r.data or {}).get("n", -1) >= 0, "令牌清理返回条数")
+
+    r = adm.post("/api/admin/tasks/calls_purge/run", {})
+    R.eq(r.status, 200, "可以手动执行清理调用记录")
+    R.check((r.data or {}).get("ok") is True, "调用记录清理返回 ok", str(r.data))
+    R.check((r.data or {}).get("n", -1) >= 0, "调用记录清理返回条数")
+
+    # 恢复默认，别把调小的保留期留给后续用例
+    adm.post("/api/admin/tasks/token_purge", {"keep_days": 30})
+    adm.post("/api/admin/tasks/calls_purge", {"keep_days": 180})
+
+    # 真删老数据的验证需要回填时间戳（HTTP 造不出来），
+    # 由 lab 外的 psql 手工验证覆盖（过期 60 天 vs 过期 5 天 vs 未过期）。
     R.ok("定时任务接口全部通过")
 
     # 注意：真正的「过期数据被删掉」无法只靠 HTTP 造老数据（deleted_at 是 now），

@@ -279,10 +279,22 @@ def set_enabled(token_id: str, enabled: bool) -> bool:
     return True
 
 
-def purge_expired() -> int:
-    """清理已过期且 30 天没动过的令牌（避免表无限增长）。"""
+def purge_expired(days: int = 30) -> int:
+    """清理「已过期超过 days 天」的令牌（避免表无限增长）。
+
+    为什么要宽限期而不是一见过期就删：
+    过期后立刻删，用户只看到「我的令牌不见了」，不知道为什么；
+    留着一段时间，令牌页会显示「已过期」，用户才知道要重新签发。
+    而且默认令牌是派生的 —— 删了行不重要，下次取提示词会重建；
+    手动签发的令牌删了就真没了（明文只出现过一次），所以更要留足宽限。
+
+    days 由系统管理 → 定时的「清理过期令牌」任务传进来（可在页面上改）。
+    """
+    n = int(days or 0)
+    if n <= 0:
+        n = 30
     r = db.q1("SELECT COUNT(*) c FROM agent_tokens WHERE expires_at IS NOT NULL "
-              "AND expires_at < now() - interval '30 days'")
+              "AND expires_at < now() - interval '%d days'" % n)
     db.ex("DELETE FROM agent_tokens WHERE expires_at IS NOT NULL "
-          "AND expires_at < now() - interval '30 days'")
+          "AND expires_at < now() - interval '%d days'" % n)
     return int(r["c"]) if r else 0
