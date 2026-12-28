@@ -1425,7 +1425,8 @@
           var meta = [];
           if (d.page_count) meta.push(TF("{0} 页", d.page_count));
           if (d.family) meta.push(d.family);
-          return '<a class="hot-doc" href="' + PREFIX + '/r/' + esc(d.id) + '" data-read="' + esc(d.id) + '">' +
+          return '<a class="hot-doc" href="' + PREFIX + '/r/' + esc(d.id) +
+            '?back=' + encodeURIComponent(location.pathname + location.search) + '" data-read="' + esc(d.id) + '">' +
             hotRank(i) +
             '<span class="dr-icon k-' + esc(fmtIcon(d.kind)) + '"><svg width="20" height="20" aria-hidden="true">' +
             '<use href="#i-fmt-' + esc(fmtIcon(d.kind)) + '"/></svg></span>' +
@@ -2542,7 +2543,10 @@
     var qs = [];
     if (state.q) qs.push('q=' + encodeURIComponent(state.q));
     if (pages && pages.length) qs.push('page=' + pages[0]);
-    return qs.length ? '?' + qs.join('&') : '';
+    // back：阅读页的返回箭头据此回到「点进来时这一页」。
+    // 不带的话，阅读页只能回书架根目录，检索/专题/合集里的位置全丢。
+    qs.push('back=' + encodeURIComponent(location.pathname + location.search + location.hash));
+    return '?' + qs.join('&');
   }
 
   // 收藏到合集：勾选式面板（原先让人「输入序号」，手机上还得调键盘，很难用）

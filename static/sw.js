@@ -12,7 +12,7 @@
  * 版本号变了会全量清旧缓存 —— 改前端后记得改这里，
  * 否则用户会一直用旧 JS（最难排查的一类「bug」）。
  */
-const VERSION = 'v3';
+const VERSION = 'v4';   // v4: 阅读页返回回来源页（back=），前端 JS 改了要清旧缓存
 const PREFIX = '__PREFIX__';
 const SHELL = PREFIX + '/';
 const OFFLINE_URL = PREFIX + '/offline';

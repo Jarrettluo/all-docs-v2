@@ -19,11 +19,26 @@
     return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'share=' + encodeURIComponent(SHARE);
   }
 
+  // 「从哪来的」：从管理页文档 tab / 热榜 / 检索结果点进来时，地址上会带
+  // ?back=<来源地址>，返回箭头要回到那一页（而不是永远回书架）。
+  // 只接受同源路径：back 是用户可改的参数，放任外部地址就是开放重定向。
+  var BACK = '';
+  (function () {
+    try {
+      var raw = new URLSearchParams(location.search).get('back') || '';
+      if (!raw || raw.charAt(0) !== '/' || raw.charAt(1) === '/' ||
+          raw.indexOf('\\') >= 0) return;
+      var u = new URL(raw, location.origin);
+      if (u.origin === location.origin) BACK = u.pathname + u.search + u.hash;
+    } catch (e) {}
+  })();
+
   // 读另一份文档的地址。分享模式（专题分享 = 压缩包）里，
   // 同专题的每一份都要走 /s/{token}/view?doc=id —— 走 /r/{id} 就是 302 去登录。
+  // 非分享模式把 back 一路带下去：看完「下一篇」再点返回，仍回最开始那一页。
   function readHref(id) {
     if (SHARE) return PREFIX + '/s/' + SHARE + '/view?doc=' + encodeURIComponent(id);
-    return PREFIX + '/r/' + id;
+    return PREFIX + '/r/' + id + (BACK ? '?back=' + encodeURIComponent(BACK) : '');
   }
   var doc = null;
   var pages = [];
@@ -1870,12 +1885,21 @@
       $('#btnDl').href = SHARE
         ? (PREFIX + '/api/s/' + SHARE + '/download?doc=' + encodeURIComponent(d.id))
         : (PREFIX + '/api/doc/' + d.id + '/download');
-      // 专题分享：返回按钮回专题清单，不是回书架（书架要登录）
+      // 返回按钮的去向，优先级：
+      //   1) 分享模式 → 回专题清单（书架要登录，回不去）
+      //   2) 带了 back → 回来源页（管理页文档 tab / 热榜 / 检索结果…）
+      //   3) 默认 → 回书架
       var back = $('.rd-back');
-      if (SHARE && back) {
-        back.href = PREFIX + '/s/' + SHARE;
-        back.setAttribute('title', T("返回专题"));
-        back.setAttribute('aria-label', T("返回专题"));
+      if (back) {
+        if (SHARE) {
+          back.href = PREFIX + '/s/' + SHARE;
+          back.setAttribute('title', T("返回专题"));
+          back.setAttribute('aria-label', T("返回专题"));
+        } else if (BACK && BACK !== PREFIX + '/') {
+          back.href = BACK;
+          back.setAttribute('title', T("返回"));
+          back.setAttribute('aria-label', T("返回"));
+        }
       }
 
       // 模式决策：

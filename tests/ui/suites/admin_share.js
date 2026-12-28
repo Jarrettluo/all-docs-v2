@@ -89,6 +89,50 @@ exports.run = async function (s, R, ctx) {
   const docRows = await s.count('#docRows tr');
   await s.checkWithShot(docRows > 0, '文档分页列出文档', `实际 ${docRows} 行`);
 
+  // 点管理页里的文档 → 阅读页 → 返回，要回到「管理页 · 文档 tab」，
+  // 而不是回书架（佳瑞 12:33 提的：回退应回到打开的地方）。
+  // 之前文档链接是 target=_blank 新标签页，返回根本回不来。
+  const docLink = await s.page.evaluate(() => {
+    const a = document.querySelector('#docRows a.adm-title-cell');
+    return a ? { href: a.getAttribute('href'), target: a.getAttribute('target') } : null;
+  });
+  if (docLink) {
+    await s.checkWithShot(!docLink.target, '管理页文档链接不再新开标签页',
+      `target=${docLink.target}`);
+    await s.checkWithShot(/[?&]back=/.test(docLink.href || ''), '文档链接带 back 参数',
+      docLink.href);
+    await s.page.evaluate(() => {
+      const a = document.querySelector('#docRows a.adm-title-cell');
+      if (a) a.click();
+    });
+    await s.wait(2200);
+    const inReader = await s.page.evaluate(() => ({
+      path: location.pathname,
+      back: (document.querySelector('.rd-back') || { getAttribute: () => null })
+        .getAttribute('href'),
+      backLabel: (document.querySelector('.rd-back') || { getAttribute: () => null })
+        .getAttribute('title'),
+    }));
+    await s.checkWithShot(/^\/r\//.test(inReader.path), '点文档进入阅读页', inReader.path);
+    await s.checkWithShot(inReader.back === '/admin#docs', '阅读页返回箭头指向管理页文档 tab',
+      `实际 ${JSON.stringify(inReader)}`);
+    await s.page.evaluate(() => {
+      const b = document.querySelector('.rd-back');
+      if (b) b.click();
+    });
+    await s.wait(2400);
+    const backOk = await s.page.evaluate(() => ({
+      path: location.pathname + location.hash,
+      docsShown: !document.getElementById('panel-docs').hidden,
+      rows: document.querySelectorAll('#docRows tr').length,
+    }));
+    await s.checkWithShot(backOk.docsShown && backOk.rows > 0 && /#docs$/.test(backOk.path),
+      '从阅读页返回回到管理页文档 tab', JSON.stringify(backOk));
+    // 回到管理页后继续后面的用例（当前 tab 仍是 docs）
+  } else {
+    await s.R.ok('管理页没有文档链接（跳过返回路径用例）');
+  }
+
   // 令牌分页：默认令牌显示「重置」而不是假的停用/吊销
   await s.page.evaluate(() => {
     const b = document.querySelector('.adm-tab[data-tab="tokens"]');

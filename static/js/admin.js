@@ -82,6 +82,13 @@
   }
   function fmtDate(s) { return (s || '').slice(0, 16).replace('T', ' '); }
 
+  // 阅读页的「返回」要回到点进来时那一页（管理页的某个 tab）。
+  // 用地址上的 ?back= 传，不靠 sessionStorage —— 管理页的文档链接
+  // 在新标签页打开时 sessionStorage 是空的（每个标签各一份）。
+  function backTo(tab) {
+    return encodeURIComponent(location.pathname + '#' + (tab || current || 'stats'));
+  }
+
   var KIND_LABEL = {
     pdf: 'PDF', word: 'Word', ppt: 'PPT', excel: 'Excel',
     text: T("文本"), markdown: 'Markdown', html: T("网页"),
@@ -341,9 +348,12 @@
         var act = b.getAttribute('data-d');
         if (act === 'edit') { openDocEditor(row); }
         else if (act === 'open') {
-          if (kind === 'doc') window.open(PREFIX + '/r/' + row.id, '_blank');
+          // 同一标签页跳（不再新开一页）：阅读页左上角返回能回到这里。
+          // back= 带上「从哪个 tab 进来的」，回来还是这一屏
+          // （管理页的 tab 记在 #hash 里，所以 back 里要带 hash）。
+          if (kind === 'doc') location.href = PREFIX + '/r/' + row.id + '?back=' + backTo('docs');
           else if (kind === 'share') window.open(PREFIX + '/s/' + row.token, '_blank');
-          else if (kind === 'audit') window.open(PREFIX + '/r/' + row.target_id, '_blank');
+          else if (kind === 'audit') location.href = PREFIX + '/r/' + row.target_id + '?back=' + backTo(current);
         } else if (act === 'history') { openDocHistory(row); }
         else if (act === 'visits') { openShareVisits(row); }
         else if (act === 'calls') {
@@ -546,7 +556,7 @@
       $('#statTopDocs').innerHTML = d.top_docs.length
         ? d.top_docs.map(function (x) {
             return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-              '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
+              '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
               '<td class="num">' + fmtSize(x.size) + '</td>' +
               '<td class="num">' + (x.page_count || 0) + '</td></tr>';
           }).join('')
@@ -559,7 +569,7 @@
         $('#statPopular').innerHTML = p.items.length
           ? p.items.map(function (x) {
               return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-                '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
+                '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
                 '<td class="num">' + x.views + '</td>' +
                 '<td class="num">' + x.downloads + '</td></tr>';
             }).join('')
@@ -574,7 +584,7 @@
         fb.hidden = false;
         $('#statFailed').innerHTML = d.failed_docs.map(function (x) {
           return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
-            '" target="_blank" rel="noopener">' + esc(dt(x)) + '</a></td>' +
+            '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
             '<td style="color:var(--ink-4);font-size:12px">' + esc(x.error || '—') + '</td></tr>';
         }).join('');
       } else {
@@ -634,7 +644,7 @@
       docState.items = append ? docState.items.concat(d.items) : d.items.slice();
 
       var rowsHtml = d.items.length ? d.items.map(function (x) {
-        return TH("<tr><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/r/{1}\" target=\"_blank\" rel=\"noopener\" title=\"{2}\">{3}</a></td><td class=\"col-kind\">{4}</td><td class=\"col-family\">{5}</td><td class=\"col-owner\">{6}</td><td class=\"col-status\">{7}</td><td class=\"col-size num\">{8}</td><td class=\"col-pages num\">{9}</td><td class=\"col-time\">{10}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-detail=\"{11}\">详情</button><button class=\"adm-btn sm only-desktop-btn\" data-doc=\"{12}\">编辑</button></td></tr>", PREFIX, esc(x.id), esc(dt(x)), esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), statusBadge(x.status), fmtSize(x.size), x.page_count || 0, esc(fmtDate(x.created_at)), esc(x.id), esc(x.id));
+        return TH("<tr><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/r/{1}?back={2}\" title=\"{3}\">{4}</a></td><td class=\"col-kind\">{5}</td><td class=\"col-family\">{6}</td><td class=\"col-owner\">{7}</td><td class=\"col-status\">{8}</td><td class=\"col-size num\">{9}</td><td class=\"col-pages num\">{10}</td><td class=\"col-time\">{11}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-detail=\"{12}\">详情</button><button class=\"adm-btn sm only-desktop-btn\" data-doc=\"{13}\">编辑</button></td></tr>", PREFIX, esc(x.id), backTo('docs'), esc(dt(x)), esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), statusBadge(x.status), fmtSize(x.size), x.page_count || 0, esc(fmtDate(x.created_at)), esc(x.id), esc(x.id));
       }).join('') : TH("<tr><td colspan=\"9\" class=\"adm-empty\">没有符合条件的文档</td></tr>");
 
       if (append) {
@@ -827,7 +837,7 @@
         var target = x.target_name
           ? (x.target_type === 'doc'
               ? '<a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.target_id) +
-                '" target="_blank" rel="noopener">' + esc(x.target_name) + '</a>'
+                '?back=' + backTo('audit') + '">' + esc(x.target_name) + '</a>'
               : esc(x.target_name))
           : '—';
         // 手机上表格窄，时间用「月-日 时:分」紧凑格式，完整时间放 title
