@@ -259,6 +259,9 @@
 
   function openDetail(kind, row, extraActions) {
     detailFrom = current;
+    // 调用记录是「令牌的下级页面」：panel-calls 显示时 current 还是 tokens，
+    // 直接记成 tokens 会让返回键跳去令牌列表，丢掉刚看的调用记录
+    if (!$('#panel-calls').hidden) detailFrom = 'calls';
     if (isMobile()) saveState();
 
     var title = '', kv = '', acts = '';
@@ -310,6 +313,76 @@
         detailRow(T("密码"), row.has_password ? T("有") : T("无")) +
         detailRow(T("备注"), row.note);
       acts = TH("<button class=\"adm-btn\" data-d=\"visits\">访问记录</button><button class=\"adm-btn\" data-d=\"open\">打开分享</button><button class=\"adm-btn danger\" data-d=\"revoke\">撤销分享</button>");
+    } else if (kind === 'search') {
+      title = row.q || T("检索详情");
+      var fl = srchFiltersText(row.filters || {});
+      var top = (row.top || []).map(function (d) { return d.title || d.id; }).filter(Boolean);
+      kv = detailRow(T("时间"), row.created_at) +
+        detailRow(T("用户"), row.who || row.username) +
+        detailRow(T("检索词"), row.q) +
+        detailRow(T("筛选"), fl.join('、')) +
+        detailRow(T("命中"), TF("{0} 份 · {1} 处", row.total || 0, row.hits || 0)) +
+        detailRow(T("重复次数"), row.repeats > 1 ? '×' + row.repeats : 1) +
+        detailRow(T("耗时"), (row.ms || 0) + ' ms') +
+        detailRow('IP', row.ip) +
+        detailRow(T("命中前列"), top.join(' / '));
+      acts = TH("<button class=\"adm-btn\" data-d=\"rerun\">用这个词再搜一次</button>");
+    } else if (kind === 'call') {
+      title = CALL_KIND[row.kind] || row.kind || T("调用详情");
+      var ctext = row.query || row.detail || row.doc_id || '';
+      kv = detailRow(T("时间"), row.created_at) +
+        detailRow(T("类型"), CALL_KIND[row.kind] || row.kind) +
+        detailRow(T("内容"), ctext) +
+        detailRow(T("结果"), row.results) +
+        detailRow(T("耗时"), (row.ms || 0) + ' ms') +
+        detailRow(T("状态"), row.status) +
+        detailRow('IP', row.ip) +
+        detailRow(T("智能体"), row.agent) +
+        detailRow(T("令牌"), row.token_name);
+      if (row.doc_id) {
+        acts = TH("<button class=\"adm-btn\" data-d=\"open\">打开该文档</button>");
+      }
+    } else if (kind === 'trash') {
+      title = dt(row) || T("回收站文档");
+      kv = detailRow(T("标题"), dt(row)) +
+        detailRow(T("类型"), kindLabel(row.kind)) +
+        detailRow(T("专题"), row.family) +
+        detailRow(T("上传者"), row.owner_name) +
+        detailRow(T("大小"), fmtSize(row.size)) +
+        detailRow(T("页数"), row.page_count) +
+        detailRow(T("删除时间"), fmtDate(row.deleted_at)) +
+        detailRow(T("剩余"), TF("{0} 天后自动彻底删除", row.days_left != null ? row.days_left : '?'));
+      acts = TH("<button class=\"adm-btn primary\" data-d=\"restore\">恢复</button><button class=\"adm-btn danger\" data-d=\"purge\">彻底删除</button>");
+    } else if (kind === 'tag') {
+      title = row.name || T("标签详情");
+      kv = detailRow(T("名称"), row.name) +
+        detailRow(T("文档数"), row.count);
+      acts = TH("<button class=\"adm-btn\" data-d=\"rename\">改名 / 合并</button><button class=\"adm-btn danger\" data-d=\"tdel\">从文档上摘掉</button>");
+    } else if (kind === 'family') {
+      title = row.name || T("专题详情");
+      kv = detailRow(T("名称"), row.name) +
+        detailRow(T("类型"), FAM_KIND_LABEL[row.kind] || T("其他")) +
+        detailRow(T("可见性"), FAM_VIS_LABEL[row.visibility] || T("内部可见")) +
+        detailRow(T("份数"), row.count) +
+        detailRow(T("状态"), row.status === 'archived' ? T("已归档") : T("进行中")) +
+        detailRow(T("讲师 / 主办"), row.lecturer) +
+        detailRow(T("简介"), row.description);
+      acts = TH("<button class=\"adm-btn primary\" data-d=\"edit\">编辑专题</button><button class=\"adm-btn\" data-d=\"open\">打开专题页</button>");
+    } else if (kind === 'user') {
+      var m = userMeta || { roles: [], perm_labels: {} };
+      var roleLbl2 = (m.roles.filter(function (r) { return r.key === row.role; })[0] || {}).label || row.role;
+      var perms2 = (row.perms || []).map(function (p) { return m.perm_labels[p] || p; });
+      title = row.nickname || row.username || T("用户详情");
+      kv = detailRow(T("账号"), row.username) +
+        detailRow(T("昵称"), row.nickname) +
+        detailRow(T("角色"), roleLbl2) +
+        detailRow(T("权限"), perms2.join('、')) +
+        detailRow(T("状态"), row.enabled ? T("已启用") : T("已停用")) +
+        detailRow(T("上次登录"), row.last_login) +
+        detailRow(T("创建时间"), fmtDate(row.created_at)) +
+        detailRow(T("备注"), row.note);
+      acts = TH("<button class=\"adm-btn primary\" data-d=\"edit\">编辑用户</button>") +
+        (row.id === SELF_ID ? '' : TH("<button class=\"adm-btn\" data-d=\"toggle\">{0}</button><button class=\"adm-btn danger\" data-d=\"udel\">删除用户</button>", row.enabled ? T("停用") : T("启用")));
     } else if (kind === 'token') {
       title = row.name || T("令牌详情");
       var tst = !row.enabled ? T("已停用")
@@ -344,6 +417,7 @@
       $('#detailBody').innerHTML = body;
       $$('.adm-panel').forEach(function (x) { x.hidden = x.id !== 'panel-detail'; });
       $('#panel-detail').hidden = false;
+      try { document.body.classList.add('adm-detail-open'); } catch (e) {}
       window.scrollTo(0, 0);
       box = $('#detailBody');
     } else {
@@ -355,7 +429,46 @@
     $$('[data-d]', box).forEach(function (b) {
       b.addEventListener('click', function () {
         var act = b.getAttribute('data-d');
-        if (act === 'edit') { openDocEditor(row); }
+        if (act === 'edit') {
+          if (kind === 'doc') openDocEditor(row);
+          else if (kind === 'family') openFamEditor(row);
+          else if (kind === 'user') openUserEditor(row, userMeta);
+        }
+        else if (act === 'rerun') {
+          location.href = PREFIX + '/?q=' + encodeURIComponent(row.q || '');
+        }
+        else if (act === 'restore') {
+          post('/trash/' + row.id + '/restore', {}).then(function () {
+            toast(T("已恢复")); closeDetail(); loadTrash();
+          }).catch(function (e) { toast(e.message); });
+        }
+        else if (act === 'purge') {
+          if (!confirm(T("彻底删除后无法恢复，原件和阅读记录都会清掉。确定继续？"))) return;
+          del('/trash/' + row.id).then(function () {
+            toast(T("已彻底删除")); closeDetail(); loadTrash();
+          }).catch(function (e) { toast(e.message); });
+        }
+        else if (act === 'rename') {
+          var to = prompt(TF("把「{0}」改成：（输已存在的名字即可合并）", row.name), row.name);
+          if (to === null) return;
+          to = to.trim();
+          if (!to || to === row.name) return;
+          post('/admin/tags/rename', { from: row.name, to: to }).then(function (r) {
+            toast(TF("已更新 {0} 份文档", r.updated)); closeDetail(); loadTags();
+          }).catch(function (e) { toast(e.message); });
+        }
+        else if (act === 'tdel') {
+          if (!confirm(TF("从所有文档上摘掉「{0}」？文档本身不受影响。", row.name))) return;
+          del('/admin/tags?name=' + encodeURIComponent(row.name)).then(function (r) {
+            toast(TF("已从 {0} 份文档上摘除", r.updated)); closeDetail(); loadTags();
+          }).catch(function (e) { toast(e.message); });
+        }
+        else if (act === 'udel') {
+          if (!confirm(TF("删除用户「{0}」？\n他上传的文档会保留。", row.nickname || row.username))) return;
+          del('/users/' + row.id).then(function () {
+            toast(T("已删除")); closeDetail(); loadUsers();
+          }).catch(function (e) { toast(e.message); });
+        }
         else if (act === 'open') {
           // 同一标签页跳（不再新开一页）：阅读页左上角返回能回到这里。
           // back= 带上「从哪个 tab 进来的」，回来还是这一屏
@@ -363,6 +476,8 @@
           if (kind === 'doc') location.href = PREFIX + '/r/' + row.id + '?back=' + backTo('docs');
           else if (kind === 'share') window.open(PREFIX + '/s/' + row.token, '_blank');
           else if (kind === 'audit') location.href = PREFIX + '/r/' + row.target_id + '?back=' + backTo(current);
+          else if (kind === 'family') location.href = PREFIX + '/?topic=' + encodeURIComponent(row.id);
+          else if (kind === 'call' && row.doc_id) location.href = PREFIX + '/r/' + row.doc_id + '?back=' + backTo('tokens');
         } else if (act === 'history') { openDocHistory(row); }
         else if (act === 'visits') { openShareVisits(row); }
         else if (act === 'calls') {
@@ -388,9 +503,15 @@
             toast(T("已重置")); closeDetail(); loadTokens();
           }).catch(function (e) { toast(e.message); });
         } else if (act === 'toggle') {
-          post('/agent/tokens/' + row.id + '/toggle', { enabled: !row.enabled })
-            .then(function () { toast(row.enabled ? T("已停用") : T("已启用")); closeDetail(); loadTokens(); })
-            .catch(function (e) { toast(e.message); });
+          if (kind === 'user') {
+            post('/users/' + row.id + '/update', { enabled: !row.enabled }).then(function () {
+              toast(row.enabled ? T("已停用") : T("已启用")); closeDetail(); loadUsers();
+            }).catch(function (e) { toast(e.message); });
+          } else {
+            post('/agent/tokens/' + row.id + '/toggle', { enabled: !row.enabled })
+              .then(function () { toast(row.enabled ? T("已停用") : T("已启用")); closeDetail(); loadTokens(); })
+              .catch(function (e) { toast(e.message); });
+          }
         }
       });
     });
@@ -398,6 +519,7 @@
 
   function closeDetail() {
     $('#panel-detail').hidden = true;
+    try { document.body.classList.remove('adm-detail-open'); } catch (e) {}
     // 桌面端用的是抽屉：详情操作（停用/吊销/重置）做完也要把它关掉，
     // 否则抽屉里留着一份过期数据，用户看着像没生效。
     if (!$('#drawerWrap').hidden) drawer.close();
@@ -409,9 +531,44 @@
       var wrap = $('#panel-' + back + ' .adm-table-wrap');
       if (wrap) wrap.scrollTop = st.scroll[back];
     }
-    current = back;
+    // calls 不是真 tab：回到它时页签高亮仍留在「令牌」上
+    current = back === 'calls' ? 'tokens' : back;
     detailFrom = '';
   }
+
+  // 手机端：点整行进整页详情（桌面端不生效，桌面仍走行内按钮/名称）
+  function mrowOf(kind, id) {
+    var list, key = 'id';
+    if (kind === 'doc') list = docState.items;
+    else if (kind === 'audit') { list = audState.items; key = 'created_at'; }
+    else if (kind === 'search') list = srchState.items;
+    else if (kind === 'share') list = shareState.items;
+    else if (kind === 'user') list = usersState.items;
+    else if (kind === 'token') list = tokState.items;
+    else if (kind === 'call') list = callsState.items;
+    else if (kind === 'trash') list = trashState.items;
+    else if (kind === 'tag') { list = tagState.items; key = 'name'; }
+    else if (kind === 'family') list = famState.items;
+    if (!list || !list.length) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i][key]) === String(id)) return list[i];
+    }
+    return null;
+  }
+
+  document.addEventListener('click', function (e) {
+    if (!isMobile()) return;
+    if (!$('#panel-detail').hidden) return;
+    var tr = e.target.closest ? e.target.closest('tr[data-mrow]') : null;
+    if (!tr) return;
+    // 行内还留着可点的东西（名称链接、徽标里的链接）→ 让它们自己处理
+    if (e.target.closest('button, a, input, select, label')) return;
+    var href = tr.getAttribute('data-href');
+    if (href) { location.href = href; return; }
+    var kind = tr.getAttribute('data-mrow');
+    var row = mrowOf(kind, tr.getAttribute('data-id'));
+    if (row) openDetail(kind, row);
+  });
 
   function openDocHistory(row) {
     api('/admin/doc/' + row.id + '/history').then(function (d) {
@@ -543,6 +700,8 @@
     try {
       document.body.classList.toggle('adm-mobile', mob);
       document.body.classList.toggle('adm-sub', mob && name !== 'menu');
+      document.body.classList.remove('adm-detail-open');
+      document.body.classList.remove('adm-hide-mobbar');
     } catch (e) {}
     var bar = $('#mobBar');
     if (bar) {
@@ -666,18 +825,26 @@
 
       $('#statFamilies').innerHTML = d.top_families.length
         ? d.top_families.map(function (x) {
-            return '<tr><td><a class="adm-title-cell" href="' + PREFIX +
+            return '<tr data-mrow="doc" data-href="' + PREFIX +
+              '/?family=' + encodeURIComponent(x.key) + '"><td><a class="adm-title-cell" href="' + PREFIX +
               '/?family=' + encodeURIComponent(x.key) + '">' + esc(x.key) + '</a></td>' +
-              '<td class="num">' + x.count + '</td><td class="num">' + x.mb + ' MB</td></tr>';
+              '<td class="num">' + x.count + '</td><td class="num">' + x.mb + ' MB</td>' +
+              '<td class="m-only"><div class="m-1"><a href="' + PREFIX +
+              '/?family=' + encodeURIComponent(x.key) + '">' + esc(x.key) + '</a></div>' +
+              '<div class="m-2">' + TF("{0} 份 · {1} MB", x.count, x.mb) + '</div></td></tr>';
           }).join('')
         : TH("<tr><td colspan=\"3\" class=\"adm-empty\">暂无数据</td></tr>");
 
       $('#statTopDocs').innerHTML = d.top_docs.length
         ? d.top_docs.map(function (x) {
-            return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
+            return '<tr data-mrow="doc" data-href="' + PREFIX + '/r/' + esc(x.id) +
+              '?back=' + backTo('stats') + '"><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
               '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
               '<td class="num">' + fmtSize(x.size) + '</td>' +
-              '<td class="num">' + (x.page_count || 0) + '</td></tr>';
+              '<td class="num">' + (x.page_count || 0) + '</td>' +
+              '<td class="m-only"><div class="m-1"><a href="' + PREFIX + '/r/' + esc(x.id) +
+              '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></div>' +
+              '<div class="m-2">' + TF("{0} · {1} 页", fmtSize(x.size), x.page_count || 0) + '</div></td></tr>';
           }).join('')
         : TH("<tr><td colspan=\"3\" class=\"adm-empty\">暂无数据</td></tr>");
 
@@ -687,10 +854,14 @@
           TF("近 30 天 · 阅读 {0} 次 / 下载 {1} 次 / {2} 人", p.total_views, p.total_downloads, p.active_users);
         $('#statPopular').innerHTML = p.items.length
           ? p.items.map(function (x) {
-              return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
+              return '<tr data-mrow="doc" data-href="' + PREFIX + '/r/' + esc(x.id) +
+                '?back=' + backTo('stats') + '"><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
                 '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
                 '<td class="num">' + x.views + '</td>' +
-                '<td class="num">' + x.downloads + '</td></tr>';
+                '<td class="num">' + x.downloads + '</td>' +
+                '<td class="m-only"><div class="m-1"><a href="' + PREFIX + '/r/' + esc(x.id) +
+                '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></div>' +
+                '<div class="m-2">' + TF("{0} 阅读 · {1} 下载", x.views, x.downloads) + '</div></td></tr>';
             }).join('')
           : TH("<tr><td colspan=\"3\" class=\"adm-empty\">还没有阅读记录</td></tr>");
       }).catch(function () {
@@ -702,9 +873,13 @@
       if (d.failed_docs.length) {
         fb.hidden = false;
         $('#statFailed').innerHTML = d.failed_docs.map(function (x) {
-          return '<tr><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
+          return '<tr data-mrow="doc" data-href="' + PREFIX + '/r/' + esc(x.id) +
+            '?back=' + backTo('stats') + '"><td><a class="adm-title-cell" href="' + PREFIX + '/r/' + esc(x.id) +
             '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></td>' +
-            '<td style="color:var(--ink-4);font-size:12px">' + esc(x.error || '—') + '</td></tr>';
+            '<td style="color:var(--ink-4);font-size:12px">' + esc(x.error || '—') + '</td>' +
+            '<td class="m-only"><div class="m-1"><a href="' + PREFIX + '/r/' + esc(x.id) +
+            '?back=' + backTo('stats') + '">' + esc(dt(x)) + '</a></div>' +
+            '<div class="m-2">' + esc((x.error || '—').slice(0, 60)) + '</div></td></tr>';
         }).join('');
       } else {
         fb.hidden = true;
@@ -763,7 +938,7 @@
       docState.items = append ? docState.items.concat(d.items) : d.items.slice();
 
       var rowsHtml = d.items.length ? d.items.map(function (x) {
-        return TH("<tr><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/r/{1}?back={2}\" title=\"{3}\">{4}</a></td><td class=\"col-kind\">{5}</td><td class=\"col-family\">{6}</td><td class=\"col-owner\">{7}</td><td class=\"col-status\">{8}</td><td class=\"col-size num\">{9}</td><td class=\"col-pages num\">{10}</td><td class=\"col-time\">{11}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-detail=\"{12}\">详情</button><button class=\"adm-btn sm only-desktop-btn\" data-doc=\"{13}\">编辑</button></td></tr>", PREFIX, esc(x.id), backTo('docs'), esc(dt(x)), esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), statusBadge(x.status), fmtSize(x.size), x.page_count || 0, esc(fmtDate(x.created_at)), esc(x.id), esc(x.id));
+        return TH("<tr data-mrow=\"doc\" data-id=\"{12}\"><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/r/{1}?back={2}\" title=\"{3}\">{4}</a></td><td class=\"col-kind\">{5}</td><td class=\"col-family\">{6}</td><td class=\"col-owner\">{7}</td><td class=\"col-status\">{8}</td><td class=\"col-size num\">{9}</td><td class=\"col-pages num\">{10}</td><td class=\"col-time\">{11}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-detail=\"{12}\">详情</button><button class=\"adm-btn sm only-desktop-btn\" data-doc=\"{13}\">编辑</button></td><td class=\"m-only\"><div class=\"m-1\">{4}</div><div class=\"m-2\">{6} · {14} · {15}</div></td></tr>", PREFIX, esc(x.id), backTo('docs'), esc(dt(x)), esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), statusBadge(x.status), fmtSize(x.size), x.page_count || 0, esc(fmtDate(x.created_at)), esc(x.id), esc(x.id), x.page_count ? TF("{0} 页", x.page_count) : '', statusBadge(x.status));
       }).join('') : TH("<tr><td colspan=\"9\" class=\"adm-empty\">没有符合条件的文档</td></tr>");
 
       if (append) {
@@ -961,7 +1136,7 @@
           : '—';
         // 手机上表格窄，时间用「月-日 时:分」紧凑格式，完整时间放 title
         var shortTime = x.created_at ? x.created_at.slice(5, 16) : '—';
-        return TH("<tr><td class=\"col-time\" title=\"{0}\">{1}</td><td class=\"col-user\">{2}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{3}</span></td><td class=\"col-title\">{4}</td><td class=\"col-ip\">{5}</td><td class=\"col-detail\" style=\"color:var(--ink-4);font-size:12px\">{6}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-adetail=\"{7}\">详情</button></td></tr>", esc(x.created_at), esc(shortTime), esc(x.username || '—'), esc(x.action_label), target, esc(x.ip || '—'), esc(x.detail || ''), esc(x.created_at));
+        return TH("<tr data-mrow=\"audit\" data-id=\"{7}\"><td class=\"col-time\" title=\"{0}\">{1}</td><td class=\"col-user\">{2}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{3}</span></td><td class=\"col-title\">{4}</td><td class=\"col-ip\">{5}</td><td class=\"col-detail\" style=\"color:var(--ink-4);font-size:12px\">{6}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-adetail=\"{7}\">详情</button></td><td class=\"m-only\"><div class=\"m-1\">{8}</div><div class=\"m-2\">{9}{2} · {1}</div></td></tr>", esc(x.created_at), esc(shortTime), esc(x.username || '—'), esc(x.action_label), target, esc(x.ip || '—'), esc(x.detail || ''), esc(x.created_at), esc(x.target_name || x.detail || x.action_label || '—'), (x.target_name || x.detail) ? esc(x.action_label) + ' · ' : '');
       }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">这段时间没有记录</td></tr>");
 
       if (append) {
@@ -1114,9 +1289,9 @@
         var repeat = Number(x.repeats || 1) > 1
           ? TH("<span class=\"adm-badge warn\">×{0}</span>", x.repeats)
           : '';
-        return TH("<tr><td class=\"col-time\">{0}</td><td class=\"col-user\">{1}</td><td class=\"col-title\"><b>{2}</b>{3}</td><td>{4}</td><td>{5}</td><td class=\"col-ip\">{6}</td></tr>",
+        return TH("<tr data-mrow=\"search\" data-id=\"{8}\"><td class=\"col-time\">{0}</td><td class=\"col-user\">{1}</td><td class=\"col-title\"><b>{2}</b>{3}</td><td>{4}</td><td>{5}</td><td class=\"col-ip\">{6}</td><td class=\"m-only\"><div class=\"m-1\"><b>{2}</b>{3}</div><div class=\"m-2\">{1} · {0}</div></td></tr>",
           esc(fmtDate(x.created_at)), esc(x.who || x.username || '—'),
-          esc(x.q || ''), repeat, flHtml, resHtml, esc(x.ip || '—'));
+          esc(x.q || ''), repeat, flHtml, resHtml, esc(x.ip || '—'), esc(x.created_at), esc(x.id || ''));
       }).join('') : TH("<tr><td colspan=\"6\" class=\"adm-empty\">{0}</td></tr>",
         T("这段时间还没有人检索"));
 
@@ -1176,8 +1351,11 @@
   });
 
   // ================= 分享 =================
+  var shareState = { items: [] };
+
   function loadShares() {
     api('/shares?all=1').then(function (d) {
+      shareState.items = d.items || [];
       $('#shareCount').textContent = TF("共 {0} 个分享", d.items.length);
       $('#shareRows').innerHTML = d.items.length ? d.items.map(function (x) {
         var state, cls;
@@ -1188,9 +1366,9 @@
           cls = days <= 3 ? 'warn' : 'ok';
         } else { state = T("永久"); cls = 'ok'; }
 
-        return TH("<tr><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/s/{1}\" target=\"_blank\" rel=\"noopener\" title=\"{2}\">{3}</a></td><td class=\"col-kind\">{4}</td><td class=\"col-user\">{5}</td><td class=\"col-status\"><span class=\"adm-badge {6}\">{7}</span></td><td class=\"num\">{8}</td><td class=\"num\">{9}{10}</td><td class=\"col-time\">{11}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-sdetail=\"{12}\">详情</button><span class=\"only-desktop-btn\"><button class=\"adm-btn sm\" data-visits=\"{13}\">访问记录</button> <button class=\"adm-btn sm danger\" data-revoke=\"{14}\">撤销</button></span></td></tr>", PREFIX, esc(x.token), esc(dt(x)), esc(dt(x)), x.scope === 'family'
+        return TH("<tr data-mrow=\"share\" data-id=\"{12}\"><td class=\"col-title\"><a class=\"adm-title-cell\" href=\"{0}/s/{1}\" target=\"_blank\" rel=\"noopener\" title=\"{2}\">{3}</a></td><td class=\"col-kind\">{4}</td><td class=\"col-user\">{5}</td><td class=\"col-status\"><span class=\"adm-badge {6}\">{7}</span></td><td class=\"num\">{8}</td><td class=\"num\">{9}{10}</td><td class=\"col-time\">{11}</td><td class=\"col-act\"><button class=\"adm-btn sm only-mobile-btn\" data-sdetail=\"{12}\">详情</button><span class=\"only-desktop-btn\"><button class=\"adm-btn sm\" data-visits=\"{13}\">访问记录</button> <button class=\"adm-btn sm danger\" data-revoke=\"{14}\">撤销</button></span></td><td class=\"m-only\"><div class=\"m-1\">{15}</div><div class=\"m-2\">{4} · {7} · {16}</div></td></tr>", PREFIX, esc(x.token), esc(dt(x)), esc(dt(x)), x.scope === 'family'
               ? TH("<span class=\"adm-badge info\">专题 · {0} 份</span>", x.doc_count || 0)
-              : TH("<span class=\"adm-badge mute\">单份</span>"), esc(x.created_by_name || '—'), cls, esc(state), x.views || 0, x.downloads || 0, x.max_downloads ? ' / ' + x.max_downloads : '', x.permanent ? T("永久") : esc(fmtDate(x.expires_at)), esc(x.id), esc(x.id), esc(x.id));
+              : TH("<span class=\"adm-badge mute\">单份</span>"), esc(x.created_by_name || '—'), cls, esc(state), x.views || 0, x.downloads || 0, x.max_downloads ? ' / ' + x.max_downloads : '', x.permanent ? T("永久") : esc(fmtDate(x.expires_at)), esc(x.id), esc(x.id), esc(x.id), esc(dt(x)), TF("{0} 次访问", x.views || 0));
       }).join('') : TH("<tr><td colspan=\"8\" class=\"adm-empty\">还没有分享链接</td></tr>");
 
       $$('#shareRows [data-sdetail]').forEach(function (b) {
@@ -1338,7 +1516,7 @@
       var perms = (u.perms || []).map(function (p) {
         return m.perm_labels[p] || p;
       }).join('、');
-      return TH("<tr><td class=\"col-title\">{0}{1}<div class=\"adm-uacct\">{2}</div></td><td class=\"col-kind\"><span class=\"adm-badge{3}\">{4}</span></td><td>{5}</td><td class=\"col-status\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-time\">{8}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-uedit=\"{9}\">编辑</button> <button class=\"adm-btn sm\" data-utoggle=\"{9}\">{10}</button>{11}</td></tr>",
+      return TH("<tr data-mrow=\"user\" data-id=\"{9}\"><td class=\"col-title\">{0}{1}<div class=\"adm-uacct\">{2}</div></td><td class=\"col-kind\"><span class=\"adm-badge{3}\">{4}</span></td><td>{5}</td><td class=\"col-status\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-time\">{8}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-uedit=\"{9}\">编辑</button> <button class=\"adm-btn sm\" data-utoggle=\"{9}\">{10}</button>{11}</td><td class=\"m-only\"><div class=\"m-1\">{0}{1}</div><div class=\"m-2\">{2} · {4}</div></td></tr>",
         esc(hasNick ? u.nickname : u.username),
         isSelf ? TH("<span class=\"adm-userself\">我</span>") : '',
         esc(u.username),
@@ -1618,14 +1796,14 @@
         : TH("<button class=\"adm-btn sm\" data-ttoggle=\"{0}\" data-on=\"{1}\">{2}</button> <button class=\"adm-btn sm danger\" data-trevoke=\"{3}\">吊销</button>", esc(t.id), t.enabled ? '1' : '0', t.enabled ? T("停用") : T("启用"), esc(t.id));
       // 名称本身可点：手机上行的按钮只留「调用记录」（要求如此），
       // 详情页（停用/吊销/重置）就从名称进；桌面端点名称也一样会开抽屉。
-      return TH("<tr><td class=\"col-user\">{0}</td><td class=\"col-title\"><button class=\"adm-namebtn\" data-tdetail=\"{8}\">{1}{2}</button></td><td class=\"col-status\"><span class=\"adm-badge {3}\">{4}</span></td><td class=\"num\">{5}</td><td class=\"col-time\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-tcalls=\"{8}\">调用记录</button><span class=\"only-desktop-btn\">{9}</span></td></tr>",
+      return TH("<tr data-mrow=\"token\" data-id=\"{8}\"><td class=\"col-user\">{0}</td><td class=\"col-title\"><button class=\"adm-namebtn\" data-tdetail=\"{8}\">{1}{2}</button></td><td class=\"col-status\"><span class=\"adm-badge {3}\">{4}</span></td><td class=\"num\">{5}</td><td class=\"col-time\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-tcalls=\"{8}\">调用记录</button><span class=\"only-desktop-btn\">{9}</span></td><td class=\"m-only\"><div class=\"m-1\">{1}{2}</div><div class=\"m-2\">{0} · {4} · {10}</div></td></tr>",
         esc(t.nickname || t.username || '—'),
         esc(t.name || T("未命名")),
         t.is_default ? TH("<span class=\"adm-tag-auto\">自动</span>") : '',
         cls, esc(st), t.use_count || 0,
         esc(t.last_used || T("从未")),
         t.permanent ? T("永久") : esc(fmtDate(t.expires_at)),
-        esc(t.id), acts);
+        esc(t.id), acts, TF("{0} 次", t.use_count || 0));
     }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">{0}</td></tr>",
       tokState.items.length ? T("没有符合条件的令牌") : T("还没有令牌"));
 
@@ -1772,6 +1950,7 @@
     }
     $('#callsSub').textContent = sub;
     $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-calls'; });
+    try { document.body.classList.add('adm-hide-mobbar'); } catch (e) {}
     loadCalls(false);
   }
 
@@ -1812,10 +1991,10 @@
           : kind === 'read' ? TF("{0} 页", c.results)
           : '';
         var stCls = c.status === 'ok' ? 'ok' : (c.status === 'denied' || c.status === 'error' ? 'bad' : 'mute');
-        return TH("<tr><td class=\"col-time\">{0}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{1}</span></td><td class=\"col-title\">{2}</td><td class=\"num\">{3}</td><td class=\"col-ms num\">{4}</td><td class=\"col-status\"><span class=\"adm-badge {5}\">{6}</span></td><td class=\"col-ip\">{7}</td><td class=\"col-agent\">{8}</td></tr>",
+        return TH("<tr data-mrow=\"call\" data-id=\"{9}\"><td class=\"col-time\">{0}</td><td class=\"col-kind\"><span class=\"adm-badge info\">{1}</span></td><td class=\"col-title\">{2}</td><td class=\"num\">{3}</td><td class=\"col-ms num\">{4}</td><td class=\"col-status\"><span class=\"adm-badge {5}\">{6}</span></td><td class=\"col-ip\">{7}</td><td class=\"col-agent\">{8}</td><td class=\"m-only\"><div class=\"m-1\">{2}</div><div class=\"m-2\">{1} · {6} · {0}</div></td></tr>",
           esc(fmtDate(c.created_at)), esc(CALL_KIND[kind] || kind || '—'),
           esc(String(text).slice(0, 200)), esc(n), Number(c.ms || 0),
-          stCls, esc(c.status || 'ok'), esc(c.ip || '—'), esc(c.agent || '—'));
+          stCls, esc(c.status || 'ok'), esc(c.ip || '—'), esc(c.agent || '—'), esc(c.id || ''));
       }).join('') : TH("<tr><td colspan=\"8\" class=\"adm-empty\">{0}</td></tr>",
         T("这个令牌还没有调用记录"));
       if (append) $('#callRows').insertAdjacentHTML('beforeend', html);
@@ -1836,6 +2015,7 @@
   }
 
   $('#callsBack').addEventListener('click', function () {
+    try { document.body.classList.remove('adm-hide-mobbar'); } catch (e) {}
     $$('.adm-panel').forEach(function (p) { p.hidden = p.id !== 'panel-tokens'; });
     current = 'tokens';
     renderTokens();
@@ -1902,7 +2082,7 @@
   });
 
   // ================= 回收站 =================
-  var trashState = { offset: 0, limit: 50, total: 0, loading: false };
+  var trashState = { offset: 0, limit: 50, total: 0, loading: false, items: [] };
 
   function loadTrash(append) {
     if (trashState.loading) return;
@@ -1910,6 +2090,7 @@
     api('/trash?limit=' + trashState.limit + '&offset=' + trashState.offset)
       .then(function (d) {
         trashState.total = d.total;
+        trashState.items = d.items || [];
         trashState.loading = false;
         // 空的时候这里不再写「回收站是空的」—— 表格空态已经写了一遍，
         // 上下重复两行同样的话很啰嗦
@@ -1921,7 +2102,7 @@
           // 剩余天数用后端算好的值：前端自己算会因时区/时钟偏差对不上
           var left = x.days_left;
           var cls = left <= 3 ? 'bad' : (left <= 7 ? 'warn' : 'mute');
-          return TH("<tr><td class=\"col-title\">{0}</td><td class=\"col-kind\">{1}</td><td class=\"col-family\">{2}</td><td class=\"col-owner\">{3}</td><td class=\"col-size num\">{4}</td><td class=\"col-time\">{5}</td><td class=\"col-left\"><span class=\"adm-badge {6}\">{7} 天</span></td><td class=\"col-act\"><button class=\"adm-btn sm\" data-restore=\"{8}\">恢复</button> <button class=\"adm-btn sm danger\" data-purge=\"{9}\">彻底删除</button></td></tr>", esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), fmtSize(x.size), esc(fmtDate(x.deleted_at)), cls, left, esc(x.id), esc(x.id));
+          return TH("<tr data-mrow=\"trash\" data-id=\"{8}\"><td class=\"col-title\">{0}</td><td class=\"col-kind\">{1}</td><td class=\"col-family\">{2}</td><td class=\"col-owner\">{3}</td><td class=\"col-size num\">{4}</td><td class=\"col-time\">{5}</td><td class=\"col-left\"><span class=\"adm-badge {6}\">{7} 天</span></td><td class=\"col-act\"><button class=\"adm-btn sm\" data-restore=\"{8}\">恢复</button> <button class=\"adm-btn sm danger\" data-purge=\"{9}\">彻底删除</button></td><td class=\"m-only\"><div class=\"m-1\">{0}</div><div class=\"m-2\">{1} · {2} · 剩余 {7} 天</div></td></tr>", esc(dt(x)), esc(kindLabel(x.kind)), esc(x.family || '—'), esc(x.owner_name || '—'), fmtSize(x.size), esc(fmtDate(x.deleted_at)), cls, left, esc(x.id), esc(x.id));
         }).join('') : TH("<tr><td colspan=\"8\" class=\"adm-empty\">回收站是空的</td></tr>");
 
         if (append) {
@@ -2098,7 +2279,7 @@
 
     $('#famRows').innerHTML = items.length ? items.map(function (f) {
       var arch = f.status === 'archived';
-      return TH("<tr><td class=\"col-title\">{0}{1}{2}</td><td class=\"col-kind\">{3}</td><td class=\"num\">{4}</td><td class=\"col-status\">{5}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-famedit=\"{6}\">编辑</button> <a class=\"adm-btn sm\" href=\"{7}/?topic={8}\" target=\"_blank\" rel=\"noopener\">打开</a></td></tr>", esc(f.name), arch ? TH(" <span class=\"adm-badge mute\">已归档</span>") : '', f.auto ? TH(" <span class=\"adm-badge warn\">待归类</span>") : '', esc(FAM_KIND_LABEL[f.kind] || T("其他")), f.count, esc(FAM_VIS_LABEL[f.visibility] || T("内部可见")), esc(f.id), PREFIX, esc(f.id));
+      return TH("<tr data-mrow=\"family\" data-id=\"{6}\"><td class=\"col-title\">{0}{1}{2}</td><td class=\"col-kind\">{3}</td><td class=\"num\">{4}</td><td class=\"col-status\">{5}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-famedit=\"{6}\">编辑</button> <a class=\"adm-btn sm\" href=\"{7}/?topic={8}\" target=\"_blank\" rel=\"noopener\">打开</a></td><td class=\"m-only\"><div class=\"m-1\">{0}</div><div class=\"m-2\">{3} · {4} 份</div></td></tr>", esc(f.name), arch ? TH(" <span class=\"adm-badge mute\">已归档</span>") : '', f.auto ? TH(" <span class=\"adm-badge warn\">待归类</span>") : '', esc(FAM_KIND_LABEL[f.kind] || T("其他")), f.count, esc(FAM_VIS_LABEL[f.visibility] || T("内部可见")), esc(f.id), PREFIX, esc(f.id));
     }).join('') : '<tr><td colspan="5" class="adm-empty">' +
       (kw ? T("没有匹配的专题") : T("还没有专题")) + '</td></tr>';
 
@@ -2189,7 +2370,7 @@
   });
 
   // ================= 标签 =================
-  var tagState = { q: '' };
+  var tagState = { q: '', items: [] };
 
   function loadTags() {
     api('/admin/tags').then(function (d) {
@@ -2197,12 +2378,13 @@
       var items = d.items.filter(function (x) {
         return !kw || x.name.toLowerCase().indexOf(kw) >= 0;
       });
+      tagState.items = items;
       $('#tagCount').textContent = d.total_tags
         ? TF("{0} 个标签，覆盖 {1} 份文档", d.total_tags, d.tagged_docs)
         : T("还没有标签");
 
       $('#tagRows').innerHTML = items.length ? items.map(function (x) {
-        return TH("<tr><td class=\"col-title\">{0}</td><td class=\"num\">{1}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-trename=\"{2}\">改名/合并</button> <button class=\"adm-btn sm danger\" data-tdel=\"{3}\">删除</button></td></tr>", esc(x.name), x.count, esc(x.name), esc(x.name));
+        return TH("<tr data-mrow=\"tag\" data-id=\"{2}\"><td class=\"col-title\">{0}</td><td class=\"num\">{1}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-trename=\"{2}\">改名/合并</button> <button class=\"adm-btn sm danger\" data-tdel=\"{3}\">删除</button></td><td class=\"m-only\"><div class=\"m-1\">{0}</div><div class=\"m-2\">{1} 份文档</div></td></tr>", esc(x.name), x.count, esc(x.name), esc(x.name));
       }).join('') : TH("<tr><td colspan=\"3\" class=\"adm-empty\">没有匹配的标签</td></tr>");
 
       $$('#tagRows [data-trename]').forEach(function (b) {
