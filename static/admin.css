@@ -282,12 +282,34 @@ body.adm {
    一页 50 条在手机上要滑很久才到底，再回头找「下一页」很别扭 */
 @media (max-width: 820px) {
   .adm-pager { display: none !important; }
+  /* 用户页是卡片/列表两种形态且数量有限，分页比无限滚动更清楚 */
+  .adm-pager.stay { display: flex !important; }
 }
 .adm-pager {
   display: flex; align-items: center; gap: 12px;
   justify-content: center; font-size: 12px; color: var(--ink-4);
   padding-top: 2px;
 }
+
+/* ---------------- 用户列表 / 分段控件 ---------------- */
+.adm-seg {
+  display: inline-flex; border: 1px solid var(--line-2); border-radius: 7px;
+  overflow: hidden; background: var(--card); flex: 0 0 auto;
+}
+.adm-seg button {
+  border: 0; background: transparent; color: var(--ink-3);
+  height: 32px; padding: 0 9px; cursor: pointer; display: grid; place-items: center;
+}
+.adm-seg button + button { border-left: 1px solid var(--line-2); }
+.adm-seg button.on { background: var(--cinnabar-wash); color: var(--cinnabar); }
+.adm-seg button:hover { color: var(--cinnabar); }
+#userList { display: flex; flex-direction: column; min-height: 0; }
+#userList[hidden] { display: none !important; }
+/* .adm-usergrid 的 display:grid 特异性比 UA 的 [hidden] 高，必须显式压掉 */
+#userCards[hidden] { display: none !important; }
+.adm-table-users td.col-title { min-width: 150px; }
+.adm-table-users .adm-uacct { color: var(--ink-4); font-family: var(--mono); }
+.adm-table-users .adm-uold { color: var(--ink-4); }
 
 /* ---------------- 用户卡片 ---------------- */
 .adm-usergrid {
@@ -320,6 +342,26 @@ body.adm {
   display: flex; gap: 7px; margin-top: 12px; padding-top: 11px;
   border-top: 1px solid var(--line); flex-wrap: wrap;
 }
+
+/* ---------------- 手机端目录（管理首页） ---------------- */
+.adm-menu { display: flex; flex-direction: column; gap: 18px; }
+.adm-menu-grp { display: flex; flex-direction: column; gap: 1px; }
+.adm-menu-h {
+  font-size: 13px; color: var(--ink-4); padding: 0 2px 7px; letter-spacing: .04em;
+}
+.adm-menu-item {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; box-sizing: border-box; height: 52px; padding: 0 14px;
+  border: 0; border-bottom: 1px solid var(--line);
+  background: var(--card); color: var(--ink);
+  font-family: var(--sans); font-size: 16px; text-align: left; cursor: pointer;
+}
+.adm-menu-item:first-of-type { border-top: 1px solid var(--line); }
+.adm-menu-item svg { color: var(--ink-4); flex: 0 0 auto; }
+.adm-menu-item:active { background: var(--paper-2); }
+
+/* 手机端分区页顶部的「返回 / 分区名」条（桌面隐藏） */
+.adm-mobbar { display: none; }
 
 /* ---------------- 抽屉 ---------------- */
 .adm-drawer-wrap {
@@ -416,8 +458,24 @@ body.adm {
   .adm-top-in { padding: 0 13px; height: 52px; gap: 7px; }
   .adm-brand span { display: none; }      /* 手机只留图标，把空间让给标题 */
   .adm-me { display: none; }
-  .adm-tabs { padding: 0 6px; gap: 0; top: 52px; flex-wrap: wrap; }
-  .adm-tab { padding: 10px 7px 9px; font-size: 12px; }
+  /* 11 个分页在 390 屏上原来折成两行、字号 12px —— 两行吃掉 83px，
+     字还小。改成单行横向滚动 + 15px 字号，当前页签自动滚进视野。 */
+  .adm-tabs { padding: 0 4px; gap: 0; top: 52px; flex-wrap: nowrap; }
+  .adm-tab { padding: 12px 11px 11px; font-size: 15px; }
+
+  /* 手机上：11 个页签既挤又难点，改成「目录页 /admin + 每个分区一条
+     真实路由 /admin/<key>」。页签条整条藏掉，分区页顶部换成
+     「‹ 返回 + 分区名」，返回回目录；目录页保留页头那个「返回 /me」。 */
+  body.adm-mobile .adm-tabs { display: none; }
+  body.adm-sub .adm-mobbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 0 9px; background: var(--paper);
+    position: sticky; top: 52px; z-index: 30;
+    border-bottom: 1px solid var(--line);
+  }
+  body.adm-sub .adm-back { display: none; }
+  .adm-mobbar[hidden] { display: none !important; }
+  .adm-mobbar .adm-detail-title { font-size: 16px !important; font-weight: 600; }
   .adm-main { padding: 13px 12px 60px; }
 
   /* 手机上输入框必须 16px，否则 iOS 聚焦会放大整页 */
@@ -436,7 +494,12 @@ body.adm {
   .adm-btn { height: 36px; }
   .adm-btn.primary { flex: 0 0 auto; }
 
-  .adm-usergrid { grid-template-columns: 1fr; }
+  .adm-usergrid { grid-template-columns: 1fr; gap: 10px; }
+  .adm-usercard { padding: 13px 13px; }
+  .adm-usercard .adm-perm { font-size: 12px; padding: 3px 7px; opacity: .9; }
+  .adm-useracts .adm-btn { height: 34px; font-size: 13px; }
+  #panel-users .adm-toolbar { gap: 7px; }
+  #panel-users .adm-seg button { height: 36px; padding: 0 12px; }
   .adm-task { padding: 13px 14px; }
   .adm-taskgrid { gap: 10px; }
   .adm-taskfield { flex: 1 1 auto; }
@@ -542,14 +605,15 @@ body.adm {
   .adm-table thead { display: none; }
   .adm-table, .adm-table tbody { display: block; width: 100%; }
   .adm-table tbody tr {
-    display: flex; align-items: center; gap: 8px;
-    padding: 11px 12px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 11px; border-bottom: 1px solid var(--line);
     flex-wrap: nowrap;
   }
   .adm-table tbody tr:last-child { border-bottom: 0; }
   .adm-table tbody td {
     display: block; border: 0; padding: 0; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 14px;
   }
   /* 手机上隐藏的列：这些在各分页里都是次要信息，详情页能看全 */
   .adm-table tbody td.col-family,
@@ -569,9 +633,12 @@ body.adm {
   /* 审计：保留 用户 + 动作（这两列是审计的全部意义） */
   #panel-audit .adm-table tbody td.col-user {
     display: block !important; flex: 0 0 auto;
-    width: auto !important; max-width: 74px; font-size: 12px;
+    width: auto !important; max-width: 62px; font-size: 13px;
     color: var(--ink-2);
   }
+  /* 审计行在 390 屏上原本 400 > 364 会有横向滚动（时间列 + 用户 +
+     动作 + 按钮加起来超了）。手机的时间列只留「月-日 时:分」。 */
+  #panel-audit .adm-table tbody td.col-time { font-size: 11px; }
   #panel-audit .adm-table tbody td.col-kind {
     display: block !important; flex: 0 0 auto; width: auto !important;
   }
@@ -625,6 +692,8 @@ body.adm {
     flex: 0 0 auto; width: auto !important; font-size: 12px; color: var(--ink-4);
     font-family: var(--mono);
   }
+  /* 操作按钮：26px 高 / 12px 字在手机上偏小，抬高到 32px / 13px */
+  .adm-table tbody td.col-act .adm-btn { height: 32px; padding: 0 11px; font-size: 13px; }
   .adm-table tbody td.col-status { flex: 0 0 auto; width: auto !important; }
   /* 详情按钮固定在右侧。
      桌面规则是 width:1%，在 flex 行里会被压成 3px 导致按钮看不见，

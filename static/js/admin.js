@@ -86,7 +86,12 @@
   // 用地址上的 ?back= 传，不靠 sessionStorage —— 管理页的文档链接
   // 在新标签页打开时 sessionStorage 是空的（每个标签各一份）。
   function backTo(tab) {
-    return encodeURIComponent(location.pathname + '#' + (tab || current || 'stats'));
+    tab = tab || current || 'stats';
+    // 桌面是 /admin#docs；手机分区是真实路径 /admin/docs —— 两种形态都要能回对
+    var url = isMobile()
+      ? PREFIX + '/admin/' + tab
+      : PREFIX + '/admin#' + tab;
+    return encodeURIComponent(url);
   }
 
   var KIND_LABEL = {
@@ -147,6 +152,7 @@
     docs: { q: 'docQ', kind: 'docKind', status: 'docStatus', ocr: 'docOcr', sort: 'docSort' },
     audit: { q: 'audQ', action: 'audAction', days: 'audDays' },
     searches: { q: 'srchQ', user: 'srchUser', result: 'srchResult', days: 'srchDays' },
+    users: { q: 'usrQ', role: 'usrRole', status: 'usrStatus' },
     tokens: { q: 'tokQ', user: 'tokUser', status: 'tokStatus' }
   };
   // 每个分页的筛选状态存在哪个对象里（上面 FILTER_MAP 的字段名 → 状态对象）
@@ -154,6 +160,7 @@
     if (name === 'docs') return docState;
     if (name === 'tokens') return tokState;
     if (name === 'searches') return srchState;
+    if (name === 'users') return usersState;
     return audState;
   }
 
@@ -454,10 +461,72 @@
   });
 
   // ---------------- 分页切换 ----------------
+  //
+  // 两种形态，同一份页面：
+  //   · 桌面：11 个页签 + #hash（切页不刷新，能贴链接）
+  //   · 手机：没有空间放 11 个页签，改成「目录页 /admin + 每个分区一条
+  //     真实路由 /admin/<key>」。带路径的目的：返回键、书签、浏览器历史
+  //     都能正常工作，不用靠前端自己记「刚才是从哪进来的」。
+  // 手机上用 #hash 进（老书签 / 测试）也认——统一在 boot 里归一成路径。
   var current = 'stats';
   var loaded = {};
+  var TABS = ['stats', 'docs', 'families', 'audit', 'searches', 'shares',
+              'users', 'tokens', 'tags', 'trash', 'tasks'];
+  var TAB_LABEL = {};
+  // 目录分组：label 在定义时就过 T()，这样 i18n 抽取脚本能拿到字面量
+  var MENU_GROUPS = [
+    { label: T('内容'), keys: ['stats', 'docs', 'families', 'tags', 'trash'] },
+    { label: T('人与访问'), keys: ['users', 'tokens', 'shares', 'audit', 'searches'] },
+    { label: T('系统'), keys: ['tasks'] }
+  ];
 
-  function switchTab(name) {
+  function tabLabel(k) {
+    if (!TAB_LABEL[k]) {
+      var b = document.querySelector('.adm-tab[data-tab="' + k + '"]');
+      TAB_LABEL[k] = b ? b.textContent.trim() : k;
+    }
+    return TAB_LABEL[k];
+  }
+
+  // 当前地址要求哪个分区（/admin/docs 或 /admin#docs）。
+  function tabFromLocation() {
+    var rel = location.pathname;
+    if (PREFIX && rel.indexOf(PREFIX) === 0) rel = rel.slice(PREFIX.length);
+    var m = rel.match(/^\/admin\/([A-Za-z]+)\/?$/);
+    if (m) return m[1];
+    return (location.hash || '').replace('#', '');
+  }
+
+  function renderMenu() {
+    var box = $('#admMenu');
+    if (!box) return;
+    box.innerHTML = MENU_GROUPS.map(function (g) {
+      var btns = g.keys.filter(function (k) { return TABS.indexOf(k) >= 0; });
+      if (!btns.length) return '';
+      return '<div class="adm-menu-grp"><div class="adm-menu-h">' +
+        esc(g.label) + '</div>' + btns.map(function (k) {
+          return '<button type="button" class="adm-menu-item" data-mtab="' + esc(k) + '">' +
+            '<span>' + esc(tabLabel(k)) + '</span>' +
+            '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M9.4 4.8 16.8 12l-7.4 7.2" fill="none" stroke="currentColor" ' +
+            'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+            '</button>';
+        }).join('') + '</div>';
+    }).join('');
+    $$('#admMenu [data-mtab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-mtab');
+        // push 而不是 replace：手机返回键能从分区退回目录
+        if (history.pushState) history.pushState(null, '', PREFIX + '/admin/' + k);
+        fromMenu = true;
+        switchTab(k, { noUrl: true });
+      });
+    });
+  }
+
+  function switchTab(name, opts) {
+    opts = opts || {};
+    if (name !== 'menu' && TABS.indexOf(name) < 0) name = 'menu';
     // 离开当前分页前，把它的筛选/页码/滚动位置存下来
     if (current && current !== name) saveState();
     current = name;
@@ -467,31 +536,79 @@
     $$('.adm-panel').forEach(function (p) {
       p.hidden = p.id !== 'panel-' + name;
     });
+    // 手机走「目录页 + 独立分区路由」：body 上两个标记
+    //   adm-mobile 手机端（页签条整条藏掉）
+    //   adm-sub    正在某个分区里（显示「‹ 返回 + 分区名」，藏掉页头的返回）
+    var mob = !!isMobile();
+    try {
+      document.body.classList.toggle('adm-mobile', mob);
+      document.body.classList.toggle('adm-sub', mob && name !== 'menu');
+    } catch (e) {}
+    var bar = $('#mobBar');
+    if (bar) {
+      bar.hidden = !mob || name === 'menu';
+      $('#mobTitle').textContent = name === 'menu' ? '' : tabLabel(name);
+    }
+    if (name === 'menu') {
+      renderMenu();
+      window.scrollTo(0, 0);
+    }
     try { sessionStorage.setItem('adm:tab', name); } catch (e) {}
     // 懒加载：第一次进这个分页才请求
-    if (!loaded[name]) {
+    if (name !== 'menu' && !loaded[name]) {
       loaded[name] = true;
       ({ stats: loadStats, docs: loadDocs, audit: loadAudit, searches: loadSearches,
          shares: loadShares, users: loadUsers, tokens: loadTokens,
          trash: loadTrash, tags: loadTags, families: loadFamilies,
          tasks: loadTasks })[name]();
     }
-    if (history.replaceState) {
-      history.replaceState(null, '', '#' + name);
+    if (!opts.noUrl && history.replaceState) {
+      // 地址写全：只写 '#docs' 在 /admin/users 这种路径上会变成
+      // /admin/users#docs（路径里还留着上一个分区），刷新就不对了。
+      if (isMobile()) {
+        history.replaceState(null, '', PREFIX + '/admin' + (name === 'menu' ? '' : '/' + name));
+      } else {
+        history.replaceState(null, '', PREFIX + '/admin#' + name);
+      }
     }
   }
   $('#admTabs').addEventListener('click', function (e) {
     var b = e.target.closest('[data-tab]');
     if (b) switchTab(b.getAttribute('data-tab'));
   });
+  // 返回目录：从目录点进分区的 → history.back()（浏览历史自然退一步）；
+  // 直接深链 /admin/docs 进来的 → replace 成 /admin（history.back 会离开管理页）。
+  var fromMenu = false;
+  $('#mobBack').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (fromMenu) {
+      fromMenu = false;
+      history.back();
+      return;
+    }
+    if (history.replaceState) {
+      history.replaceState(null, '', PREFIX + '/admin');
+      switchTab('menu', { noUrl: true });
+    } else {
+      location.href = PREFIX + '/admin';
+    }
+  });
 
   // 浏览器前进/后退、或者直接改地址栏 hash 时也要切分页。
   // 之前只监听点击，结果「#docs 改成 #tokens」页面纹丝不动，
   // 用户以为卡住了（书签/分享链接也失效）。
-  window.addEventListener('hashchange', function () {
-    var name = (location.hash || '').replace('#', '');
-    if (name && name !== current) switchTab(name);
-  });
+  function onLocationChange() {
+    var name = tabFromLocation();
+    if (isMobile()) {
+      var ok = TABS.indexOf(name) >= 0;
+      var want = ok ? name : 'menu';
+      if (want !== current) switchTab(want, { noUrl: true });
+    } else if (name && name !== current) {
+      switchTab(name, { noUrl: true });
+    }
+  }
+  window.addEventListener('hashchange', onLocationChange);
+  window.addEventListener('popstate', onLocationChange);
 
   // ================= 统计 =================
   function barRow(name, count, max, unit, jade) {
@@ -1118,52 +1235,152 @@
   }
 
   // ================= 用户 =================
+  //
+  // 两种形态：卡片（看权限全貌）/ 列表（人多时扫得快）。视图选择记在
+  // localStorage —— 这是「我怎么看这种信息」的偏好，不是一次性筛选。
+  // 搜索、角色、状态、分页走服务端（/api/users?q=&role=&status=&offset=），
+  // 因为用户数会涨，一次全量拉回来再前端筛不可持续。
   var userMeta = null;
   var SELF_ID = '';
+  var usersState = { q: '', role: '', status: '', view: 'card', offset: 0, limit: 20,
+                     total: 0, items: [], loading: false };
+
+  function usrView() {
+    try {
+      var v = localStorage.getItem('adm-users-view');
+      if (v === 'card' || v === 'list') return v;
+    } catch (e) {}
+    return 'card';
+  }
+  function setUsrView(v) {
+    usersState.view = v;
+    try { localStorage.setItem('adm-users-view', v); } catch (e) {}
+    $('#userCards').hidden = v !== 'card';
+    $('#userList').hidden = v !== 'list';
+    $$('#usrView [data-uview]').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-uview') === v);
+    });
+  }
 
   function loadUsers() {
+    if (usersState.loading) return;
+    usersState.loading = true;
     var p = userMeta ? Promise.resolve(userMeta)
       : api('/users/meta').then(function (m) { userMeta = m; return m; });
+    var qs = ['limit=' + usersState.limit, 'offset=' + usersState.offset];
+    if (usersState.q) qs.push('q=' + encodeURIComponent(usersState.q));
+    if (usersState.role) qs.push('role=' + encodeURIComponent(usersState.role));
+    if (usersState.status) qs.push('status=' + encodeURIComponent(usersState.status));
+
     p.then(function (m) {
-      return api('/users').then(function (r) { return { m: m, r: r }; });
+      return api('/users?' + qs.join('&')).then(function (r) { return { m: m, r: r }; });
     }).then(function (x) {
+      usersState.loading = false;
       SELF_ID = x.r.self_id;
-      var m = x.m, items = x.r.items;
-      $('#userCount').textContent = TF("共 {0} 个用户", items.length);
+      var m = x.m;
+      usersState.items = x.r.items || [];
+      usersState.total = Number(x.r.total || usersState.items.length);
 
-      $('#userCards').innerHTML = items.map(function (u) {
-        var isSelf = u.id === SELF_ID;
-        var hasNick = u.nickname && u.nickname !== u.username;
-        var chips = m.all_perms.map(function (p) {
-          var on = (u.perms || []).indexOf(p) >= 0;
-          return '<span class="adm-perm' + (on ? ' on' : '') + '">' +
-            esc(m.perm_labels[p] || p) + '</span>';
-        }).join('');
-        var roleLbl = (m.roles.filter(function (r) { return r.key === u.role; })[0] || {}).label || u.role;
+      // 角色下拉：填一次就够（选项来自 meta.roles）
+      var rsel = $('#usrRole');
+      if (rsel.options.length <= 1) {
+        rsel.innerHTML = TH("<option value=\"\">全部角色</option>") +
+          m.roles.map(function (r) {
+            return '<option value="' + esc(r.key) + '">' + esc(r.label) + '</option>';
+          }).join('');
+      }
+      reapplySavedSelects('users');
 
-        return TH("<div class=\"adm-usercard{0}\" data-uid=\"{1}\"><div class=\"adm-userhead\"><span class=\"adm-username\">{2}</span>{3}{4}<span class=\"adm-badge{5}\">{6}</span>{7}{8}</div><div class=\"adm-usermeta\">创建 {9} · 上次登录 {10}</div><div class=\"adm-userperms\">{11}</div><div class=\"adm-useracts\"><button class=\"adm-btn sm\" data-uedit=\"{12}\">编辑</button><button class=\"adm-btn sm\" data-utoggle=\"{13}\">{14}</button>{15}</div></div>", u.enabled ? '' : ' off', esc(u.id), esc(hasNick ? u.nickname : u.username), hasNick ? '<span class="adm-useracct">' + esc(u.username) + '</span>' : '', isSelf ? TH("<span class=\"adm-userself\">我</span>") : '', u.role === 'admin' ? ' info' : '', esc(roleLbl), u.enabled ? '' : TH("<span class=\"adm-badge bad\">已停用</span>"), u.own_perms && u.own_perms.length ? TH("<span class=\"adm-badge mute\">自定义权限</span>") : '', esc((u.created_at || '').slice(0, 10)), esc(u.last_login || '—'), chips, esc(u.id), esc(u.id), u.enabled ? T("停用") : T("启用"), isSelf ? '' : TH("<button class=\"adm-btn sm danger\" data-udel=\"{0}\">删除</button>", esc(u.id)));
-      }).join('');
+      $('#userCount').textContent = (usersState.total === (x.r.items || []).length &&
+        !usersState.q && !usersState.role && !usersState.status)
+        ? TF("共 {0} 个用户", usersState.total)
+        : TF("{0} 个用户", usersState.total);
 
-      $$('#userCards [data-uedit]').forEach(function (b) {
+      renderUsers(m);
+    }).catch(function (e) {
+      usersState.loading = false;
+      $('#userCards').innerHTML = '<p class="adm-empty">' + esc(e.message) + '</p>';
+      $('#userRows').innerHTML = '<tr><td colspan="7" class="adm-empty">' + esc(e.message) + '</td></tr>';
+    });
+  }
+
+  function userPermChips(u, m) {
+    return m.all_perms.map(function (p) {
+      var on = (u.perms || []).indexOf(p) >= 0;
+      return '<span class="adm-perm' + (on ? ' on' : '') + '">' +
+        esc(m.perm_labels[p] || p) + '</span>';
+    }).join('');
+  }
+
+  function usersEmpty() {
+    if (usersState.q || usersState.role || usersState.status) return T("没有符合条件的用户");
+    return T("还没有用户");
+  }
+
+  function renderUsers(m) {
+    var items = usersState.items;
+    var emptyMsg = usersEmpty();
+
+    // ---- 卡片视图 ----
+    $('#userCards').innerHTML = items.length ? items.map(function (u) {
+      var isSelf = u.id === SELF_ID;
+      var hasNick = u.nickname && u.nickname !== u.username;
+      var roleLbl = (m.roles.filter(function (r) { return r.key === u.role; })[0] || {}).label || u.role;
+
+      return TH("<div class=\"adm-usercard{0}\" data-uid=\"{1}\"><div class=\"adm-userhead\"><span class=\"adm-username\">{2}</span>{3}{4}<span class=\"adm-badge{5}\">{6}</span>{7}{8}</div><div class=\"adm-usermeta\">创建 {9} · 上次登录 {10}</div><div class=\"adm-userperms\">{11}</div><div class=\"adm-useracts\"><button class=\"adm-btn sm\" data-uedit=\"{12}\">编辑</button><button class=\"adm-btn sm\" data-utoggle=\"{13}\">{14}</button>{15}</div></div>", u.enabled ? '' : ' off', esc(u.id), esc(hasNick ? u.nickname : u.username), hasNick ? '<span class="adm-useracct">' + esc(u.username) + '</span>' : '', isSelf ? TH("<span class=\"adm-userself\">我</span>") : '', u.role === 'admin' ? ' info' : '', esc(roleLbl), u.enabled ? '' : TH("<span class=\"adm-badge bad\">已停用</span>"), u.own_perms && u.own_perms.length ? TH("<span class=\"adm-badge mute\">自定义权限</span>") : '', esc((u.created_at || '').slice(0, 10)), esc(u.last_login || '—'), userPermChips(u, m), esc(u.id), esc(u.id), u.enabled ? T("停用") : T("启用"), isSelf ? '' : TH("<button class=\"adm-btn sm danger\" data-udel=\"{0}\">删除</button>", esc(u.id)));
+    }).join('') : '<p class="adm-empty">' + esc(emptyMsg) + '</p>';
+
+    // ---- 列表视图 ----
+    $('#userRows').innerHTML = items.length ? items.map(function (u) {
+      var isSelf = u.id === SELF_ID;
+      var hasNick = u.nickname && u.nickname !== u.username;
+      var roleLbl = (m.roles.filter(function (r) { return r.key === u.role; })[0] || {}).label || u.role;
+      var perms = (u.perms || []).map(function (p) {
+        return m.perm_labels[p] || p;
+      }).join('、');
+      return TH("<tr><td class=\"col-title\">{0}{1}<div class=\"adm-uacct\">{2}</div></td><td class=\"col-kind\"><span class=\"adm-badge{3}\">{4}</span></td><td>{5}</td><td class=\"col-status\">{6}</td><td class=\"col-time\">{7}</td><td class=\"col-time\">{8}</td><td class=\"col-act\"><button class=\"adm-btn sm\" data-uedit=\"{9}\">编辑</button> <button class=\"adm-btn sm\" data-utoggle=\"{9}\">{10}</button>{11}</td></tr>",
+        esc(hasNick ? u.nickname : u.username),
+        isSelf ? TH("<span class=\"adm-userself\">我</span>") : '',
+        esc(u.username),
+        u.role === 'admin' ? ' info' : '', esc(roleLbl),
+        esc(perms || '—'),
+        u.enabled ? TH("<span class=\"adm-badge ok\">{0}</span>", T("已启用"))
+          : TH("<span class=\"adm-badge bad\">{0}</span>", T("已停用")),
+        esc(u.last_login || '—'), esc((u.created_at || '').slice(0, 10)),
+        esc(u.id), u.enabled ? T("停用") : T("启用"),
+        isSelf ? '' : TH(" <button class=\"adm-btn sm danger\" data-udel=\"{0}\">删除</button>", esc(u.id)));
+    }).join('') : TH("<tr><td colspan=\"7\" class=\"adm-empty\">{0}</td></tr>", emptyMsg);
+
+    // ---- 分页 ----
+    var page = Math.floor(usersState.offset / usersState.limit) + 1;
+    var pages = Math.max(1, Math.ceil(usersState.total / usersState.limit));
+    $('#usrPageInfo').textContent = TF("{0} / {1}（{2} 条）", page, pages, usersState.total);
+    $('#usrPrev').disabled = usersState.offset <= 0;
+    $('#usrNext').disabled = usersState.offset + usersState.limit >= usersState.total;
+
+    // ---- 事件（两种视图共用同一批操作）----
+    var boxes = [$('#userCards'), $('#userRows')];
+    boxes.forEach(function (box) {
+      $$('[data-uedit]', box).forEach(function (b) {
         b.addEventListener('click', function () {
           var uid = b.getAttribute('data-uedit');
-          openUserEditor(items.filter(function (x) { return x.id === uid; })[0], m);
+          openUserEditor(usersState.items.filter(function (x) { return x.id === uid; })[0], m);
         });
       });
-      $$('#userCards [data-utoggle]').forEach(function (b) {
+      $$('[data-utoggle]', box).forEach(function (b) {
         b.addEventListener('click', function () {
           var uid = b.getAttribute('data-utoggle');
-          var u = items.filter(function (x) { return x.id === uid; })[0];
+          var u = usersState.items.filter(function (x) { return x.id === uid; })[0];
           post('/users/' + uid + '/update', { enabled: !u.enabled }).then(function () {
             toast(u.enabled ? T("已停用") : T("已启用"));
             loadUsers();
           }).catch(function (e) { toast(e.message); });
         });
       });
-      $$('#userCards [data-udel]').forEach(function (b) {
+      $$('[data-udel]', box).forEach(function (b) {
         b.addEventListener('click', function () {
           var uid = b.getAttribute('data-udel');
-          var u = items.filter(function (x) { return x.id === uid; })[0];
+          var u = usersState.items.filter(function (x) { return x.id === uid; })[0];
           if (!confirm(TF("删除用户「{0}」？\n他上传的文档会保留。", u.nickname || u.username))) return;
           del('/users/' + uid).then(function () {
             toast(T("已删除"));
@@ -1171,10 +1388,38 @@
           }).catch(function (e) { toast(e.message); });
         });
       });
-    }).catch(function (e) {
-      $('#userCards').innerHTML = '<p class="adm-empty">' + esc(e.message) + '</p>';
     });
   }
+
+  var usrTimer = null;
+  $('#usrQ').addEventListener('input', function () {
+    clearTimeout(usrTimer);
+    usrTimer = setTimeout(function () {
+      usersState.q = $('#usrQ').value.trim();
+      usersState.offset = 0;
+      loadUsers();
+    }, 280);
+  });
+  $('#usrRole').addEventListener('change', function () {
+    usersState.role = this.value; usersState.offset = 0; loadUsers();
+  });
+  $('#usrStatus').addEventListener('change', function () {
+    usersState.status = this.value; usersState.offset = 0; loadUsers();
+  });
+  $('#usrView').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-uview]');
+    if (b) setUsrView(b.getAttribute('data-uview'));
+  });
+  $('#usrPrev').addEventListener('click', function () {
+    usersState.offset = Math.max(0, usersState.offset - usersState.limit);
+    loadUsers();
+  });
+  $('#usrNext').addEventListener('click', function () {
+    if (usersState.offset + usersState.limit < usersState.total) {
+      usersState.offset += usersState.limit;
+      loadUsers();
+    }
+  });
 
   function openUserEditor(u, m) {
     if (!u) return;
@@ -2009,16 +2254,17 @@
         $('#admTabs').hidden = true;
         return;
       }
-      var valid = ['stats', 'docs', 'families', 'audit', 'searches', 'shares', 'users',
-                   'tokens', 'tags', 'trash', 'tasks'];
+      var valid = TABS;
 
-      // 优先用 URL hash（用户手输/书签），其次会话里记的上次分页
-      var hash = (location.hash || '').replace('#', '');
-      var target = valid.indexOf(hash) >= 0 ? hash : '';
-      if (!target) {
+      // 先看地址（/admin/docs 或 /admin#docs），再看会话里记的上次分页
+      var fromUrl = tabFromLocation();
+      var target = valid.indexOf(fromUrl) >= 0 ? fromUrl : '';
+      if (!target && !isMobile()) {
         try { target = sessionStorage.getItem('adm:tab') || ''; } catch (e) {}
       }
-      if (valid.indexOf(target) < 0) target = 'stats';
+      // 手机：/admin 就是目录页（不自动跳回上次的分区，
+      // 否则「返回目录」会自己又跳回去）；桌面仍然是统计页。
+      if (!target) target = isMobile() ? 'menu' : 'stats';
 
       // 恢复该分页上次的筛选条件与页码（sessionStorage，关掉标签页即清）
       var st = readState();
@@ -2053,11 +2299,18 @@
   // 筛选变动立刻存（用户可能直接关页面）
   ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',
    'audQ', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus',
-   'srchQ', 'srchUser', 'srchResult', 'srchDays'].forEach(function (id) {
+   'srchQ', 'srchUser', 'srchResult', 'srchDays',
+   'usrQ', 'usrRole', 'usrStatus'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('change', saveState);
   });
   bindScrollSave();
+
+  // 用户页的卡片/列表偏好是 localStorage（跨会话记住），
+  // 所以初始值要在 boot 前就套到 DOM 上 —— loadUsers 渲染时
+  // 两个容器都要有内容，切换视图不需要重新请求。
+  usersState.view = usrView();
+  setTimeout(function () { setUsrView(usrView()); }, 0);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

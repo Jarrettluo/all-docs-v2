@@ -175,6 +175,36 @@ def list_users() -> list[dict]:
     return [public_view(dict(r)) for r in rows]
 
 
+def search(*, q: str = "", role: str = "", status: str = "",
+           limit: int = 500, offset: int = 0) -> dict:
+    """管理页的用户列表（支持搜索 / 按角色 / 按状态 / 分页）。
+
+    为什么不在前端筛：用户会涨（公司里几十上百个不算多），
+    但「有几十个用户后一页塞不下」是必现的，分页放后端才不用改两次。
+    排序保持原样：管理员 → 普通用户 → 其它，组内按创建时间。
+    """
+    where, args = [], []
+    if q:
+        where.append("(username ILIKE %s OR COALESCE(nickname,'') ILIKE %s)")
+        like = f"%{q}%"
+        args.extend([like, like])
+    if role:
+        where.append("role=%s")
+        args.append(role)
+    if status == "enabled":
+        where.append("COALESCE(enabled,1)=1")
+    elif status == "disabled":
+        where.append("COALESCE(enabled,1)=0")
+    cond = (" WHERE " + " AND ".join(where)) if where else ""
+    total = db.q1("SELECT COUNT(*) c FROM users" + cond, args) or {"c": 0}
+    rows = db.q(
+        "SELECT * FROM users" + cond + " ORDER BY "
+        "CASE role WHEN 'admin' THEN 0 WHEN 'user' THEN 1 ELSE 2 END, created_at "
+        "LIMIT %s OFFSET %s", args + [limit, offset])
+    return {"items": [public_view(dict(r)) for r in rows],
+            "total": int(total["c"])}
+
+
 def count() -> int:
     r = db.q1("SELECT COUNT(*) c FROM users")
     return int(r["c"]) if r else 0

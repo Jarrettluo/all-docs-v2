@@ -1392,10 +1392,19 @@ def users_meta(request: Request):
 
 
 @app.get("/api/users")
-def users_list(request: Request):
+def users_list(request: Request, q: str = "", role: str = "", status: str = "",
+               limit: int = 500, offset: int = 0):
+    """用户列表（管理页用）。
+
+    不带参数时行为与旧版一致（全部用户、按角色+创建时间排序），
+    所以管理页之外的调用方（测试、脚本）不用改。
+    q 搜账号/昵称，role 按角色，status = enabled / disabled，limit/offset 分页。
+    """
     _require(request, "manage")
     me_row = _current_user(request) or {}
-    return out({"items": users.list_users(), "self_id": me_row.get("id")})
+    r = users.search(q=q, role=role, status=status,
+                     limit=max(1, min(limit, 1000)), offset=max(0, offset))
+    return out({"items": r["items"], "total": r["total"], "self_id": me_row.get("id")})
 
 
 @app.post("/api/users")
@@ -1556,8 +1565,15 @@ def reader(doc_id: str, request: Request):
 
 
 @app.api_route("/admin", methods=["GET", "HEAD"], response_class=HTMLResponse)
-def admin_page(request: Request):
-    """系统管理（统计 / 文档 / 审计 / 分享 / 用户 / 令牌）。
+@app.api_route("/admin/{tab}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def admin_page(request: Request, tab: str = ""):
+    """系统管理（统计 / 文档 / 专题 / 审计 / 检索 / 分享 / 用户 / 令牌 / 标签 / 回收站 / 定时）。
+
+    地址分两种形态，同一份页面：
+      · 桌面：/admin#docs 这类 hash（页签之间切不刷新）
+      · 手机：/admin/docs 这类真实路径（手机上一次只看一个分区，
+        有「返回」能回 /admin 目录页，也能被浏览器历史记住）
+    tab 只做合法性兜底 —— 具体渲染在 admin.js，未知值会被它回落到目录/统计。
 
     权限由页面前端和每个接口双重校验：前端只是不显示，
     真正的拦截在 `_require(request, "manage")`。
