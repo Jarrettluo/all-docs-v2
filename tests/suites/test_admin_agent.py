@@ -78,6 +78,40 @@ def run(c: "Client", R: "Report", ctx: dict):
     r = u.get("/api/admin/audit")
     R.eq(r.status, 403, "普通用户看不了审计")
 
+    # 审计必须看全站，不能只给管理员看自己（佳瑞 12-28 反馈）
+    r = adm.get("/api/admin/audit?days=7&limit=100")
+    d = r.data or {}
+    mine = {x.get("username") for x in (d.get("items") or [])}
+    R.check(len(d.get("users") or []) >= 2,
+            "审计按用户分面返回多个人（不是只有自己）",
+            f"实际 {[u.get('name') for u in (d.get('users') or [])]}")
+    R.check(len(mine) >= 2, "近 7 天审计里出现多个用户",
+            f"实际用户 {mine}")
+
+    # 按用户名筛
+    some = None
+    for urow in (d.get("users") or []):
+        if urow.get("name"):
+            some = urow["name"]
+            break
+    if some:
+        r = adm.get("/api/admin/audit?days=7&limit=50&user=" + urllib.parse.quote(some))
+        R.check(all(x.get("username") == some
+                    for x in ((r.data or {}).get("items") or [])),
+                "审计按用户筛选只返回该用户", f"筛 {some}")
+
+        # 排除自己（「除我之外」）
+        me_name = (adm.get("/api/me").data or {}).get("username") or ""
+        r = adm.get("/api/admin/audit?days=7&limit=50&exclude_user=" + urllib.parse.quote(me_name))
+        R.check(all(x.get("username") != me_name
+                    for x in ((r.data or {}).get("items") or [])),
+                "审计 exclude_user 排除自己")
+
+    # 统计也支持按人筛（筛了人之后上面那排动作计数要跟着变）
+    r = adm.get("/api/admin/audit/stats?days=7" + ("&user=" + urllib.parse.quote(some) if some else ""))
+    R.eq(r.status, 200, "审计统计支持按用户筛")
+    R.check("users" in (r.data or {}), "审计统计返回人数")
+
     # 某文档的操作历史
     if did:
         r = adm.get(f"/api/admin/doc/{did}/history")

@@ -165,7 +165,7 @@
   // 每个分页要保存的筛选状态（字段名 → DOM id）
   var FILTER_MAP = {
     docs: { q: 'docQ', kind: 'docKind', status: 'docStatus', ocr: 'docOcr', sort: 'docSort' },
-    audit: { q: 'audQ', action: 'audAction', days: 'audDays' },
+    audit: { q: 'audQ', user: 'audUser', action: 'audAction', days: 'audDays' },
     searches: { q: 'srchQ', user: 'srchUser', result: 'srchResult', days: 'srchDays' },
     users: { q: 'usrQ', role: 'usrRole', status: 'usrStatus' },
     tokens: { q: 'tokQ', user: 'tokUser', status: 'tokStatus' }
@@ -1135,7 +1135,7 @@
   });
 
   // ================= 审计 =================
-  var audState = { q: '', action: '', days: '7', offset: 0, limit: 100,
+  var audState = { q: '', user: '', action: '', days: '7', offset: 0, limit: 100,
                    total: 0, items: [], loading: false };
 
   function loadAudit(append) {
@@ -1144,11 +1144,39 @@
     audState.loading = true;
     var qs = ['limit=' + audState.limit, 'offset=' + audState.offset];
     if (audState.q) qs.push('q=' + encodeURIComponent(audState.q));
+    if (audState.user === '__notme__') qs.push('exclude_user=' + encodeURIComponent(SELF_NAME));
+    else if (audState.user) qs.push('user=' + encodeURIComponent(audState.user));
     if (audState.action) qs.push('action=' + encodeURIComponent(audState.action));
     if (audState.days) qs.push('days=' + audState.days);
 
     api('/admin/audit?' + qs.join('&')).then(function (d) {
       audState.total = d.total;
+
+      // 操作人下拉：带各自条数（管理员一眼看出「谁操作最多」，
+      // 不然 577/700 都是自己，翻到第 5 页才发现别人）
+      var usel = $('#audUser');
+      if (usel && d.users) {
+        var want = audState.user;
+        var selfCount = 0, allCount = 0;
+        d.users.forEach(function (u) {
+          allCount += u.count;
+          if (u.name === SELF_NAME) selfCount = u.count;
+        });
+        // 用分面合计算「别人有多少条」，不能用 d.total ——
+        // 选了「除我之外」时 d.total 已经是筛后的数，减自己会变负数
+        var othersCount = allCount - selfCount;
+        usel.innerHTML = TH("<option value=\"\">全部用户</option>") +
+          (othersCount > 0 && selfCount > 0
+            ? '<option value="__notme__">' + esc(T("除我之外")) + ' (' + othersCount + ')</option>'
+            : '') +
+          d.users.map(function (u) {
+            return '<option value="' + esc(u.name) + '">' + esc(u.name) +
+              ' (' + u.count + ')</option>';
+          }).join('');
+        var hasWant = want === '__notme__' && othersCount > 0 ||
+          d.users.some(function (u) { return u.name === want; });
+        usel.value = hasWant ? want : '';
+      }
       var sel = $('#audAction');
       if (sel.options.length <= 1) {
         d.actions.forEach(function (a) {
@@ -1193,7 +1221,11 @@
 
       var page = Math.floor(audState.offset / audState.limit) + 1;
       var pages = Math.max(1, Math.ceil(d.total / audState.limit));
-      $('#audPageInfo').textContent = TF("{0} / {1}（{2} 条）", page, pages, d.total);
+      // 「共 N 条」后面补上涉及多少位用户 —— 全站 700 条里 577 条是自己时，
+      // 用户会以为自己只能看到自己的记录（实际是记录本身就很集中）
+      $('#audPageInfo').textContent = (!audState.user && d.users && d.users.length > 1)
+        ? TF("{0} / {1}（{2} 条 · {3} 位用户）", page, pages, d.total, d.users.length)
+        : TF("{0} / {1}（{2} 条）", page, pages, d.total);
       $('#audPrev').disabled = audState.offset <= 0;
       $('#audNext').disabled = audState.offset + audState.limit >= d.total;
     }).catch(function (e) {
@@ -1203,7 +1235,10 @@
       }
     });
 
-    api('/admin/audit/stats?days=' + (audState.days || 7)).then(function (d) {
+    var sq = ['days=' + (audState.days || 7)];
+    if (audState.user === '__notme__') sq.push('exclude_user=' + encodeURIComponent(SELF_NAME));
+    else if (audState.user) sq.push('user=' + encodeURIComponent(audState.user));
+    api('/admin/audit/stats?' + sq.join('&')).then(function (d) {
       $('#audStat').innerHTML = d.by_action.slice(0, 4).map(function (x) {
         return '<span class="adm-badge mute">' + esc(x.label) + ' ' + x.count + '</span>';
       }).join(' ');
@@ -1219,6 +1254,9 @@
       audState.items = [];
       loadAudit();
     }, 280);
+  });
+  $('#audUser').addEventListener('change', function () {
+    audState.user = this.value; audState.offset = 0; audState.items = []; loadAudit();
   });
   $('#audAction').addEventListener('change', function () {
     audState.action = this.value; audState.offset = 0; audState.items = []; loadAudit();
@@ -1455,6 +1493,7 @@
   // 因为用户数会涨，一次全量拉回来再前端筛不可持续。
   var userMeta = null;
   var SELF_ID = '';
+  var SELF_NAME = '';        // 自己的用户名（审计页「除我之外」要用）
   var usersState = { q: '', role: '', status: '', view: 'card', offset: 0, limit: 20,
                      total: 0, items: [], loading: false };
 
@@ -2463,6 +2502,7 @@
 
     api('/me').then(function (u) {
       $('#admMe').textContent = (u.nickname || u.username) + ' · ' + u.role_label;
+      SELF_NAME = u.username || '';
       if ((u.perms || []).indexOf('manage') < 0) {
         document.querySelector('.adm-main').innerHTML =
           TH("<p class=\"adm-empty\">你没有系统管理权限，请联系管理员。</p>");
@@ -2521,7 +2561,7 @@
   }
   // 筛选变动立刻存（用户可能直接关页面）
   ['docQ', 'docKind', 'docStatus', 'docOcr', 'docSort',
-   'audQ', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus',
+   'audQ', 'audUser', 'audAction', 'audDays', 'tokQ', 'tokUser', 'tokStatus',
    'srchQ', 'srchUser', 'srchResult', 'srchDays',
    'usrQ', 'usrRole', 'usrStatus'].forEach(function (id) {
     var el = document.getElementById(id);

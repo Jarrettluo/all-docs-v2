@@ -98,9 +98,21 @@ def _fmt_ts(v) -> str:
 
 
 def query(*, action: str = "", user_id: str = "", target_id: str = "",
-          q: str = "", days: int = 0, limit: int = 100, offset: int = 0) -> dict:
-    """按条件查审计。q 会在 用户名/目标名/详情 里做模糊匹配。"""
+          q: str = "", days: int = 0, limit: int = 100, offset: int = 0,
+          user: str = "", exclude_user: str = "") -> dict:
+    """按条件查审计。q 会在 用户名/目标名/详情 里做模糊匹配。
+
+    user / exclude_user 按**用户名**精确筛，不用 user_id：
+    早期记录的 user_id 是空串（那时还没记 id），按 id 筛会把它们漏掉，
+    而管理员在页面上认的就是用户名（手机号/邮箱）。
+    """
     where, args = [], []
+    if user:
+        where.append("username=%s")
+        args.append(user)
+    if exclude_user:
+        where.append("username<>%s")
+        args.append(exclude_user)
     if action:
         where.append("action=%s")
         args.append(action)
@@ -132,26 +144,49 @@ def query(*, action: str = "", user_id: str = "", target_id: str = "",
         d["action_label"] = i18n.tr(ACTION_LABEL.get(d.get("action") or "", d.get("action") or ""))
         items.append(d)
 
+    # 用户分面（下拉筛选用）：只跟时间窗走，不带 action/q ——
+    # 否则选了某个动作后下拉里只剩自己一个人，看着像坏了。
+    uwhere = " WHERE username<>''"
+    uargs: list = []
+    if days and days > 0:
+        uwhere += " AND created_at > now() - interval '%d days'" % int(days)
+    urows = db.q("SELECT username, COUNT(*) c FROM audit_logs" + uwhere +
+                 " GROUP BY username ORDER BY c DESC, username LIMIT 200", uargs)
+
     return {
         "items": items,
         "total": int(total["c"]),
         "limit": limit,
         "offset": offset,
         "actions": [{"key": k, "label": i18n.tr(v)} for k, v in ACTION_LABEL.items()],
+        "users": [{"name": r["username"], "count": int(r["c"])} for r in urows],
     }
 
 
-def stats(days: int = 7) -> dict:
-    """审计概览：最近 N 天各动作次数 + 活跃用户。"""
-    rows = db.q(
-        "SELECT action, COUNT(*) c FROM audit_logs "
-        "WHERE created_at > now() - interval '%d days' GROUP BY action ORDER BY c DESC" % int(days))
+def stats(days: int = 7, *, user: str = "", exclude_user: str = "") -> dict:
+    """审计概览：最近 N 天各动作次数 + 活跃用户。
+
+    user / exclude_user 与 query() 同义（页面上筛了某个人之后，
+    这排动作计数要跟着那个人算，否则数字对不上列表）。
+    """
+    cond = "WHERE created_at > now() - interval '%d days'" % int(days)
+    args: list = []
+    if user:
+        cond += " AND username=%s"
+        args.append(user)
+    if exclude_user:
+        cond += " AND username<>%s"
+        args.append(exclude_user)
+    rows = db.q("SELECT action, COUNT(*) c FROM audit_logs " + cond +
+                " GROUP BY action ORDER BY c DESC", args)
+    ucond = cond + " AND username<>''"
     users = db.q(
-        "SELECT username, COUNT(*) c FROM audit_logs "
-        "WHERE created_at > now() - interval '%d days' AND username<>'' "
-        "GROUP BY username ORDER BY c DESC LIMIT 10" % int(days))
+        "SELECT username, COUNT(*) c FROM audit_logs " + ucond +
+        " GROUP BY username ORDER BY c DESC LIMIT 10", args)
+    n_users = db.q1("SELECT COUNT(DISTINCT username) c FROM audit_logs " + ucond, args) or {"c": 0}
     return {
         "days": days,
+        "users": int(n_users["c"]),
         "by_action": [{"key": r["action"], "label": i18n.tr(ACTION_LABEL.get(r["action"], r["action"])),
                        "count": r["c"]} for r in rows],
         "top_users": [{"username": r["username"], "count": r["c"]} for r in users],

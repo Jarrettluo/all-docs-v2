@@ -1083,11 +1083,16 @@ def admin_doc_history(doc_id: str, request: Request):
 @app.get("/api/admin/audit")
 def admin_audit(request: Request, action: str = "", user_id: str = "",
                 target_id: str = "", q: str = "", days: int = 0,
+                user: str = "", exclude_user: str = "",
                 limit: int = 100, offset: int = 0):
-    """审计日志：谁在什么时候做了什么。"""
+    """审计日志：谁在什么时候做了什么（所有管理员都看全站，不按自己过滤）。
+
+    user / exclude_user 是按用户名精确筛（见 audit.query 的说明）。
+    """
     _require(request, "manage")
     r = audit.query(action=action, user_id=user_id, target_id=target_id,
-                    q=q, days=days, limit=min(limit, 500), offset=offset)
+                    q=q, days=days, limit=min(limit, 500), offset=offset,
+                    user=user, exclude_user=exclude_user)
     return out(r)
 
 
@@ -1101,9 +1106,10 @@ def admin_searches(request: Request, q: str = "", user_id: str = "", days: int =
 
 
 @app.get("/api/admin/audit/stats")
-def admin_audit_stats(request: Request, days: int = 7):
+def admin_audit_stats(request: Request, days: int = 7,
+                      user: str = "", exclude_user: str = ""):
     _require(request, "manage")
-    return out(audit.stats(days=days))
+    return out(audit.stats(days=days, user=user, exclude_user=exclude_user))
 
 
 @app.post("/api/admin/audit/purge")
